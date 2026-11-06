@@ -39,7 +39,7 @@
 - [x] Create the Go module in `server/`
 - [x] Add a repeatable command to build and test both projects
 - [x] Confirm neither project includes a hardcoded key, deep links or zlib signaling
-- [ ] **Gate:** Android and Go projects build, and their empty test suites pass
+- [x] **Gate:** Android and Go projects build, and their empty test suites pass
 
 ## Phase 1: WebRTC and HEVC (Sections 4.1, 4.2)
 
