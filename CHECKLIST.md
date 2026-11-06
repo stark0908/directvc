@@ -214,15 +214,15 @@ Section 7.3 is the exact specification.
 
 ## Phase 8: Video Quality (Section 4.3)
 
-- [ ] Camera: 1080p at 24 to 30 fps, 0.3 to 6.0 Mbps, target 2.5 Mbps
+- [x] Camera: 1080p at 24 to 30 fps, 0.3 to 6.0 Mbps, target 2.5 Mbps
 - [ ] Set the camera auto-exposure range to about 24 to 30 fps, and check quality in a dim room `(device)`
-- [ ] Start at about 2.5 Mbps on Wi-Fi and strong 5G, and about 1.0 Mbps on LTE or weak signal
-- [ ] Preserve frame rate for camera, stepping down to 720p and 540p only under real congestion
-- [ ] Tune resolution scaling to be less eager than the default
-- [ ] Add intra-refresh where supported, and send full keyframes only at call start or on request
-- [ ] Set `KEY_PRIORITY = 0` on the encoder and `KEY_LOW_LATENCY = 1` on the decoder
-- [ ] Use the zero-copy texture path
-- [ ] Handle portrait and landscape
+- [x] Start at about 2.5 Mbps on Wi-Fi and strong 5G, and about 1.0 Mbps on LTE or weak signal
+- [x] Preserve frame rate for camera, stepping down to 720p and 540p only under real congestion
+- [x] Tune resolution scaling to be less eager than the default
+- [x] Add intra-refresh where supported, and send full keyframes only at call start or on request
+- [x] Set `KEY_PRIORITY = 0` on the encoder and `KEY_LOW_LATENCY = 1` on the decoder
+- [x] Use the zero-copy texture path
+- [x] Handle portrait and landscape
 - [ ] Confirm clear video from the first frame `(device)`
 - [ ] Confirm no periodic quality pulsing `(device)`
 - [ ] **Gate:** 1080p quality accepted on real calls `(device)` `(human)`

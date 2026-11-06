@@ -3,6 +3,7 @@ package com.directvc
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -152,6 +153,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnEndCall.setOnClickListener { terminateCallAndExit() }
         btnMic.setOnClickListener { toggleMic() }
         btnCamera.setOnClickListener { toggleCamera() }
+        btnSwitchCamera.setOnClickListener { switchCamera() }
         btnPair.setOnClickListener { startPairingFlow() }
         btnMatch.setOnClickListener { onMatchClicked() }
         btnResetPairing.setOnClickListener { resetDevicePairing() }
@@ -337,7 +339,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             this
         )
         webRtcEngine = engine
-        engine.createPeerConnection(hm.isOfferer)
+        val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
+        engine.createPeerConnection(hm.isOfferer, startingBitrate)
         dataChannelController.dataChannel = engine.dataChannel
 
         // Send hello
@@ -621,13 +624,22 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         // Handle in-call renegotiation or ICE restart
     }
 
+    override fun onKeyframeRequested() {
+        webRtcEngine?.requestKeyframe()
+    }
+
     // MediaWatchdogListener implementation
     override fun onAudioLostTriggerReconnect() {
         onConnectionLostTriggerReconnect()
     }
 
-    override fun onRequestKeyframe() {}
-    override fun onDecoderStallReinit() {}
+    override fun onRequestKeyframe() {
+        dataChannelController.sendKeyframeRequest()
+    }
+
+    override fun onDecoderStallReinit() {
+        dataChannelController.sendKeyframeRequest()
+    }
     override fun onBandwidthLowPauseVideo() {
         webRtcEngine?.setVideoEnabled(false)
         dataChannelController.sendVideoPausedState(true)
@@ -662,6 +674,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine?.setVideoEnabled(!isCameraOff)
         dataChannelController.sendCameraState(!isCameraOff)
         btnCamera.setImageResource(if (isCameraOff) R.drawable.ic_camera_off else R.drawable.ic_camera_on)
+    }
+
+    private fun switchCamera() {
+        webRtcEngine?.switchCamera()
     }
 
     private fun terminateCallAndExit() {
@@ -747,6 +763,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             // Reconnects on return
             signalingClient?.connect()
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Section 4.3: Handle portrait and landscape orientation
+        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        remoteVideoView.setScalingType(
+            if (isLandscape) org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT
+            else org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL
+        )
     }
 
     override fun onDestroy() {

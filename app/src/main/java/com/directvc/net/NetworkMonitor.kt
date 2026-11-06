@@ -104,4 +104,45 @@ class NetworkMonitor(
         releaseWifiLock()
         releaseMobileDataStandby()
     }
+
+    /**
+     * Section 4.3: Starting Bitrate:
+     * Starts at about 2.5 Mbps on Wi-Fi and strong 5G,
+     * and about 1.0 Mbps on LTE or weak signal.
+     */
+    fun getRecommendedStartingBitrateBps(): Int {
+        val activeNetwork = try {
+            connectivityManager.activeNetwork
+        } catch (_: Exception) {
+            null
+        } ?: return 1_000_000
+
+        val caps = try {
+            connectivityManager.getNetworkCapabilities(activeNetwork)
+        } catch (_: Exception) {
+            null
+        } ?: return 1_000_000
+
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            val rssi = try {
+                wifiManager?.connectionInfo?.rssi ?: 0
+            } catch (_: Exception) {
+                0
+            }
+            if (rssi != 0 && rssi <= WEAK_WIFI_RSSI_THRESHOLD) {
+                return 1_000_000 // Weak Wi-Fi -> 1.0 Mbps
+            }
+            return 2_500_000 // Good Wi-Fi -> 2.5 Mbps
+        }
+
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+            val downstreamKbps = caps.linkDownstreamBandwidthKbps
+            if (downstreamKbps >= 15_000) {
+                return 2_500_000 // Strong 5G -> 2.5 Mbps
+            }
+        }
+
+        return 1_000_000 // LTE or weak signal -> 1.0 Mbps
+    }
 }

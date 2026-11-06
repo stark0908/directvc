@@ -110,3 +110,18 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - Verify both phones negotiate `SRTP_AEAD_AES_256_GCM` and DTLS `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384`.
     - Minimize Phone A (without screen share active) and verify Phone A stops sending camera/mic and Phone B displays 'Peer paused'.
     - Verify Android recent apps switcher shows a blank/hidden preview due to `FLAG_SECURE`.
+12. **Camera Auto-Exposure in Dim Room (Device):**
+    - Move Phone A to a dimly lit room (< 10 lux).
+    - Inspect camera AE frame rate via `adb shell dumpsys media.camera`.
+    - Verify frame rate drops to ~24 FPS rather than locking at 30 FPS, avoiding underexposed, noisy frames.
+13. **First-Frame Video Clarity (Device):**
+    - Connect a call on Wi-Fi/5G.
+    - Confirm video is sharp 1080p from the very first frame without an initial low-bitrate blocky ramp-up.
+14. **Intra-Refresh & No Periodic Quality Pulsing (Device):**
+    - Observe a static or slow-moving camera scene for 60 seconds.
+    - Verify video stream bitrate is smooth and devoid of 1-second or 2-second periodic I-frame bitrate spikes and visual pulsing artifacts.
+15. **Phase 8 Gate: 1080p Quality Verification on Real Calls (Device & Human):**
+    - Conduct a 10-minute 1080p call between OnePlus 12R and Samsung Galaxy S24 over Wi-Fi and 5G.
+    - Verify hardware encoding via Adreno VPU (`c2.qti.hevc.encoder`) and decoding (`c2.qti.hevc.decoder`) via logcat.
+    - Verify frame rate stays 24–30 FPS and average bitrate is ~2.5 Mbps.
+    - Confirm both callers accept video quality as crisp and natural.

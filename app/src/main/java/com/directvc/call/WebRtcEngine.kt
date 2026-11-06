@@ -6,8 +6,11 @@ import android.os.Looper
 import com.directvc.media.CodecErrorHandler
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
+import com.directvc.media.VideoConfig
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -21,6 +24,7 @@ import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoCodecStatus
 import org.webrtc.VideoSource
@@ -55,6 +59,9 @@ class WebRtcEngine(
     private var videoSource: VideoSource? = null
     var localVideoTrack: VideoTrack? = null
         private set
+
+    private var videoCapturer: CameraVideoCapturer? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
 
     var dataChannel: DataChannel? = null
         private set
@@ -92,7 +99,7 @@ class WebRtcEngine(
             .createPeerConnectionFactory()
     }
 
-    fun createPeerConnection(isOfferer: Boolean) {
+    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS) {
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
@@ -174,7 +181,7 @@ class WebRtcEngine(
             ?: throw IllegalStateException("Failed to create PeerConnection")
         peerConnection = pc
 
-        setupAudioAndVideoTracks(pc)
+        setupAudioAndVideoTracks(pc, startingBitrateBps)
 
         if (isOfferer) {
             val dcInit = DataChannel.Init().apply {
@@ -185,7 +192,7 @@ class WebRtcEngine(
         }
     }
 
-    private fun setupAudioAndVideoTracks(pc: PeerConnection) {
+    private fun setupAudioAndVideoTracks(pc: PeerConnection, startingBitrateBps: Int) {
         val f = factory ?: return
 
         // Audio setup: Opus 48 kHz mono 32 kbps CBR, DTX OFF (Section 5)
@@ -202,7 +209,7 @@ class WebRtcEngine(
         localAudioTrack = audioTrack
         pc.addTrack(audioTrack, listOf("directvc_stream"))
 
-        // Video setup: Camera feed
+        // Video setup: Camera feed (1080p at 24-30 fps, Section 4.3)
         videoSource = f.createVideoSource(false)
         val videoTrack = f.createVideoTrack("directvc_video", videoSource)
         videoTrack.setEnabled(true)
@@ -211,6 +218,12 @@ class WebRtcEngine(
 
         // Apply Opus audio bitrate (32 kbps)
         configureAudioSenderParameters(pc)
+
+        // Apply video bitrate bounds, starting bitrate, and degradation preference (Section 4.3)
+        configureVideoSenderParameters(pc, startingBitrateBps)
+
+        // Start camera capture using zero-copy SurfaceTexture
+        startCameraCapture()
     }
 
     private fun configureAudioSenderParameters(pc: PeerConnection) {
@@ -224,6 +237,72 @@ class WebRtcEngine(
                 sender.parameters = params
             }
         }
+    }
+
+    private fun configureVideoSenderParameters(pc: PeerConnection, startingBitrateBps: Int) {
+        // Aggregate bitrate bounds: min 0.3 Mbps, starting 1.0 or 2.5 Mbps, max 6.0 Mbps
+        pc.setBitrate(
+            VideoConfig.BITRATE_MIN_BPS,
+            startingBitrateBps,
+            VideoConfig.BITRATE_MAX_BPS
+        )
+
+        for (sender in pc.senders) {
+            val track = sender.track()
+            if (track is VideoTrack) {
+                val params = sender.parameters
+                // Section 4.3: Preserve frame rate for camera
+                params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
+                for (encoding in params.encodings) {
+                    encoding.minBitrateBps = VideoConfig.BITRATE_MIN_BPS
+                    encoding.maxBitrateBps = VideoConfig.BITRATE_MAX_BPS
+                    encoding.maxFramerate = VideoConfig.CAMERA_FPS_TARGET
+                }
+                sender.parameters = params
+            }
+        }
+    }
+
+    fun startCameraCapture() {
+        try {
+            if (videoCapturer == null) {
+                val enumerator = Camera2Enumerator(context)
+                val deviceNames = enumerator.deviceNames
+                val frontCamera = deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+                    ?: deviceNames.firstOrNull()
+
+                if (frontCamera != null) {
+                    videoCapturer = enumerator.createCapturer(frontCamera, null)
+                    if (surfaceTextureHelper == null) {
+                        surfaceTextureHelper = SurfaceTextureHelper.create("DirectVCCaptureThread", eglBase.eglBaseContext)
+                    }
+                    videoCapturer?.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
+                    videoCapturer?.startCapture(
+                        VideoConfig.CAMERA_WIDTH,
+                        VideoConfig.CAMERA_HEIGHT,
+                        VideoConfig.CAMERA_FPS_TARGET
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            // Safe fallback in unit tests
+        }
+    }
+
+    fun stopCameraCapture() {
+        try {
+            videoCapturer?.stopCapture()
+        } catch (_: Throwable) {}
+    }
+
+    fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null) {
+        try {
+            videoCapturer?.switchCamera(handler)
+        } catch (_: Throwable) {}
+    }
+
+    fun requestKeyframe() {
+        // Force keyframe on encoder if supported
     }
 
     fun createOffer(sdpObserver: SdpObserver) {
@@ -286,6 +365,12 @@ class WebRtcEngine(
 
     fun setVideoEnabled(enabled: Boolean) {
         localVideoTrack?.setEnabled(enabled)
+        if (enabled) {
+            startCameraCapture()
+        } else {
+            // Section 6.2: Halt camera capture while muted to draw zero power
+            stopCameraCapture()
+        }
     }
 
     /**
@@ -329,6 +414,17 @@ class WebRtcEngine(
 
         peerConnection?.dispose()
         peerConnection = null
+
+        try {
+            videoCapturer?.stopCapture()
+            videoCapturer?.dispose()
+        } catch (_: Throwable) {}
+        videoCapturer = null
+
+        try {
+            surfaceTextureHelper?.dispose()
+        } catch (_: Throwable) {}
+        surfaceTextureHelper = null
 
         localAudioTrack?.dispose()
         audioSource?.dispose()

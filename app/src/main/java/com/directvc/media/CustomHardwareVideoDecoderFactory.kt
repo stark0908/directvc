@@ -40,7 +40,17 @@ class CustomHardwareVideoDecoderFactory(
             return null
         }
 
-        val decoder = hardwareDelegate.createDecoder(info) ?: return null
+        // Delegate to hardware decoder with custom DirectVC MediaCodec configuration
+        // (KEY_PRIORITY = 0, KEY_LOW_LATENCY = 1)
+        val mimeTypeName = if (name.contains("H265") || name.contains("HEVC")) "H265" else "H264"
+        val customDecoder = try {
+            val codecName = if (mimeTypeName == "H265") CodecConstants.QTI_HEVC_DECODER else CodecConstants.QTI_AVC_DECODER
+            org.webrtc.DirectVcMediaCodecCustomizer.createDecoder(codecName, mimeTypeName, 21, eglContext)
+        } catch (_: Throwable) {
+            null
+        }
+
+        val decoder = customDecoder ?: hardwareDelegate.createDecoder(info) ?: return null
         return ResilientVideoDecoder(decoder, info, this, codecErrorHandler)
     }
 

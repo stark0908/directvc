@@ -11,6 +11,7 @@ interface DataChannelListener {
     fun onVideoPausedStateChanged(isVideoPaused: Boolean)
     fun onReconnectRequested()
     fun onEncryptedMessageReceived(encJson: JSONObject)
+    fun onKeyframeRequested()
 }
 
 class DataChannelController(
@@ -57,6 +58,11 @@ class DataChannelController(
         sendMessage(json)
     }
 
+    fun sendKeyframeRequest() {
+        val json = JSONObject().apply { put("t", "request_keyframe") }
+        sendMessage(json)
+    }
+
     fun sendEncryptedPayload(encJson: JSONObject) {
         sendMessage(encJson)
     }
@@ -87,6 +93,7 @@ class DataChannelController(
                 "paused" -> listener.onPausedStateChanged(json.optBoolean("on", false))
                 "video_paused" -> listener.onVideoPausedStateChanged(json.optBoolean("on", false))
                 "reconnect" -> listener.onReconnectRequested()
+                "request_keyframe" -> listener.onKeyframeRequested()
                 "enc" -> listener.onEncryptedMessageReceived(json)
             }
         } catch (_: Exception) {}

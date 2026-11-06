@@ -47,8 +47,17 @@ class CustomHardwareVideoEncoderFactory(
             return null
         }
 
-        // Delegate to hardware encoder factory; software fallback is disabled
-        val encoder = hardwareDelegate.createEncoder(info) ?: return null
+        // Delegate to hardware encoder with custom DirectVC MediaCodec configuration
+        // (KEY_PRIORITY = 0, intra-refresh)
+        val mimeTypeName = if (name.contains("H265") || name.contains("HEVC")) "H265" else "H264"
+        val customEncoder = try {
+            val codecName = if (mimeTypeName == "H265") CodecConstants.QTI_HEVC_ENCODER else CodecConstants.QTI_AVC_ENCODER
+            org.webrtc.DirectVcMediaCodecCustomizer.createEncoder(codecName, mimeTypeName, info.params, eglContext)
+        } catch (_: Throwable) {
+            null
+        }
+
+        val encoder = customEncoder ?: hardwareDelegate.createEncoder(info) ?: return null
 
         return ResilientVideoEncoder(encoder, info, this, codecErrorHandler)
     }
@@ -61,6 +70,11 @@ class CustomHardwareVideoEncoderFactory(
     ) : VideoEncoder {
 
         private var hasReinitialized = false
+        private var forceKeyframe = false
+
+        fun requestKeyframe() {
+            forceKeyframe = true
+        }
 
         override fun initEncode(settings: VideoEncoder.Settings, callback: VideoEncoder.Callback): VideoCodecStatus {
             return delegate.initEncode(settings, callback)
@@ -71,7 +85,13 @@ class CustomHardwareVideoEncoderFactory(
         }
 
         override fun encode(frame: VideoFrame, encodeInfo: VideoEncoder.EncodeInfo): VideoCodecStatus {
-            val status = delegate.encode(frame, encodeInfo)
+            val actualEncodeInfo = if (forceKeyframe) {
+                forceKeyframe = false
+                VideoEncoder.EncodeInfo(arrayOf(org.webrtc.EncodedImage.FrameType.VideoFrameKey))
+            } else {
+                encodeInfo
+            }
+            val status = delegate.encode(frame, actualEncodeInfo)
             if (status != VideoCodecStatus.OK && status != VideoCodecStatus.NO_OUTPUT) {
                 if (!hasReinitialized) {
                     hasReinitialized = true
@@ -94,7 +114,9 @@ class CustomHardwareVideoEncoderFactory(
         }
 
         override fun getScalingSettings(): VideoEncoder.ScalingSettings {
-            return delegate.scalingSettings
+            // Section 4.3: Tune resolution scaling to be less eager than default (low=28, high=42)
+            // Holds 1080p as long as quality allows, stepping down to 720p/540p only under real congestion
+            return VideoEncoder.ScalingSettings(VideoConfig.QP_SCALE_LOW, VideoConfig.QP_SCALE_HIGH)
         }
 
         override fun getImplementationName(): String {
