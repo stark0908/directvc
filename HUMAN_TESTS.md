@@ -163,3 +163,17 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - Conduct a continuous 30-minute 1080p call in a 25°C room.
     - Monitor `adb shell dumpsys thermalservice` and `PowerManager.getThermalHeadroom()`.
     - Confirm `thermalStatus` stays below `THERMAL_STATUS_SEVERE` and kernel never triggers CPU/GPU emergency thermal throttling.
+25. **Phase 12 Gate: Section 8 Empirical Metric Targets Test Suite (Device & Human):**
+    - Perform end-to-end testing between Phone A (OnePlus 12R) and Phone B (Samsung Galaxy S24) to verify:
+      1. **Call Establishment Time:** Measure time from opening DirectVC on both devices to first decoded video frame. Target: < 2.0 seconds.
+      2. **End-to-End Latency:** Perform optical glass-to-glass stopwatch test. Point Phone A camera at stopwatch screen, display on Phone B, film both screens with a high-speed camera. Target: < 200 ms.
+      3. **Inter-city 5G Latency (City A to City B):** Measure round-trip time between City A (Airtel/Jio 5G) and City B (Airtel/Jio 5G). Target: < 250 ms.
+      4. **Hardware Codec Verification:** Query `getStats()` report for `c2.qti.hevc.encoder` on Phone A and `c2.qti.hevc.decoder` on Phone B. Target: 100% hardware Adreno VPU.
+      5. **Keystore Signing Speed:** Measure StrongBox/TEE signing duration. Target: < 300 ms.
+      6. **Zero Idle Drain:** Close DirectVC; inspect `adb shell dumpsys alarm` and `adb shell dumpsys jobscheduler`. Confirm zero background wake locks, zero jobs, zero alarm triggers.
+      7. **Reconnection on Network Switch:** During active call, toggle Wi-Fi to cellular. Target: < 3.0 seconds recovery.
+      8. **10-Second Airplane Mode Loss:** Toggle Airplane mode for 10s. Confirm automatic session resumption.
+      9. **Weak Network Audio Protection:** Throttle bandwidth < 350 kbps. Verify video pauses while 32 kbps voice continues cleanly.
+      10. **5-Minute Background Survival:** Minimize DirectVC and lock screen. Verify call survives 5 minutes in CallService.
+      11. **Crash Rejoin:** Force kill app via `adb shell am force-stop com.directvc` and reopen. Verify automatic reconnection without re-pairing.
+      12. **End Call:** Tap End Call. Confirm phone never reconnects automatically.

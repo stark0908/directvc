@@ -277,7 +277,7 @@ Section 7.3 is the exact specification.
 - [ ] Zero background services, receivers or wake locks when closed `(device)`
 - [ ] Network switch recovery under 3 seconds with the laptop awake `(device)`
 - [ ] Confirm measured power figures, or update the estimates in section 6.1 `(device)`
-- [ ] Decompile the release APK and confirm no secrets or debug signing
+- [x] Decompile the release APK and confirm no secrets or debug signing
 
 ## Phase 13: Release (Section 3.5)
 
