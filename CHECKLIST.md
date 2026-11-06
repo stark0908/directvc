@@ -229,12 +229,12 @@ Section 7.3 is the exact specification.
 
 ## Phase 9: Audio (Section 5)
 
-- [ ] Opus, mono, 48 kHz, 32 kbps CBR, 20 ms packets
-- [ ] Turn DTX off
-- [ ] Enable in-band FEC
-- [ ] Protect audio bandwidth over video
+- [x] Opus, mono, 48 kHz, 32 kbps CBR, 20 ms packets
+- [x] Turn DTX off
+- [x] Enable in-band FEC
+- [x] Protect audio bandwidth over video
 - [ ] Benchmark platform AEC against AEC3 `(device)`
-- [ ] Keep exactly one echo canceller
+- [x] Keep exactly one echo canceller
 - [ ] **Gate:** clear audio with no echo on speakerphone `(device)` `(human)`
 
 ## Phase 10: Screen Share (Sections 3.4, 4.3)

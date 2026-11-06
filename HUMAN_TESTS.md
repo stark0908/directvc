@@ -125,3 +125,12 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - Verify hardware encoding via Adreno VPU (`c2.qti.hevc.encoder`) and decoding (`c2.qti.hevc.decoder`) via logcat.
     - Verify frame rate stays 24–30 FPS and average bitrate is ~2.5 Mbps.
     - Confirm both callers accept video quality as crisp and natural.
+16. **Platform AEC vs WebRTC AEC3 Benchmark (Device & Human):**
+    - Place Phone A and Phone B in a call with speakerphone volume at 100%.
+    - Test Run 1 (Platform AEC): Verify `AudioConfig.usePlatformHardwareAec = true`. Speak into Phone A; confirm Phone B speaker audio does not echo back into Phone A mic. Record CPU load via `adb shell top`.
+    - Test Run 2 (Software AEC3): Set `AudioConfig.usePlatformHardwareAec = false`. Repeat echo test and compare echo cancellation quality and latency.
+    - Confirm exactly one canceller is used with zero dual-canceller artifacts.
+17. **Phase 9 Gate: Speakerphone Echo and Full-Duplex Audio (Device & Human):**
+    - Place both devices on speakerphone at maximum volume.
+    - Perform simultaneous speech (double-talk test) for 2 minutes.
+    - Confirm zero acoustic feedback, zero audible echo, and pristine full-duplex Opus voice clarity at 32 kbps CBR.

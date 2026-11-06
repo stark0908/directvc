@@ -3,6 +3,7 @@ package com.directvc.call
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.directvc.media.AudioConfig
 import com.directvc.media.CodecErrorHandler
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
@@ -29,6 +30,7 @@ import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoCodecStatus
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
 
 interface WebRtcEventListener {
     fun onLocalDescriptionCreated(sdp: SessionDescription)
@@ -92,11 +94,31 @@ class WebRtcEngine(
             disableNetworkMonitor = false
         }
 
-        factory = PeerConnectionFactory.builder()
+        val useHardwareAec = AudioConfig.usePlatformHardwareAec &&
+            try { JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported() } catch (_: Throwable) { false }
+
+        val adm = try {
+            JavaAudioDeviceModule.builder(context)
+                .setSampleRate(AudioConfig.SAMPLE_RATE_HZ)
+                .setUseStereoInput(false)
+                .setUseStereoOutput(false)
+                .setUseHardwareAcousticEchoCanceler(useHardwareAec)
+                .setUseHardwareNoiseSuppressor(useHardwareAec && try { JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported() } catch (_: Throwable) { false })
+                .createAudioDeviceModule()
+        } catch (_: Throwable) {
+            null
+        }
+
+        val builder = PeerConnectionFactory.builder()
             .setOptions(pcfOptions)
             .setVideoEncoderFactory(encoderFactory)
             .setVideoDecoderFactory(decoderFactory)
-            .createPeerConnectionFactory()
+
+        if (adm != null) {
+            builder.setAudioDeviceModule(adm)
+        }
+
+        factory = builder.createPeerConnectionFactory()
     }
 
     fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS) {
@@ -196,11 +218,16 @@ class WebRtcEngine(
         val f = factory ?: return
 
         // Audio setup: Opus 48 kHz mono 32 kbps CBR, DTX OFF (Section 5)
+        // Keep exactly one echo canceller: disable software AEC if platform hardware AEC is active.
+        val isHardwareAecActive = AudioConfig.usePlatformHardwareAec &&
+            try { JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported() } catch (_: Throwable) { false }
+        val useSoftwareAec = !isHardwareAecActive
+
         val audioConstraints = MediaConstraints().apply {
-            optional.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+            optional.add(MediaConstraints.KeyValuePair("googEchoCancellation", useSoftwareAec.toString()))
             optional.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
             optional.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
-            optional.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+            optional.add(MediaConstraints.KeyValuePair("googNoiseSuppression", useSoftwareAec.toString()))
         }
 
         audioSource = f.createAudioSource(audioConstraints)
@@ -216,7 +243,7 @@ class WebRtcEngine(
         localVideoTrack = videoTrack
         pc.addTrack(videoTrack, listOf("directvc_stream"))
 
-        // Apply Opus audio bitrate (32 kbps)
+        // Apply Opus audio bitrate (32 kbps CBR) and priority protection
         configureAudioSenderParameters(pc)
 
         // Apply video bitrate bounds, starting bitrate, and degradation preference (Section 4.3)
@@ -232,7 +259,9 @@ class WebRtcEngine(
             if (track is AudioTrack) {
                 val params = sender.parameters
                 for (encoding in params.encodings) {
-                    encoding.maxBitrateBps = 32000 // 32 kbps CBR (Section 5)
+                    encoding.minBitrateBps = AudioConfig.BITRATE_BPS
+                    encoding.maxBitrateBps = AudioConfig.BITRATE_BPS // 32 kbps CBR (Section 5)
+                    encoding.bitratePriority = 2.0 // Protect audio allocation over video
                 }
                 sender.parameters = params
             }
@@ -313,7 +342,8 @@ class WebRtcEngine(
         peerConnection?.createOffer(object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription?) {
                 if (desc != null) {
-                    val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(desc.description)
+                    val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(desc.description)
+                    val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
                     sdpObserver.onCreateSuccess(SessionDescription(desc.type, sanitized))
                 } else {
                     sdpObserver.onCreateSuccess(null)
@@ -333,7 +363,8 @@ class WebRtcEngine(
         peerConnection?.createAnswer(object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription?) {
                 if (desc != null) {
-                    val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(desc.description)
+                    val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(desc.description)
+                    val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
                     sdpObserver.onCreateSuccess(SessionDescription(desc.type, sanitized))
                 } else {
                     sdpObserver.onCreateSuccess(null)
@@ -346,12 +377,14 @@ class WebRtcEngine(
     }
 
     fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
-        val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
+        val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
+        val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
         peerConnection?.setLocalDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
     }
 
     fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
-        val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
+        val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
+        val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
         peerConnection?.setRemoteDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
     }
 
