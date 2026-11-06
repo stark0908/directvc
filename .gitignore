@@ -7,7 +7,8 @@ app/build/
 *.ap_
 bin/
 server/bin/
-directvc
+/directvc
+/server/directvc
 *.exe
 *.test
 *.out
