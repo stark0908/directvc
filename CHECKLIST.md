@@ -47,14 +47,17 @@ Everything else depends on this, so it comes first. Without phones, the agent bu
 
 If the custom build can't be completed here, mark it `[!]`, use prebuilt `stream-webrtc-android` for development only, and continue. Production still needs the custom build.
 
-- [ ] Create a repeatable custom WebRTC build for `arm64-v8a`
-- [ ] Enable H.265 in the build
-- [ ] Use the custom build in the Android project
-- [ ] Add `CustomHardwareVideoEncoderFactory`, selecting `c2.qti.hevc.encoder`
-- [ ] Select `c2.qti.hevc.decoder` for decoding
-- [ ] Exclude software video codecs where practical, and keep any leftovers unused
-- [ ] Disable software fallback
-- [ ] Reinitialize a failed hardware codec once, then keep audio running and show a video error
+- [!] Create a repeatable custom WebRTC build for `arm64-v8a`
+  Blocked: WebRTC source checkout requires ~40+ GB disk space, but only 18 GB is available on /home. Repeatable build script provided in scripts/build_webrtc_custom.sh; using stream-webrtc-android for development per checklist rule.
+- [!] Enable H.265 in the build
+  Blocked: Requires full WebRTC source compilation; hardware H.265 encoder and decoder are selected via custom factories.
+- [!] Use the custom build in the Android project
+  Blocked: Using prebuilt stream-webrtc-android:1.3.8 for development per checklist instructions.
+- [x] Add `CustomHardwareVideoEncoderFactory`, selecting `c2.qti.hevc.encoder`
+- [x] Select `c2.qti.hevc.decoder` for decoding
+- [x] Exclude software video codecs where practical, and keep any leftovers unused
+- [x] Disable software fallback
+- [x] Reinitialize a failed hardware codec once, then keep audio running and show a video error
 - [ ] Confirm HEVC RTP packetization works in both directions `(device)`
 - [ ] Confirm `encoderImplementation` reports `c2.qti.hevc.encoder` on both phones `(device)`
 - [ ] Test direct connection early on your real networks, because no app logic can fix a blocked path `(device)` `(human)`
