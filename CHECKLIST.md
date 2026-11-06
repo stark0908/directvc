@@ -95,22 +95,22 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 
 ## Phase 4: Session Handshake (Section 3.2)
 
-- [ ] Generate in-memory ephemeral X25519 keys and 32-byte nonces at launch
-- [ ] Build the sorted, domain-separated transcript exactly as designed
-- [ ] Implement the phone-to-phone payloads, key derivation, nonce and additional data in section 7.3
-- [ ] Send the encrypted `offer` right after `sig`, with the answerer holding it until the signature verifies
-- [ ] Add `proto` and `app` to `hello`, and show Update Needed on a `proto` mismatch
-- [ ] Sign `"DirectVC-session-v1" || Role || Transcript` once per session
-- [ ] Verify the signature against the pinned key
-- [ ] Derive one AES-256-GCM key per direction with HKDF
-- [ ] Encrypt all SDP, DTLS fingerprints and ICE candidates end to end
-- [ ] Use per-direction counter nonces, and reject repeated or older counters
-- [ ] Add ICE generation numbers and the offer hash to answers
-- [ ] Verify signatures and tags before any SDP or ICE string reaches WebRTC
-- [ ] Erase session keys when the call ends
-- [ ] Choose the offerer by public key byte order
-- [ ] Test a wrong key, replayed handshake, tampered ciphertext, reordered counter and swapped fingerprint
-- [ ] **Gate:** all rejection tests pass
+- [x] Generate in-memory ephemeral X25519 keys and 32-byte nonces at launch
+- [x] Build the sorted, domain-separated transcript exactly as designed
+- [x] Implement the phone-to-phone payloads, key derivation, nonce and additional data in section 7.3
+- [x] Send the encrypted `offer` right after `sig`, with the answerer holding it until the signature verifies
+- [x] Add `proto` and `app` to `hello`, and show Update Needed on a `proto` mismatch
+- [x] Sign `"DirectVC-session-v1" || Role || Transcript` once per session
+- [x] Verify the signature against the pinned key
+- [x] Derive one AES-256-GCM key per direction with HKDF
+- [x] Encrypt all SDP, DTLS fingerprints and ICE candidates end to end
+- [x] Use per-direction counter nonces, and reject repeated or older counters
+- [x] Add ICE generation numbers and the offer hash to answers
+- [x] Verify signatures and tags before any SDP or ICE string reaches WebRTC
+- [x] Erase session keys when the call ends
+- [x] Choose the offerer by public key byte order
+- [x] Test a wrong key, replayed handshake, tampered ciphertext, reordered counter and swapped fingerprint
+- [x] **Gate:** all rejection tests pass
 
 ## Phase 5: Laptop Daemon (Section 7.1)
 

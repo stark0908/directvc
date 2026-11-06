@@ -1,0 +1,356 @@
+package com.directvc.session
+
+import com.directvc.crypto.CryptoUtils
+import com.directvc.crypto.IdentitySigner
+import org.json.JSONObject
+import java.security.KeyPair
+
+enum class HandshakeState {
+    IDLE,
+    HELLO_SENT,
+    HELLO_EXCHANGED,
+    SIG_VERIFIED,
+    ACTIVE,
+    FAILED,
+    UPDATE_NEEDED
+}
+
+class SessionHandshakeManager(
+    val localSigner: IdentitySigner,
+    val pinnedPeerPublicKey: ByteArray
+) {
+
+    var state: HandshakeState = HandshakeState.IDLE
+        private set
+
+    var failureReason: String? = null
+        private set
+
+    // Role selection based on public key byte comparison (Section 3.2 & 7.3)
+    val isOfferer: Boolean =
+        CryptoUtils.compareByteArrays(localSigner.publicKeyDer, pinnedPeerPublicKey) < 0
+
+    val localRole: Byte = if (isOfferer) SessionCrypto.ROLE_OFFERER else SessionCrypto.ROLE_ANSWERER
+    val peerRole: Byte = if (isOfferer) SessionCrypto.ROLE_ANSWERER else SessionCrypto.ROLE_OFFERER
+
+    // Ephemeral values generated at launch
+    var localNonce: ByteArray = ByteArray(0)
+        private set
+    var localEphemeralKeyPair: KeyPair? = null
+        private set
+
+    // Peer ephemeral values
+    var peerNonce: ByteArray? = null
+        private set
+    var peerEphemeralKeyDer: ByteArray? = null
+        private set
+
+    // Transcript & directional keys
+    var transcript: ByteArray? = null
+        private set
+    var sendKey: ByteArray? = null
+        private set
+    var recvKey: ByteArray? = null
+        private set
+
+    // Counter nonces (start at 1, per direction)
+    var sendCounter: Long = 1L
+        private set
+    var lastReceivedCounter: Long = 0L
+        private set
+
+    // Offerer holds offer SDP for offer_hash check; Answerer holds offer until signature verifies
+    var heldOfferPayload: JSONObject? = null
+        private set
+    var sentOfferSdp: String? = null
+        private set
+
+    var peerSignatureVerified: Boolean = false
+        private set
+
+    /**
+     * Launch: generate in-memory ephemeral X25519 keypair and 32-byte nonce.
+     * Returns the `hello` message payload.
+     */
+    fun startSession(): JSONObject {
+        localNonce = CryptoUtils.generateRandomNonce(32)
+        localEphemeralKeyPair = SessionCrypto.generateEphemeralX25519()
+        sendCounter = 1L
+        lastReceivedCounter = 0L
+        peerSignatureVerified = false
+        heldOfferPayload = null
+        sentOfferSdp = null
+
+        state = HandshakeState.HELLO_SENT
+        failureReason = null
+
+        val hello = JSONObject()
+        hello.put("t", "hello")
+        hello.put("n", CryptoUtils.toBase64Url(localNonce))
+        hello.put("e", CryptoUtils.toBase64Url(localEphemeralKeyPair!!.public.encoded))
+        hello.put("proto", SessionCrypto.PROTO_VERSION)
+        hello.put("app", SessionCrypto.APP_VERSION)
+        return hello
+    }
+
+    /**
+     * Process peer's `hello` message.
+     * Checks `proto` version, derives transcript, derives directional keys, and returns our `sig`.
+     */
+    fun handlePeerHello(helloJson: JSONObject): JSONObject {
+        val proto = helloJson.optInt("proto", 0)
+        if (proto != SessionCrypto.PROTO_VERSION) {
+            state = HandshakeState.UPDATE_NEEDED
+            failureReason = "Protocol version mismatch: peer has $proto, expected ${SessionCrypto.PROTO_VERSION}"
+            throw ProtocolException(failureReason)
+        }
+
+        val nBase64 = helloJson.getString("n")
+        val eBase64 = helloJson.getString("e")
+        val pNonce = CryptoUtils.fromBase64Url(nBase64)
+        val pEphemeral = CryptoUtils.fromBase64Url(eBase64)
+
+        if (pNonce.size != 32) {
+            abortSession("Invalid peer nonce size: ${pNonce.size}")
+            throw IllegalArgumentException(failureReason)
+        }
+
+        peerNonce = pNonce
+        peerEphemeralKeyDer = pEphemeral
+
+        // Order values: low and high ordered by DER identity public keys
+        val pkLow = if (isOfferer) localSigner.publicKeyDer else pinnedPeerPublicKey
+        val pkHigh = if (isOfferer) pinnedPeerPublicKey else localSigner.publicKeyDer
+        val nonceLow = if (isOfferer) localNonce else pNonce
+        val nonceHigh = if (isOfferer) pNonce else localNonce
+        val ephemLow = if (isOfferer) localEphemeralKeyPair!!.public.encoded else pEphemeral
+        val ephemHigh = if (isOfferer) pEphemeral else localEphemeralKeyPair!!.public.encoded
+
+        // Compute transcript
+        val trans = SessionCrypto.computeTranscript(
+            pkLow, pkHigh, nonceLow, nonceHigh, ephemLow, ephemHigh
+        )
+        transcript = trans
+
+        // Compute shared secret and directional keys
+        val sharedSecret = SessionCrypto.computeSharedSecret(
+            localEphemeralKeyPair!!.private,
+            pEphemeral
+        )
+        val (offererKey, answererKey) = SessionCrypto.deriveSessionKeys(sharedSecret, trans)
+        SessionCrypto.wipeKey(sharedSecret)
+
+        if (isOfferer) {
+            sendKey = offererKey
+            recvKey = answererKey
+        } else {
+            sendKey = answererKey
+            recvKey = offererKey
+        }
+
+        // Generate session signature
+        val sigData = SessionCrypto.computeSessionSignatureData(localRole, trans)
+        val localSig = localSigner.sign(sigData)
+
+        state = HandshakeState.HELLO_EXCHANGED
+
+        val sigJson = JSONObject()
+        sigJson.put("t", "sig")
+        sigJson.put("s", CryptoUtils.toBase64Url(localSig))
+        return sigJson
+    }
+
+    /**
+     * Process peer's session signature. Verified against pinned peer key.
+     */
+    fun handlePeerSig(sigJson: JSONObject): Boolean {
+        val sBase64 = sigJson.getString("s")
+        val peerSig = CryptoUtils.fromBase64Url(sBase64)
+        val trans = transcript ?: throw IllegalStateException("Transcript not computed")
+
+        val expectedData = SessionCrypto.computeSessionSignatureData(peerRole, trans)
+        val verified = CryptoUtils.verifyEcdsaSignature(pinnedPeerPublicKey, expectedData, peerSig)
+        if (!verified) {
+            abortSession("Peer session signature verification failed! Untrusted peer or replay attack.")
+            throw SecurityException(failureReason)
+        }
+
+        peerSignatureVerified = true
+        state = HandshakeState.SIG_VERIFIED
+        return true
+    }
+
+    /**
+     * Offerer creates encrypted `offer`.
+     */
+    fun createEncryptedOffer(sdp: String, gen: Int = 1): JSONObject {
+        if (!isOfferer) {
+            throw IllegalStateException("Only the offerer can create an offer")
+        }
+        sentOfferSdp = sdp
+        val offerMsg = JSONObject().apply {
+            put("t", "offer")
+            put("gen", gen)
+            put("sdp", sdp)
+        }
+        return encryptPayload(offerMsg)
+    }
+
+    /**
+     * Answerer receives offer. If signature not yet verified, holds offer.
+     */
+    fun receiveEncryptedOffer(encJson: JSONObject): JSONObject? {
+        if (isOfferer) {
+            throw IllegalStateException("Answerer alone receives initial offers")
+        }
+        if (!peerSignatureVerified) {
+            // Section 2.1 & 3.2: Hold offer until signature verifies
+            heldOfferPayload = encJson
+            return null
+        }
+        return decryptPayload(encJson)
+    }
+
+    /**
+     * Answerer processes held offer after signature verifies.
+     */
+    fun processHeldOffer(): JSONObject? {
+        val held = heldOfferPayload ?: return null
+        heldOfferPayload = null
+        return decryptPayload(held)
+    }
+
+    /**
+     * Answerer creates encrypted `answer`, binding offer_hash.
+     */
+    fun createEncryptedAnswer(answerSdp: String, offerSdp: String, gen: Int = 1): JSONObject {
+        if (isOfferer) {
+            throw IllegalStateException("Only the answerer creates answers")
+        }
+        val offerHash = CryptoUtils.computeSha256(offerSdp.toByteArray(Charsets.UTF_8))
+        val answerMsg = JSONObject().apply {
+            put("t", "answer")
+            put("gen", gen)
+            put("offer_hash", CryptoUtils.toBase64Url(offerHash))
+            put("sdp", answerSdp)
+        }
+        return encryptPayload(answerMsg)
+    }
+
+    /**
+     * Offerer receives encrypted answer. Verifies signature first, then decrypts and checks offer_hash.
+     */
+    fun receiveEncryptedAnswer(encJson: JSONObject): JSONObject {
+        if (!isOfferer) {
+            throw IllegalStateException("Only offerer receives answers")
+        }
+        if (!peerSignatureVerified) {
+            abortSession("Cannot process answer before peer signature is verified")
+            throw SecurityException(failureReason)
+        }
+        val decrypted = decryptPayload(encJson)
+        val offerHashB64 = decrypted.getString("offer_hash")
+        val receivedHash = CryptoUtils.fromBase64Url(offerHashB64)
+
+        val myOfferSdp = sentOfferSdp ?: throw IllegalStateException("No sent offer SDP recorded")
+        val expectedHash = CryptoUtils.computeSha256(myOfferSdp.toByteArray(Charsets.UTF_8))
+
+        if (!receivedHash.contentEquals(expectedHash)) {
+            abortSession("Offer hash mismatch on answer! Handshake binding violated.")
+            throw SecurityException(failureReason)
+        }
+
+        state = HandshakeState.ACTIVE
+        return decrypted
+    }
+
+    /**
+     * Encrypt ICE candidate.
+     */
+    fun createEncryptedIceCandidate(mid: String, mline: Int, cand: String, gen: Int = 1): JSONObject {
+        val iceMsg = JSONObject().apply {
+            put("t", "ice")
+            put("gen", gen)
+            put("mid", mid)
+            put("mline", mline)
+            put("cand", cand)
+        }
+        return encryptPayload(iceMsg)
+    }
+
+    /**
+     * Decrypt ICE candidate.
+     */
+    fun receiveEncryptedIceCandidate(encJson: JSONObject): JSONObject {
+        if (!peerSignatureVerified) {
+            abortSession("Cannot process ICE candidate before peer signature is verified")
+            throw SecurityException(failureReason)
+        }
+        return decryptPayload(encJson)
+    }
+
+    /**
+     * Encrypt any payload using sendKey with strictly incrementing counter.
+     */
+    fun encryptPayload(plaintextJson: JSONObject): JSONObject {
+        val key = sendKey ?: throw IllegalStateException("Session send key not initialized")
+        val ctr = sendCounter++
+        val plaintextBytes = plaintextJson.toString().toByteArray(Charsets.UTF_8)
+        val ciphertext = SessionCrypto.encryptAesGcm(key, ctr, plaintextBytes)
+
+        return JSONObject().apply {
+            put("t", "enc")
+            put("ctr", ctr)
+            put("ct", CryptoUtils.toBase64Url(ciphertext))
+        }
+    }
+
+    /**
+     * Decrypt payload using recvKey. Rejects repeated or older counters.
+     */
+    fun decryptPayload(encJson: JSONObject): JSONObject {
+        val key = recvKey ?: throw IllegalStateException("Session recv key not initialized")
+        val ctr = encJson.getLong("ctr")
+
+        // Section 3.2: The receiver rejects repeated or older counters
+        if (ctr <= lastReceivedCounter) {
+            abortSession("Replay detected: received counter $ctr <= last counter $lastReceivedCounter")
+            throw SecurityException(failureReason)
+        }
+
+        val ctBase64 = encJson.getString("ct")
+        val ciphertext = CryptoUtils.fromBase64Url(ctBase64)
+
+        val plaintextBytes = try {
+            SessionCrypto.decryptAesGcm(key, ctr, ciphertext)
+        } catch (e: Exception) {
+            abortSession("AES-GCM decryption failed: tampered ciphertext or bad auth tag")
+            throw SecurityException(failureReason, e)
+        }
+
+        lastReceivedCounter = ctr
+        return JSONObject(String(plaintextBytes, Charsets.UTF_8))
+    }
+
+    fun abortSession(reason: String) {
+        state = HandshakeState.FAILED
+        failureReason = reason
+        eraseSession()
+    }
+
+    fun eraseSession() {
+        sendKey?.let { SessionCrypto.wipeKey(it) }
+        recvKey?.let { SessionCrypto.wipeKey(it) }
+        sendKey = null
+        recvKey = null
+        transcript = null
+        localNonce = ByteArray(0)
+        peerNonce = null
+        peerEphemeralKeyDer = null
+        heldOfferPayload = null
+        sentOfferSdp = null
+        peerSignatureVerified = false
+    }
+}
+
+class ProtocolException(message: String?) : Exception(message)
