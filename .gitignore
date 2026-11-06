@@ -1,0 +1,43 @@
+# Build outputs
+build/
+.gradle/
+app/build/
+*.apk
+*.aab
+*.ap_
+bin/
+server/bin/
+directvc
+*.exe
+*.test
+*.out
+
+# Android / Gradle local properties & caches
+local.properties
+.cxx/
+*.class
+
+# Keystores, certificates, and secrets (Section 3.5, Agent Rule 12)
+*.jks
+*.keystore
+*.key
+*.pem
+*.p12
+*.pk8
+*.der
+release.properties
+keystore.properties
+secrets/
+*.secret
+
+# DirectVC local state files (in case placed in repo)
+approved_keys.json
+pending.json
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.swp
+*~
