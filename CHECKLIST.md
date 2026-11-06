@@ -68,13 +68,13 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 
 ## Phase 2: Minimal UI (Section 1.3)
 
-- [ ] Use one Activity with plain Android Views
-- [ ] Use `SurfaceView`-based renderers for local and remote video
-- [ ] Build controls with `ImageButton`s and vector icons: mic mute, camera toggle, camera switch, screen share, end call
-- [ ] Show the Waiting and error states
-- [ ] Confirm Compose, Material 3, `material-icons-extended`, `zxing` and QR code UI are not used
-- [ ] Confirm the out-of-scope items are absent: ringing, Accept/Decline/Call buttons, accounts, contacts, chat, history, telemetry (section 1.2)
-- [ ] **Gate:** app builds with only the required dependencies
+- [x] Use one Activity with plain Android Views
+- [x] Use `SurfaceView`-based renderers for local and remote video
+- [x] Build controls with `ImageButton`s and vector icons: mic mute, camera toggle, camera switch, screen share, end call
+- [x] Show the Waiting and error states
+- [x] Confirm Compose, Material 3, `material-icons-extended`, `zxing` and QR code UI are not used
+- [x] Confirm the out-of-scope items are absent: ringing, Accept/Decline/Call buttons, accounts, contacts, chat, history, telemetry (section 1.2)
+- [x] **Gate:** app builds with only the required dependencies
 
 ## Phase 3: Identity and Remote Pairing (Section 3.1)
 
