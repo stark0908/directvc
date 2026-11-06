@@ -231,7 +231,19 @@ class WebRtcEngine(
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
         }
-        peerConnection?.createOffer(sdpObserver, constraints)
+        peerConnection?.createOffer(object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription?) {
+                if (desc != null) {
+                    val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(desc.description)
+                    sdpObserver.onCreateSuccess(SessionDescription(desc.type, sanitized))
+                } else {
+                    sdpObserver.onCreateSuccess(null)
+                }
+            }
+            override fun onSetSuccess() = sdpObserver.onSetSuccess()
+            override fun onCreateFailure(error: String?) = sdpObserver.onCreateFailure(error)
+            override fun onSetFailure(error: String?) = sdpObserver.onSetFailure(error)
+        }, constraints)
     }
 
     fun createAnswer(sdpObserver: SdpObserver) {
@@ -239,15 +251,29 @@ class WebRtcEngine(
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
         }
-        peerConnection?.createAnswer(sdpObserver, constraints)
+        peerConnection?.createAnswer(object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription?) {
+                if (desc != null) {
+                    val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(desc.description)
+                    sdpObserver.onCreateSuccess(SessionDescription(desc.type, sanitized))
+                } else {
+                    sdpObserver.onCreateSuccess(null)
+                }
+            }
+            override fun onSetSuccess() = sdpObserver.onSetSuccess()
+            override fun onCreateFailure(error: String?) = sdpObserver.onCreateFailure(error)
+            override fun onSetFailure(error: String?) = sdpObserver.onSetFailure(error)
+        }, constraints)
     }
 
     fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
-        peerConnection?.setLocalDescription(sdpObserver, sdp)
+        val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
+        peerConnection?.setLocalDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
     }
 
     fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
-        peerConnection?.setRemoteDescription(sdpObserver, sdp)
+        val sanitized = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
+        peerConnection?.setRemoteDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
     }
 
     fun addRemoteIceCandidate(candidate: IceCandidate) {
@@ -280,17 +306,17 @@ class WebRtcEngine(
                 }
             }
 
-            // Enforce AES-256-GCM (Section 3.3)
-            val isSrtpAllowed = srtpCipher.contains("AES_256_GCM", ignoreCase = true) ||
-                                srtpCipher.contains("AEAD_AES_256_GCM", ignoreCase = true)
-
-            if (!isSrtpAllowed) {
-                handler.post {
-                    listener.onCipherNegotiationRejected("Weak SRTP cipher negotiated: $srtpCipher")
+            val validation = com.directvc.security.MediaSecurityValidator.validateNegotiatedCiphers(srtpCipher, dtlsCipher)
+            when (validation) {
+                is com.directvc.security.CipherValidationResult.Allowed -> {
+                    handler.post {
+                        listener.onMediaCiphersVerified(srtpCipher, dtlsCipher)
+                    }
                 }
-            } else {
-                handler.post {
-                    listener.onMediaCiphersVerified(srtpCipher, dtlsCipher)
+                is com.directvc.security.CipherValidationResult.Rejected -> {
+                    handler.post {
+                        listener.onCipherNegotiationRejected(validation.reason)
+                    }
                 }
             }
         }

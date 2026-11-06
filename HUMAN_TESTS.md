@@ -104,3 +104,9 @@ This document tracks all test procedures that require physical devices (OnePlus 
 10. **Phase 6 Gate: Traversal Success Rate (Device):**
     - Perform 20 calls across diverse network combinations (Wi-Fi, LTE, 5G).
     - Verify direct connection rate is >= 99%. If symmetric NAT deadlocks occur, evaluate cloud TURN fallback.
+11. **Phase 7 Gate: Cipher Suite Verification on Real Devices (Device):**
+    - Connect Phone A and Phone B in a direct call.
+    - Inspect WebRTC stats / logcat filter `WebRtcEngine` for `srtpCipher` and `dtlsCipher`.
+    - Verify both phones negotiate `SRTP_AEAD_AES_256_GCM` and DTLS `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384`.
+    - Minimize Phone A (without screen share active) and verify Phone A stops sending camera/mic and Phone B displays 'Peer paused'.
+    - Verify Android recent apps switcher shows a blank/hidden preview due to `FLAG_SECURE`.

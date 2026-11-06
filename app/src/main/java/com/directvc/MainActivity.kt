@@ -722,6 +722,33 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnAction.setOnClickListener { onAction() }
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Section 3.4 & 2.4: Camera and mic stopped when minimized, unless screen sharing. Peer sees Paused.
+        if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
+            webRtcEngine?.setAudioEnabled(false)
+            webRtcEngine?.setVideoEnabled(false)
+            dataChannelController.sendPausedState(true)
+        } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
+                   callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
+            // Section 2.4: Closes daemon connection if minimized while waiting
+            signalingClient?.disconnect()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
+            webRtcEngine?.setAudioEnabled(!isMicMuted)
+            webRtcEngine?.setVideoEnabled(!isCameraOff)
+            dataChannelController.sendPausedState(false)
+        } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
+                   callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
+            // Reconnects on return
+            signalingClient?.connect()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         terminateCallLocally(showEnded = false)

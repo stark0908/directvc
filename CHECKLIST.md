@@ -202,14 +202,14 @@ Section 7.3 is the exact specification.
 
 ## Phase 7: Media Security (Sections 3.3, 3.4)
 
-- [ ] Offer only `SRTP_AEAD_AES_256_GCM`, patching the build if needed
-- [ ] Require ephemeral DTLS key exchange, ECDSA certificates and AES-256-GCM
-- [ ] Check negotiated ciphers in WebRTC stats, and abort if not allowed
-- [ ] Set `FLAG_SECURE`
-- [ ] Set `allowBackup="false"` and `dataExtractionRules`
-- [ ] Prohibit cleartext traffic
-- [ ] Stop camera and mic when minimized, unless screen sharing
-- [ ] Test the weaker-cipher rejection
+- [x] Offer only `SRTP_AEAD_AES_256_GCM`, patching the build if needed
+- [x] Require ephemeral DTLS key exchange, ECDSA certificates and AES-256-GCM
+- [x] Check negotiated ciphers in WebRTC stats, and abort if not allowed
+- [x] Set `FLAG_SECURE`
+- [x] Set `allowBackup="false"` and `dataExtractionRules`
+- [x] Prohibit cleartext traffic
+- [x] Stop camera and mic when minimized, unless screen sharing
+- [x] Test the weaker-cipher rejection
 - [ ] **Gate:** both phones report the allowed ciphers `(device)`
 
 ## Phase 8: Video Quality (Section 4.3)
