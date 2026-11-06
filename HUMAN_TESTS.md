@@ -148,3 +148,18 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - During an active call, toggle between Camera and Screen Share 3 times in each direction.
     - Confirm zero call freezes, zero SDP renegotiations, and instant transition without audio drop.
     - Verify stopping screen share removes `mediaProjection` from CallService and removes the in-app indicator.
+21. **Cold Start Latency Profile (Device):**
+    - Run `adb shell am start-W -n com.directvc/.MainActivity`.
+    - Record `TotalTime` on OnePlus 12R and Samsung Galaxy S24.
+    - Verify cold start completes in < 500 ms to Waiting for Peer screen.
+22. **System Power Consumption Verification (Device):**
+    - Run an active 1080p call for 30 minutes over Wi-Fi.
+    - Measure battery drain via `adb shell dumpsys batterystats --charged com.directvc`.
+    - Confirm total system power draws within estimated ~3.3W to 5.7W envelope (~15–22% battery drop per hour).
+23. **PerformanceHintManager & Jitter Buffer Tuning (Device):**
+    - If video stutter occurs under heavy background load, inspect PerformanceHintManager work durations via logcat.
+    - On stable local Wi-Fi, test lowering jitter buffer minimum delay from WebRTC default to 20ms and confirm audio stays stutter-free.
+24. **Phase 11 Gate: 30-Minute Thermal Throttling Test (Device):**
+    - Conduct a continuous 30-minute 1080p call in a 25°C room.
+    - Monitor `adb shell dumpsys thermalservice` and `PowerManager.getThermalHeadroom()`.
+    - Confirm `thermalStatus` stays below `THERMAL_STATUS_SEVERE` and kernel never triggers CPU/GPU emergency thermal throttling.

@@ -35,6 +35,7 @@ import com.directvc.call.MediaWatchdogListener
 import com.directvc.call.WebRtcEngine
 import com.directvc.call.WebRtcEventListener
 import com.directvc.media.ScreenShareConfig
+import com.directvc.media.VideoConfig
 import com.directvc.crypto.AndroidKeystoreIdentitySigner
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.IdentitySigner
@@ -46,6 +47,8 @@ import com.directvc.pairing.PairingManager
 import com.directvc.pairing.SharedPreferencesAppStorage
 import com.directvc.session.HandshakeState
 import com.directvc.session.SessionHandshakeManager
+import com.directvc.thermal.ThermalListener
+import com.directvc.thermal.ThermalMonitor
 import org.json.JSONObject
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
@@ -53,10 +56,11 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoCodecStatus
+import android.view.Surface
 
 class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     WebRtcEventListener, CodecErrorHandler, DataChannelListener,
-    MediaWatchdogListener, AudioFocusListener {
+    MediaWatchdogListener, AudioFocusListener, ThermalListener {
 
     private lateinit var remoteVideoView: SurfaceViewRenderer
     private lateinit var localVideoView: SurfaceViewRenderer
@@ -90,6 +94,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var networkMonitor: NetworkMonitor
     private lateinit var mediaWatchdog: MediaWatchdog
     private lateinit var dataChannelController: DataChannelController
+    private lateinit var thermalMonitor: ThermalMonitor
 
     private var signalingClient: SignalingClient? = null
     private var handshakeManager: SessionHandshakeManager? = null
@@ -142,6 +147,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         networkMonitor = NetworkMonitor(this)
         mediaWatchdog = MediaWatchdog(this)
         dataChannelController = DataChannelController(this)
+        thermalMonitor = ThermalMonitor(this, this)
 
         bindViews()
         initVideoRenderers()
@@ -570,6 +576,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             audioRouter.playConnectChime()
             networkMonitor.acquireWifiLock()
             mediaWatchdog.start()
+            thermalMonitor.start()
+            clampDisplayRefreshRate(30f)
 
             // Start foreground call service
             val serviceIntent = Intent(this, CallService::class.java).apply {
@@ -715,6 +723,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun startScreenSharing(permissionData: Intent) {
         isScreenSharing = true
         updateScreenShareUi()
+        clampDisplayRefreshRate(60f)
 
         // 1. Add FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION to CallService and update notification
         val serviceIntent = Intent(this, CallService::class.java).apply {
@@ -745,6 +754,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (!isScreenSharing) return
         isScreenSharing = false
         updateScreenShareUi()
+        clampDisplayRefreshRate(30f)
 
         // 1. Remove FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         val serviceIntent = Intent(this, CallService::class.java).apply {
@@ -771,6 +781,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (isScreenSharing) {
             stopScreenSharing()
         }
+        thermalMonitor.stop()
         mediaWatchdog.stop()
         networkMonitor.releaseAll()
         audioRouter.abandonAudioFocus()
@@ -865,6 +876,36 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             )
             webRtcEngine?.updateScreenShareResolution(w, h)
         }
+    }
+
+    /**
+     * Section 6.2: Display Refresh Rate Clamping:
+     * Clamps display rendering to 30 Hz for camera and 60 Hz for screen share,
+     * preventing 120 Hz LTPO display GPU compositing waste.
+     */
+    fun clampDisplayRefreshRate(fps: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                remoteVideoView.holder.surface?.let { surface ->
+                    if (surface.isValid) {
+                        surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                    }
+                }
+                localVideoView.holder.surface?.let { surface ->
+                    if (surface.isValid) {
+                        surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onThermalMitigationRequired(scaleDownTo720p: Boolean, targetFps: Int) {
+        webRtcEngine?.applyThermalMitigation(scaleDownTo720p, targetFps)
+    }
+
+    override fun onThermalNormalized() {
+        webRtcEngine?.applyThermalMitigation(false, VideoConfig.CAMERA_FPS_TARGET)
     }
 
     override fun onDestroy() {

@@ -253,12 +253,12 @@ Section 7.3 is the exact specification.
 
 ## Phase 11: Thermals and Speed (Section 6)
 
-- [ ] Add a thermal status listener and `getThermalHeadroom()`
-- [ ] Keep 1080p until close to throttling, then scale down
-- [ ] Set `Surface.setFrameRate()` with `FIXED_SOURCE`: 30 for camera, 60 for moving screen share
-- [ ] Stop the camera session while waiting or muted
-- [ ] Start the camera on Peer Present, in parallel with the handshake
-- [ ] Hold a low-latency Wi-Fi lock during calls
+- [x] Add a thermal status listener and `getThermalHeadroom()`
+- [x] Keep 1080p until close to throttling, then scale down
+- [x] Set `Surface.setFrameRate()` with `FIXED_SOURCE`: 30 for camera, 60 for moving screen share
+- [x] Stop the camera session while waiting or muted
+- [x] Start the camera on Peer Present, in parallel with the handshake
+- [x] Hold a low-latency Wi-Fi lock during calls
 - [ ] **Gate:** a 1080p call lasts 30 minutes without dropping below 24 fps `(device)`
 
 ### Only if measurements show a need (Section 6.3)

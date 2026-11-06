@@ -343,6 +343,19 @@ class WebRtcEngine(
     }
 
     /**
+     * Section 6.2: Proactively scale down camera resolution (1080p -> 720p) and cap FPS
+     * before thermal throttling.
+     */
+    fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {
+        if (isScreenSharing) return
+        val width = if (scaleDownTo720p) 1280 else VideoConfig.CAMERA_WIDTH
+        val height = if (scaleDownTo720p) 720 else VideoConfig.CAMERA_HEIGHT
+        try {
+            videoCapturer?.changeCaptureFormat(width, height, targetFps)
+        } catch (_: Throwable) {}
+    }
+
+    /**
      * Section 3.4 & 4.3: Seamlessly switch from camera to screen share without SDP renegotiation
      */
     fun startScreenShare(
