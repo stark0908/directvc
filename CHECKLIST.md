@@ -116,33 +116,33 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 
 Section 7.3 is the exact specification.
 
-- [ ] Build the single Go binary `directvc`, with `up`, `down`, `pair`, `serve`, `pending` and `approve` commands
-- [ ] Make `directvc up` start the daemon and Funnel, block sleep including lid close, and report status
-- [ ] Make `directvc down` take both offline and release the sleep block
-- [ ] Shut the daemon down 4 hours after the last phone connection
-- [ ] Keep pairing closed unless `directvc pair` opened the 10-minute window, and close it after 3 failures
-- [ ] Listen only on `127.0.0.1:8787`, path `/ws`
-- [ ] Store approved and pending keys in the specified files, with `0600` permissions and atomic writes
-- [ ] Reject every call authentication if the approved key file is empty or missing
-- [ ] Authenticate with a random challenge and the `DirectVC-daemon-v1` label
-- [ ] Add a connection to a room or slot only after signature verification
-- [ ] Implement the daemon messages, close codes and connection replacement
-- [ ] Send `peer_present` only when both approved phones are authenticated
-- [ ] Relay opaque messages only between the two authenticated phones, with no queueing
-- [ ] Provide one pairing slot, and verify both `pair_confirm` messages
-- [ ] Write the pending pair and code, with approval never automatic
-- [ ] Make `directvc approve <code>` reject a wrong or expired code
-- [ ] Enforce every limit in the section 7.3 table
-- [ ] Confirm logs contain no keys, IP addresses, connection events or call activity
-- [ ] Keep no databases, call logs or message history
-- [ ] Add `go test -race` tests for auth failure, unapproved keys, empty key file, relay isolation, replacement, limits and pairing approval
+- [x] Build the single Go binary `directvc`, with `up`, `down`, `pair`, `serve`, `pending` and `approve` commands
+- [x] Make `directvc up` start the daemon and Funnel, block sleep including lid close, and report status
+- [x] Make `directvc down` take both offline and release the sleep block
+- [x] Shut the daemon down 4 hours after the last phone connection
+- [x] Keep pairing closed unless `directvc pair` opened the 10-minute window, and close it after 3 failures
+- [x] Listen only on `127.0.0.1:8787`, path `/ws`
+- [x] Store approved and pending keys in the specified files, with `0600` permissions and atomic writes
+- [x] Reject every call authentication if the approved key file is empty or missing
+- [x] Authenticate with a random challenge and the `DirectVC-daemon-v1` label
+- [x] Add a connection to a room or slot only after signature verification
+- [x] Implement the daemon messages, close codes and connection replacement
+- [x] Send `peer_present` only when both approved phones are authenticated
+- [x] Relay opaque messages only between the two authenticated phones, with no queueing
+- [x] Provide one pairing slot, and verify both `pair_confirm` messages
+- [x] Write the pending pair and code, with approval never automatic
+- [x] Make `directvc approve <code>` reject a wrong or expired code
+- [x] Enforce every limit in the section 7.3 table
+- [x] Confirm logs contain no keys, IP addresses, connection events or call activity
+- [x] Keep no databases, call logs or message history
+- [x] Add `go test -race` tests for auth failure, unapproved keys, empty key file, relay isolation, replacement, limits and pairing approval
 - [ ] Add the `directvc.service` systemd user service, running as a non-admin user `(human)`
 - [ ] Allow the normal user to manage Funnel without `sudo` `(human)`
 - [ ] Turn off Tailscale key expiry for the laptop `(human)`
 - [ ] Confirm the laptop stays awake with the lid closed after `directvc up` `(human)`
 - [ ] Set up Tailscale on the laptop and enable Funnel for the daemon, with no open router ports `(human)`
-- [ ] Confirm Funnel's current limits and WebSocket support, and ask before switching to the Cloudflare Tunnel alternative
-- [ ] Keep the server address configurable, with no real address committed
+- [x] Confirm Funnel's current limits and WebSocket support, and ask before switching to the Cloudflare Tunnel alternative
+- [x] Keep the server address configurable, with no real address committed
 - [ ] Confirm `directvc up` works after a full laptop restart, and `directvc down` makes the address unreachable `(human)`
 - [ ] **Gate:** phones connect through Funnel over mobile data, and an unapproved client is rejected `(device)`
 

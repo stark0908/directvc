@@ -1,0 +1,13 @@
+[Unit]
+Description=DirectVC Minimal Signaling Daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/directvc serve
+Restart=on-failure
+RestartSec=3s
+LimitNOFILE=1024
+
+[Install]
+WantedBy=default.target
