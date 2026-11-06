@@ -35,7 +35,7 @@
 - [x] Commit `DESIGN.md` and `CHECKLIST.md` as the first commit
 - [x] Create `HUMAN_TESTS.md` and `DECISIONS.md`
 - [x] Create the Android project in `app/`, with one Activity and `arm64-v8a` only
-- [ ] Set up release signing from a local, uncommitted key file, with no debug key on release builds (section 3.5)
+- [x] Set up release signing from a local, uncommitted key file, with no debug key on release builds (section 3.5)
 - [ ] Create the Go module in `server/`
 - [ ] Add a repeatable command to build and test both projects
 - [ ] Confirm neither project includes a hardcoded key, deep links or zlib signaling
