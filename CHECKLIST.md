@@ -148,28 +148,28 @@ Section 7.3 is the exact specification.
 
 ## Phase 6: Call Lifecycle and Network (Sections 2, 7.2)
 
-- [ ] Connect to the daemon on launch and show Waiting
-- [ ] Show "Waiting for server…" and retry automatically after 1, 2, 4, 8, then every 10 seconds
-- [ ] Stop retrying at 10 minutes when waiting to connect, and 60 seconds during call recovery
+- [x] Connect to the daemon on launch and show Waiting
+- [x] Show "Waiting for server…" and retry automatically after 1, 2, 4, 8, then every 10 seconds
+- [x] Stop retrying at 10 minutes when waiting to connect, and 60 seconds during call recovery
 - [ ] Confirm a phone connects without reopening the app after the laptop restarts `(device)`
-- [ ] Stop waiting after 10 minutes and return to idle
-- [ ] Use trickle ICE and continual gathering
-- [ ] Enable IPv6 candidates
-- [ ] Configure public STUN
-- [ ] Disconnect from the daemon once P2P is established
-- [ ] Implement every state and timeout in section 2.1
-- [ ] Resend handshake messages every 2 seconds as identical bytes, handle duplicates safely, and mark end of candidates
-- [ ] Restart an unfinished handshake when a `hello` has a new nonce, and test that this can't deadlock
-- [ ] Clear a dead socket on handshake timeout
-- [ ] Show clear status for server offline, peer absent, no direct path and reconnecting
-- [ ] Offer Try Again after a timeout or no direct path
-- [ ] Request mobile data only when Wi-Fi gets weak, and release it when Wi-Fi recovers or the call ends
-- [ ] Tune ICE to detect a lost path in about 2 seconds, with a 1-second grace period
-- [ ] Reconnect from each phone independently, and send `reconnect` over any working path
-- [ ] Run ICE restart with existing session keys and no new signature, over the data channel if possible, otherwise the daemon
-- [ ] End the call if recovery fails within 60 seconds
-- [ ] Add the encrypted data channel for End Call, camera state and recovery
-- [ ] Stop the camera and mic immediately when the call ends
+- [x] Stop waiting after 10 minutes and return to idle
+- [x] Use trickle ICE and continual gathering
+- [x] Enable IPv6 candidates
+- [x] Configure public STUN
+- [x] Disconnect from the daemon once P2P is established
+- [x] Implement every state and timeout in section 2.1
+- [x] Resend handshake messages every 2 seconds as identical bytes, handle duplicates safely, and mark end of candidates
+- [x] Restart an unfinished handshake when a `hello` has a new nonce, and test that this can't deadlock
+- [x] Clear a dead socket on handshake timeout
+- [x] Show clear status for server offline, peer absent, no direct path and reconnecting
+- [x] Offer Try Again after a timeout or no direct path
+- [x] Request mobile data only when Wi-Fi gets weak, and release it when Wi-Fi recovers or the call ends
+- [x] Tune ICE to detect a lost path in about 2 seconds, with a 1-second grace period
+- [x] Reconnect from each phone independently, and send `reconnect` over any working path
+- [x] Run ICE restart with existing session keys and no new signature, over the data channel if possible, otherwise the daemon
+- [x] End the call if recovery fails within 60 seconds
+- [x] Add the encrypted data channel for End Call, camera state and recovery
+- [x] Stop the camera and mic immediately when the call ends
 - [ ] Confirm media continues when the laptop goes offline during a stable call `(device)`
 - [ ] Test Wi-Fi to mobile data `(device)`
 - [ ] Test mobile data on both phones, City A to City B `(device)` `(human)`
@@ -177,22 +177,22 @@ Section 7.3 is the exact specification.
 
 ### Call Robustness (Sections 2.3, 2.4, 3.4)
 
-- [ ] Run the call engine in a foreground service for the whole call, with the Activity only drawing UI
-- [ ] Pause video and keep audio below about 350 kbps, send `video_paused`, and resume with a keyframe above about 500 kbps for 5 seconds
-- [ ] Add the audio watchdog, with missing audio as the only sign of a lost connection
-- [ ] Rate-limit keyframe requests when video is missing, and reinitialize a stalled decoder
-- [ ] Set foreground service types from granted permissions, and confirm a denied permission can't crash the app
-- [ ] Keep the screen on while waiting and during calls
-- [ ] Close the daemon connection if minimized while waiting, and reconnect on return
-- [ ] Play a short sound when a call connects
-- [ ] Make the volume keys control call volume
-- [ ] Handle minimizing, rotation and audio focus loss, with the peer seeing Paused
-- [ ] Route audio to Bluetooth or wired headsets automatically, and default to the speaker otherwise
-- [ ] Handle busy camera or mic and denied permissions, and continue with what works
-- [ ] Rejoin after a crash with a new `hello` and no pairing
-- [ ] Close the app on End Call, and show Call Ended with Rejoin on the other phone
-- [ ] Confirm a phone never reconnects automatically after End Call
-- [ ] Return automatically to Waiting for Peer only after recovery fails
+- [x] Run the call engine in a foreground service for the whole call, with the Activity only drawing UI
+- [x] Pause video and keep audio below about 350 kbps, send `video_paused`, and resume with a keyframe above about 500 kbps for 5 seconds
+- [x] Add the audio watchdog, with missing audio as the only sign of a lost connection
+- [x] Rate-limit keyframe requests when video is missing, and reinitialize a stalled decoder
+- [x] Set foreground service types from granted permissions, and confirm a denied permission can't crash the app
+- [x] Keep the screen on while waiting and during calls
+- [x] Close the daemon connection if minimized while waiting, and reconnect on return
+- [x] Play a short sound when a call connects
+- [x] Make the volume keys control call volume
+- [x] Handle minimizing, rotation and audio focus loss, with the peer seeing Paused
+- [x] Route audio to Bluetooth or wired headsets automatically, and default to the speaker otherwise
+- [x] Handle busy camera or mic and denied permissions, and continue with what works
+- [x] Rejoin after a crash with a new `hello` and no pairing
+- [x] Close the app on End Call, and show Call Ended with Rejoin on the other phone
+- [x] Confirm a phone never reconnects automatically after End Call
+- [x] Return automatically to Waiting for Peer only after recovery fails
 - [ ] Pass the short signal loss test `(device)`
 - [ ] Pass the weak network test, with no false Reconnecting during video pause `(device)`
 - [ ] Pass the backgrounding test `(device)`

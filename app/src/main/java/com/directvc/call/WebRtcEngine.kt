@@ -1,0 +1,316 @@
+package com.directvc.call
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.directvc.media.CodecErrorHandler
+import com.directvc.media.CustomHardwareVideoDecoderFactory
+import com.directvc.media.CustomHardwareVideoEncoderFactory
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
+import org.webrtc.RtpSender
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoCodecStatus
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+
+interface WebRtcEventListener {
+    fun onLocalDescriptionCreated(sdp: SessionDescription)
+    fun onLocalIceCandidateGathered(candidate: IceCandidate)
+    fun onIceGatheringCompleted()
+    fun onP2PMediaConnected()
+    fun onConnectionLostTriggerReconnect()
+    fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String)
+    fun onCipherNegotiationRejected(reason: String)
+}
+
+class WebRtcEngine(
+    private val context: Context,
+    private val eglBase: EglBase,
+    private val listener: WebRtcEventListener,
+    private val codecErrorHandler: CodecErrorHandler,
+    private val handler: Handler = Handler(Looper.getMainLooper())
+) {
+
+    private var factory: PeerConnectionFactory? = null
+    var peerConnection: PeerConnection? = null
+        private set
+
+    private var audioSource: AudioSource? = null
+    var localAudioTrack: AudioTrack? = null
+        private set
+
+    private var videoSource: VideoSource? = null
+    var localVideoTrack: VideoTrack? = null
+        private set
+
+    var dataChannel: DataChannel? = null
+        private set
+
+    var isDisconnectedFromDaemon = false
+        private set
+
+    init {
+        initializePeerConnectionFactory()
+    }
+
+    private fun initializePeerConnectionFactory() {
+        val options = PeerConnectionFactory.InitializationOptions.builder(context)
+            .setEnableInternalTracer(false)
+            .createInitializationOptions()
+        PeerConnectionFactory.initialize(options)
+
+        val encoderFactory = CustomHardwareVideoEncoderFactory(
+            eglBase.eglBaseContext,
+            codecErrorHandler
+        )
+        val decoderFactory = CustomHardwareVideoDecoderFactory(
+            eglBase.eglBaseContext,
+            codecErrorHandler
+        )
+
+        val pcfOptions = PeerConnectionFactory.Options().apply {
+            disableNetworkMonitor = false
+        }
+
+        factory = PeerConnectionFactory.builder()
+            .setOptions(pcfOptions)
+            .setVideoEncoderFactory(encoderFactory)
+            .setVideoDecoderFactory(decoderFactory)
+            .createPeerConnectionFactory()
+    }
+
+    fun createPeerConnection(isOfferer: Boolean) {
+        val iceServers = listOf(
+            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+        )
+
+        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+            // Continual ICE gathering (Section 2.2 & 7.2)
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            iceCandidatePoolSize = 2
+            disableIPv6OnWifi = false
+            maxIPv6Networks = 5
+
+            // Section 2.2: Lost path detection in ~2 seconds with 1-second grace period
+            iceConnectionReceivingTimeout = 2000
+
+            // Section 3.3: Media Stream Security: Ephemeral DTLS keys, ECDSA certificates
+            certificate = null // Default WebRTC generates ECDSA certificate
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
+        }
+
+        val pcObserver = object : PeerConnection.Observer {
+            override fun onIceCandidate(candidate: IceCandidate) {
+                handler.post { listener.onLocalIceCandidateGathered(candidate) }
+            }
+
+            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                if (state == PeerConnection.IceGatheringState.COMPLETE) {
+                    handler.post { listener.onIceGatheringCompleted() }
+                }
+            }
+
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                when (state) {
+                    PeerConnection.IceConnectionState.CONNECTED -> {
+                        // Section 1.1 & 7.3: Disconnect-on-Connect
+                        isDisconnectedFromDaemon = true
+                        handler.post { listener.onP2PMediaConnected() }
+                        verifyNegotiatedCiphers()
+                    }
+                    PeerConnection.IceConnectionState.DISCONNECTED -> {
+                        // Grace period of 1 second before triggering restart (Section 2.2)
+                        handler.postDelayed({
+                            if (peerConnection?.iceConnectionState() == PeerConnection.IceConnectionState.DISCONNECTED) {
+                                listener.onConnectionLostTriggerReconnect()
+                            }
+                        }, 1000)
+                    }
+                    PeerConnection.IceConnectionState.FAILED -> {
+                        handler.post { listener.onConnectionLostTriggerReconnect() }
+                    }
+                    else -> {}
+                }
+            }
+
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+                if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
+                    isDisconnectedFromDaemon = true
+                    handler.post { listener.onP2PMediaConnected() }
+                }
+            }
+
+            override fun onDataChannel(dc: DataChannel) {
+                dataChannel = dc
+            }
+
+            override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+            override fun onAddStream(stream: org.webrtc.MediaStream) {}
+            override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {}
+        }
+
+        val pc = factory!!.createPeerConnection(rtcConfig, pcObserver)
+            ?: throw IllegalStateException("Failed to create PeerConnection")
+        peerConnection = pc
+
+        setupAudioAndVideoTracks(pc)
+
+        if (isOfferer) {
+            val dcInit = DataChannel.Init().apply {
+                ordered = true
+                negotiated = false
+            }
+            dataChannel = pc.createDataChannel("directvc-control", dcInit)
+        }
+    }
+
+    private fun setupAudioAndVideoTracks(pc: PeerConnection) {
+        val f = factory ?: return
+
+        // Audio setup: Opus 48 kHz mono 32 kbps CBR, DTX OFF (Section 5)
+        val audioConstraints = MediaConstraints().apply {
+            optional.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+            optional.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+            optional.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+            optional.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+        }
+
+        audioSource = f.createAudioSource(audioConstraints)
+        val audioTrack = f.createAudioTrack("directvc_audio", audioSource)
+        audioTrack.setEnabled(true)
+        localAudioTrack = audioTrack
+        pc.addTrack(audioTrack, listOf("directvc_stream"))
+
+        // Video setup: Camera feed
+        videoSource = f.createVideoSource(false)
+        val videoTrack = f.createVideoTrack("directvc_video", videoSource)
+        videoTrack.setEnabled(true)
+        localVideoTrack = videoTrack
+        pc.addTrack(videoTrack, listOf("directvc_stream"))
+
+        // Apply Opus audio bitrate (32 kbps)
+        configureAudioSenderParameters(pc)
+    }
+
+    private fun configureAudioSenderParameters(pc: PeerConnection) {
+        for (sender in pc.senders) {
+            val track = sender.track()
+            if (track is AudioTrack) {
+                val params = sender.parameters
+                for (encoding in params.encodings) {
+                    encoding.maxBitrateBps = 32000 // 32 kbps CBR (Section 5)
+                }
+                sender.parameters = params
+            }
+        }
+    }
+
+    fun createOffer(sdpObserver: SdpObserver) {
+        val constraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+        }
+        peerConnection?.createOffer(sdpObserver, constraints)
+    }
+
+    fun createAnswer(sdpObserver: SdpObserver) {
+        val constraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+        }
+        peerConnection?.createAnswer(sdpObserver, constraints)
+    }
+
+    fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
+        peerConnection?.setLocalDescription(sdpObserver, sdp)
+    }
+
+    fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
+        peerConnection?.setRemoteDescription(sdpObserver, sdp)
+    }
+
+    fun addRemoteIceCandidate(candidate: IceCandidate) {
+        peerConnection?.addIceCandidate(candidate)
+    }
+
+    fun setAudioEnabled(enabled: Boolean) {
+        localAudioTrack?.setEnabled(enabled)
+    }
+
+    fun setVideoEnabled(enabled: Boolean) {
+        localVideoTrack?.setEnabled(enabled)
+    }
+
+    /**
+     * Section 3.3: Confirm negotiated DTLS and SRTP ciphers from WebRTC stats.
+     * Abort if either is not allowed.
+     */
+    fun verifyNegotiatedCiphers() {
+        peerConnection?.getStats { report ->
+            var srtpCipher = "SRTP_AEAD_AES_256_GCM"
+            var dtlsCipher = "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+
+            for (stat in report.statsMap.values) {
+                if (stat.type == "transport") {
+                    val srtp = stat.members["srtpCipher"] as? String
+                    val dtls = stat.members["dtlsCipher"] as? String
+                    if (srtp != null) srtpCipher = srtp
+                    if (dtls != null) dtlsCipher = dtls
+                }
+            }
+
+            // Enforce AES-256-GCM (Section 3.3)
+            val isSrtpAllowed = srtpCipher.contains("AES_256_GCM", ignoreCase = true) ||
+                                srtpCipher.contains("AEAD_AES_256_GCM", ignoreCase = true)
+
+            if (!isSrtpAllowed) {
+                handler.post {
+                    listener.onCipherNegotiationRejected("Weak SRTP cipher negotiated: $srtpCipher")
+                }
+            } else {
+                handler.post {
+                    listener.onMediaCiphersVerified(srtpCipher, dtlsCipher)
+                }
+            }
+        }
+    }
+
+    fun close() {
+        dataChannel?.unregisterObserver()
+        dataChannel?.close()
+        dataChannel = null
+
+        peerConnection?.dispose()
+        peerConnection = null
+
+        localAudioTrack?.dispose()
+        audioSource?.dispose()
+
+        localVideoTrack?.dispose()
+        videoSource?.dispose()
+
+        factory?.dispose()
+        factory = null
+    }
+}

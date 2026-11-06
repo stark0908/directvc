@@ -69,3 +69,38 @@ This document tracks all test procedures that require physical devices (OnePlus 
    - Verify connection succeeds and transitions to "Waiting for peer...".
    - Using an unapproved phone (with an unapproved identity key), attempt connection in call mode.
    - Verify connection is rejected immediately with close code 4403.
+
+### Phase 6: Call Lifecycle and Network Traversal Verification
+1. **Daemon Reconnection After Server Restart (Device):**
+   - Start app on Phone A while daemon is offline.
+   - Verify UI displays "Waiting for server…".
+   - Start daemon with `directvc up` on laptop.
+   - Verify Phone A automatically connects without reopening the app.
+2. **Laptop Offline Independence (Device):**
+   - Establish active P2P call between Phone A and Phone B.
+   - Stop daemon on laptop (`directvc down`).
+   - Confirm video and audio stream continue uninterrupted between the phones.
+3. **Wi-Fi to Cellular Handoff (Device):**
+   - During an active call on Phone A, toggle Wi-Fi off to force cellular handover.
+   - Verify connection switches to cellular and resumes in < 3.0 seconds.
+4. **Inter-city 5G Direct Traversal (City A to City B) (Device & Human):**
+   - Phone A in City A on Airtel/Jio 5G; Phone B in City B on Airtel/Jio 5G.
+   - Verify direct P2P hole punching over native IPv6 endpoints.
+5. **IPv4-Only Symmetric NAT Traversal (Device & Human):**
+   - Connect Phone A to an IPv4-only Wi-Fi network with symmetric NAT.
+   - Verify STUN connectivity and measure connection establishment time.
+6. **10-Second Airplane Mode Recovery (Device):**
+   - Toggle Airplane Mode on Phone A for 10 seconds during an active call.
+   - Toggle Airplane Mode off; verify automatic recovery without user action.
+7. **Weak Network Audio Protection (Device):**
+   - Throttle bandwidth below 350 kbps.
+   - Verify sender pauses video, peer displays Paused, and 32 kbps CBR Opus voice continues cleanly.
+8. **Backgrounding & Incoming Phone Call (Device):**
+   - Minimize DirectVC during an active call; verify call engine stays alive in CallService.
+   - Simulate incoming cellular call: verify audio focus loss pauses DirectVC and resumes when cellular call ends.
+9. **Crash Rejoin Test (Device):**
+   - Force-stop DirectVC on Phone A during a call.
+   - Reopen DirectVC; verify it generates fresh hello and rejoins without re-pairing.
+10. **Phase 6 Gate: Traversal Success Rate (Device):**
+    - Perform 20 calls across diverse network combinations (Wi-Fi, LTE, 5G).
+    - Verify direct connection rate is >= 99%. If symmetric NAT deadlocks occur, evaluate cloud TURN fallback.

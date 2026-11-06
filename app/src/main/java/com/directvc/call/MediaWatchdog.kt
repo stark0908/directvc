@@ -1,0 +1,174 @@
+package com.directvc.call
+
+import android.os.Handler
+import android.os.Looper
+
+interface MediaWatchdogListener {
+    fun onAudioLostTriggerReconnect()
+    fun onRequestKeyframe()
+    fun onDecoderStallReinit()
+    fun onBandwidthLowPauseVideo()
+    fun onBandwidthRecoveredResumeVideo()
+}
+
+class MediaWatchdog(
+    private val listener: MediaWatchdogListener,
+    private val handler: Handler? = null
+) {
+
+    companion object {
+        const val CHECK_INTERVAL_MS = 1000L
+        const val AUDIO_LOST_THRESHOLD_SEC = 3
+        const val VIDEO_MISSING_THRESHOLD_SEC = 3
+        const val DECODER_STALL_THRESHOLD_SEC = 3
+        const val KEYFRAME_RATE_LIMIT_MS = 2000L
+
+        const val BANDWIDTH_LOW_KBPS = 350
+        const val BANDWIDTH_RECOVERY_KBPS = 500
+        const val BANDWIDTH_RECOVERY_HOLD_SEC = 5
+    }
+
+    private var isRunning = false
+    private var isPeerAudioPaused = false
+    private var isPeerVideoPaused = false
+    private var isPeerCameraOn = true
+
+    private var lastAudioPacketsReceived: Long = 0
+    private var secondsWithoutAudio: Int = 0
+
+    private var lastVideoPacketsReceived: Long = 0
+    private var secondsWithoutVideo: Int = 0
+
+    private var lastFramesDecoded: Long = 0
+    private var secondsDecoderStalled: Int = 0
+
+    private var lastKeyframeRequestTimeMs: Long = 0
+    private var isVideoLocallyPaused = false
+    private var highBandwidthSeconds: Int = 0
+
+    private val checkRunnable = object : Runnable {
+        override fun run() {
+            if (isRunning) {
+                performStatsCheck()
+                handler?.postDelayed(this, CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun start() {
+        if (isRunning) return
+        isRunning = true
+        resetCounters()
+        handler?.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
+    }
+
+    fun stop() {
+        isRunning = false
+        handler?.removeCallbacks(checkRunnable)
+    }
+
+    fun updatePeerState(cameraOn: Boolean, paused: Boolean, videoPaused: Boolean) {
+        isPeerCameraOn = cameraOn
+        isPeerAudioPaused = paused
+        isPeerVideoPaused = videoPaused || paused || !cameraOn
+    }
+
+    /**
+     * Feed updated stats from WebRTC RTCStatsReport (every second)
+     */
+    fun onStatsSample(
+        audioPacketsReceived: Long,
+        videoPacketsReceived: Long,
+        framesDecoded: Long,
+        estimatedBandwidthKbps: Int
+    ) {
+        // 1. Audio Liveness Watchdog (Section 2.3)
+        if (!isPeerAudioPaused) {
+            if (audioPacketsReceived > lastAudioPacketsReceived) {
+                secondsWithoutAudio = 0
+                lastAudioPacketsReceived = audioPacketsReceived
+            } else {
+                secondsWithoutAudio++
+                if (secondsWithoutAudio >= AUDIO_LOST_THRESHOLD_SEC) {
+                    listener.onAudioLostTriggerReconnect()
+                    secondsWithoutAudio = 0
+                }
+            }
+        } else {
+            secondsWithoutAudio = 0
+        }
+
+        // 2. Video Missing Watchdog (Section 2.3)
+        if (isPeerCameraOn && !isPeerVideoPaused) {
+            if (videoPacketsReceived > lastVideoPacketsReceived) {
+                secondsWithoutVideo = 0
+                lastVideoPacketsReceived = videoPacketsReceived
+            } else {
+                secondsWithoutVideo++
+                if (secondsWithoutVideo >= VIDEO_MISSING_THRESHOLD_SEC) {
+                    requestRateLimitedKeyframe()
+                    secondsWithoutVideo = 0
+                }
+            }
+
+            // 3. Decoder Stall Watchdog (Section 2.3)
+            // Video packets arriving, but no frames decoding
+            if (videoPacketsReceived > lastVideoPacketsReceived) {
+                if (framesDecoded > lastFramesDecoded) {
+                    secondsDecoderStalled = 0
+                    lastFramesDecoded = framesDecoded
+                } else {
+                    secondsDecoderStalled++
+                    if (secondsDecoderStalled >= DECODER_STALL_THRESHOLD_SEC) {
+                        listener.onDecoderStallReinit()
+                        requestRateLimitedKeyframe()
+                        secondsDecoderStalled = 0
+                    }
+                }
+            }
+        } else {
+            secondsWithoutVideo = 0
+            secondsDecoderStalled = 0
+        }
+
+        // 4. Bandwidth Hierarchy (Section 2.3)
+        if (estimatedBandwidthKbps > 0) {
+            if (estimatedBandwidthKbps < BANDWIDTH_LOW_KBPS && !isVideoLocallyPaused) {
+                isVideoLocallyPaused = true
+                highBandwidthSeconds = 0
+                listener.onBandwidthLowPauseVideo()
+            } else if (estimatedBandwidthKbps >= BANDWIDTH_RECOVERY_KBPS && isVideoLocallyPaused) {
+                highBandwidthSeconds++
+                if (highBandwidthSeconds >= BANDWIDTH_RECOVERY_HOLD_SEC) {
+                    isVideoLocallyPaused = false
+                    highBandwidthSeconds = 0
+                    listener.onBandwidthRecoveredResumeVideo()
+                    requestRateLimitedKeyframe()
+                }
+            } else if (estimatedBandwidthKbps < BANDWIDTH_RECOVERY_KBPS) {
+                highBandwidthSeconds = 0
+            }
+        }
+    }
+
+    private fun requestRateLimitedKeyframe() {
+        val now = System.currentTimeMillis()
+        if (now - lastKeyframeRequestTimeMs >= KEYFRAME_RATE_LIMIT_MS) {
+            lastKeyframeRequestTimeMs = now
+            listener.onRequestKeyframe()
+        }
+    }
+
+    private fun performStatsCheck() {
+        // Periodic background poll if stats not fed externally
+    }
+
+    private fun resetCounters() {
+        secondsWithoutAudio = 0
+        secondsWithoutVideo = 0
+        secondsDecoderStalled = 0
+        highBandwidthSeconds = 0
+        isVideoLocallyPaused = false
+        lastKeyframeRequestTimeMs = 0
+    }
+}
