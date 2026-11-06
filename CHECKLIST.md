@@ -38,7 +38,7 @@
 - [x] Set up release signing from a local, uncommitted key file, with no debug key on release builds (section 3.5)
 - [x] Create the Go module in `server/`
 - [x] Add a repeatable command to build and test both projects
-- [ ] Confirm neither project includes a hardcoded key, deep links or zlib signaling
+- [x] Confirm neither project includes a hardcoded key, deep links or zlib signaling
 - [ ] **Gate:** Android and Go projects build, and their empty test suites pass
 
 ## Phase 1: WebRTC and HEVC (Sections 4.1, 4.2)
