@@ -1,10 +1,14 @@
 package com.directvc
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -14,6 +18,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -29,6 +34,7 @@ import com.directvc.call.MediaWatchdog
 import com.directvc.call.MediaWatchdogListener
 import com.directvc.call.WebRtcEngine
 import com.directvc.call.WebRtcEventListener
+import com.directvc.media.ScreenShareConfig
 import com.directvc.crypto.AndroidKeystoreIdentitySigner
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.IdentitySigner
@@ -95,6 +101,21 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var isScreenSharing = false
     private var iceGeneration = 1
 
+    private val mediaProjectionManager by lazy {
+        getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    }
+
+    private val screenShareLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            startScreenSharing(result.data!!)
+        } else {
+            isScreenSharing = false
+            updateScreenShareUi()
+        }
+    }
+
     companion object {
         private const val PERMISSION_REQUEST_CODE = 2001
     }
@@ -154,6 +175,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnMic.setOnClickListener { toggleMic() }
         btnCamera.setOnClickListener { toggleCamera() }
         btnSwitchCamera.setOnClickListener { switchCamera() }
+        btnScreenShare.setOnClickListener { toggleScreenShare() }
         btnPair.setOnClickListener { startPairingFlow() }
         btnMatch.setOnClickListener { onMatchClicked() }
         btnResetPairing.setOnClickListener { resetDevicePairing() }
@@ -680,6 +702,65 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine?.switchCamera()
     }
 
+    private fun toggleScreenShare() {
+        if (callStateMachine.currentState != CallState.CONNECTED) return
+        if (isScreenSharing) {
+            stopScreenSharing()
+        } else {
+            // Android 14+ requires new user consent for each sharing session (Section 3.4)
+            screenShareLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+        }
+    }
+
+    private fun startScreenSharing(permissionData: Intent) {
+        isScreenSharing = true
+        updateScreenShareUi()
+
+        // 1. Add FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION to CallService and update notification
+        val serviceIntent = Intent(this, CallService::class.java).apply {
+            action = CallService.ACTION_UPDATE_SHARING
+            putExtra(CallService.EXTRA_SHARING_ACTIVE, true)
+        }
+        startService(serviceIntent)
+
+        // 2. Calculate dimensions (Section 4.3: 1920x874 on 12R, 1920x886 on S24, even dims)
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val (targetW, targetH) = ScreenShareConfig.calculateDimensions(
+            resources.displayMetrics.widthPixels,
+            resources.displayMetrics.heightPixels,
+            isLandscape
+        )
+
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                runOnUiThread { stopScreenSharing() }
+            }
+        }
+
+        // 3. Seamlessly switch video capturer without renegotiation
+        webRtcEngine?.startScreenShare(permissionData, targetW, targetH, callback)
+    }
+
+    private fun stopScreenSharing() {
+        if (!isScreenSharing) return
+        isScreenSharing = false
+        updateScreenShareUi()
+
+        // 1. Remove FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        val serviceIntent = Intent(this, CallService::class.java).apply {
+            action = CallService.ACTION_UPDATE_SHARING
+            putExtra(CallService.EXTRA_SHARING_ACTIVE, false)
+        }
+        startService(serviceIntent)
+
+        // 2. Return to camera
+        webRtcEngine?.stopScreenShare()
+    }
+
+    private fun updateScreenShareUi() {
+        tvScreenShareIndicator.visibility = if (isScreenSharing) View.VISIBLE else View.GONE
+    }
+
     private fun terminateCallAndExit() {
         dataChannelController.sendEndCall()
         terminateCallLocally(showEnded = false)
@@ -687,6 +768,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun terminateCallLocally(showEnded: Boolean) {
+        if (isScreenSharing) {
+            stopScreenSharing()
+        }
         mediaWatchdog.stop()
         networkMonitor.releaseAll()
         audioRouter.abandonAudioFocus()
@@ -773,6 +857,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             if (isLandscape) org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT
             else org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL
         )
+        if (isScreenSharing) {
+            val (w, h) = ScreenShareConfig.calculateDimensions(
+                resources.displayMetrics.widthPixels,
+                resources.displayMetrics.heightPixels,
+                isLandscape
+            )
+            webRtcEngine?.updateScreenShareResolution(w, h)
+        }
     }
 
     override fun onDestroy() {

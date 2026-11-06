@@ -134,3 +134,17 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - Place both devices on speakerphone at maximum volume.
     - Perform simultaneous speech (double-talk test) for 2 minutes.
     - Confirm zero acoustic feedback, zero audible echo, and pristine full-duplex Opus voice clarity at 32 kbps CBR.
+18. **Screen Share Output Dimensions and Macroblock Boundary Verification (Device):**
+    - Phone A (OnePlus 12R) starts screen share.
+    - Inspect WebRTC getStats / logcat filter `ScreenCapturer` for frame dimensions. Verify output is clamped to even dimensions: 1920 × 874 in landscape, 874 × 1920 in portrait.
+    - Phone B (Samsung Galaxy S24) starts screen share.
+    - Verify output is clamped to even dimensions: 1920 × 886 in landscape, 886 × 1920 in portrait.
+    - Confirm zero VPU macroblock boundary artifacts or green padding lines.
+19. **Screen Share Text Crispness & Motion 60 FPS (Device & Human):**
+    - Open a terminal or code editor on Phone A with small text (8pt font).
+    - Observe Phone B: confirm text is razor sharp due to `MAINTAIN_RESOLUTION` degradation preference and 4.0 Mbps target.
+    - Scroll quickly or play a video: verify motion renders smoothly up to 60 FPS.
+20. **Phase 10 Gate: Screen Sharing Quality and Seamless Camera Switching (Device & Human):**
+    - During an active call, toggle between Camera and Screen Share 3 times in each direction.
+    - Confirm zero call freezes, zero SDP renegotiations, and instant transition without audio drop.
+    - Verify stopping screen share removes `mediaProjection` from CallService and removes the in-app indicator.

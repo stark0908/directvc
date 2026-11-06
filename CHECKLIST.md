@@ -239,16 +239,16 @@ Section 7.3 is the exact specification.
 
 ## Phase 10: Screen Share (Sections 3.4, 4.3)
 
-- [ ] Add the `mediaProjection` type to the call service only by user action during a call
-- [ ] Remove the type when sharing ends
-- [ ] Request new consent for each sharing session
-- [ ] Show an in-app indicator and service notification
-- [ ] Target 1920 × 874 on the 12R and 1920 × 886 on the S24, with even dimensions
+- [x] Add the `mediaProjection` type to the call service only by user action during a call
+- [x] Remove the type when sharing ends
+- [x] Request new consent for each sharing session
+- [x] Show an in-app indicator and service notification
+- [x] Target 1920 × 874 on the 12R and 1920 × 886 on the S24, with even dimensions
 - [ ] Verify the real output size on both phones `(device)`
-- [ ] Use 60 fps for motion and 15 fps when static, 0.5 to 6.0 Mbps
-- [ ] Preserve resolution over frame rate
-- [ ] Recalculate size on rotation
-- [ ] Switch between camera and screen without renegotiation issues
+- [x] Use 60 fps for motion and 15 fps when static, 0.5 to 6.0 Mbps
+- [x] Preserve resolution over frame rate
+- [x] Recalculate size on rotation
+- [x] Switch between camera and screen without renegotiation issues
 - [ ] **Gate:** text stays sharp and audio continues in the background `(device)`
 
 ## Phase 11: Thermals and Speed (Section 6)

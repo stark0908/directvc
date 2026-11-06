@@ -1,12 +1,15 @@
 package com.directvc.call
 
 import android.content.Context
+import android.content.Intent
+import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.Looper
 import com.directvc.media.AudioConfig
 import com.directvc.media.CodecErrorHandler
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
+import com.directvc.media.ScreenShareConfig
 import com.directvc.media.VideoConfig
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -23,6 +26,7 @@ import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -63,7 +67,11 @@ class WebRtcEngine(
         private set
 
     private var videoCapturer: CameraVideoCapturer? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
+
+    var isScreenSharing: Boolean = false
+        private set
 
     var dataChannel: DataChannel? = null
         private set
@@ -334,6 +342,97 @@ class WebRtcEngine(
         // Force keyframe on encoder if supported
     }
 
+    /**
+     * Section 3.4 & 4.3: Seamlessly switch from camera to screen share without SDP renegotiation
+     */
+    fun startScreenShare(
+        mediaProjectionPermissionResultData: Intent,
+        targetWidth: Int,
+        targetHeight: Int,
+        projectionCallback: MediaProjection.Callback
+    ) {
+        if (isScreenSharing) return
+
+        try {
+            // 1. Stop camera capture without renegotiation
+            stopCameraCapture()
+
+            // 2. Initialize screen capturer on the same video source
+            val capturer = ScreenCapturerAndroid(mediaProjectionPermissionResultData, projectionCallback)
+            if (surfaceTextureHelper == null) {
+                surfaceTextureHelper = SurfaceTextureHelper.create("DirectVCCaptureThread", eglBase.eglBaseContext)
+            }
+            capturer.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
+            capturer.startCapture(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
+            screenCapturer = capturer
+            isScreenSharing = true
+
+            // 3. Switch sender parameters to screen share profile:
+            // MAINTAIN_RESOLUTION, 4.0 Mbps target, 60 FPS
+            peerConnection?.setBitrate(
+                ScreenShareConfig.BITRATE_MIN_BPS,
+                ScreenShareConfig.BITRATE_TARGET_BPS,
+                ScreenShareConfig.BITRATE_MAX_BPS
+            )
+
+            for (sender in peerConnection?.senders ?: emptyList()) {
+                if (sender.track() is VideoTrack) {
+                    val params = sender.parameters
+                    params.degradationPreference = ScreenShareConfig.DEGRADATION_PREFERENCE
+                    for (encoding in params.encodings) {
+                        encoding.minBitrateBps = ScreenShareConfig.BITRATE_MIN_BPS
+                        encoding.maxBitrateBps = ScreenShareConfig.BITRATE_MAX_BPS
+                        encoding.maxFramerate = ScreenShareConfig.FPS_MOTION
+                    }
+                    sender.parameters = params
+                }
+            }
+        } catch (_: Throwable) {
+            stopScreenShare()
+        }
+    }
+
+    fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {
+        if (!isScreenSharing) return
+        try {
+            screenCapturer?.changeCaptureFormat(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
+        } catch (_: Throwable) {}
+    }
+
+    fun stopScreenShare() {
+        if (!isScreenSharing) return
+        isScreenSharing = false
+
+        try {
+            screenCapturer?.stopCapture()
+            screenCapturer?.dispose()
+        } catch (_: Throwable) {}
+        screenCapturer = null
+
+        // Restore camera capture
+        startCameraCapture()
+
+        // Restore camera bitrate and degradation parameters
+        peerConnection?.setBitrate(
+            VideoConfig.BITRATE_MIN_BPS,
+            VideoConfig.BITRATE_TARGET_WIFI_5G_BPS,
+            VideoConfig.BITRATE_MAX_BPS
+        )
+
+        for (sender in peerConnection?.senders ?: emptyList()) {
+            if (sender.track() is VideoTrack) {
+                val params = sender.parameters
+                params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
+                for (encoding in params.encodings) {
+                    encoding.minBitrateBps = VideoConfig.BITRATE_MIN_BPS
+                    encoding.maxBitrateBps = VideoConfig.BITRATE_MAX_BPS
+                    encoding.maxFramerate = VideoConfig.CAMERA_FPS_TARGET
+                }
+                sender.parameters = params
+            }
+        }
+    }
+
     fun createOffer(sdpObserver: SdpObserver) {
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
@@ -447,6 +546,12 @@ class WebRtcEngine(
 
         peerConnection?.dispose()
         peerConnection = null
+
+        try {
+            screenCapturer?.stopCapture()
+            screenCapturer?.dispose()
+        } catch (_: Throwable) {}
+        screenCapturer = null
 
         try {
             videoCapturer?.stopCapture()
