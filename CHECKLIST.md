@@ -78,19 +78,19 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 
 ## Phase 3: Identity and Remote Pairing (Section 3.1)
 
-- [ ] Generate a non-exportable EC P-256 identity key in Android Keystore
-- [ ] Prefer StrongBox, and use the TEE-backed Keystore if signing exceeds 300 ms
-- [ ] Confirm the APK contains no secrets
-- [ ] Build the Pair flow with commit-then-reveal, using 32-byte random nonces
-- [ ] Reveal only after receiving the peer's commitment, and verify the received commitment
-- [ ] Derive the 8-digit code exactly as section 3.1 specifies
-- [ ] Add the server address field to the Pair screen, and store it locally
-- [ ] Show the code with a Match action on both phones
-- [ ] Pin exactly one peer key in protected storage, then lock pairing
-- [ ] Abort and store nothing on a mismatch or a 10-minute timeout
-- [ ] Refuse pairing on an already paired phone
-- [ ] Protect reset with the screen lock, and delete the identity key and pinned peer
-- [ ] Test a commitment mismatch, a tampered key, and a timeout
+- [x] Generate a non-exportable EC P-256 identity key in Android Keystore
+- [x] Prefer StrongBox, and use the TEE-backed Keystore if signing exceeds 300 ms
+- [x] Confirm the APK contains no secrets
+- [x] Build the Pair flow with commit-then-reveal, using 32-byte random nonces
+- [x] Reveal only after receiving the peer's commitment, and verify the received commitment
+- [x] Derive the 8-digit code exactly as section 3.1 specifies
+- [x] Add the server address field to the Pair screen, and store it locally
+- [x] Show the code with a Match action on both phones
+- [x] Pin exactly one peer key in protected storage, then lock pairing
+- [x] Abort and store nothing on a mismatch or a 10-minute timeout
+- [x] Refuse pairing on an already paired phone
+- [x] Protect reset with the screen lock, and delete the identity key and pinned peer
+- [x] Test a commitment mismatch, a tampered key, and a timeout
 - [ ] **Gate:** both phones pair remotely after comparing the code by voice `(device)` `(human)`
 
 ## Phase 4: Session Handshake (Section 3.2)

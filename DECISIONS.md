@@ -25,3 +25,7 @@ This document records technical and design decisions made during the implementat
 ### 5. Minimal Native View UI Architecture
 * **Decision:** Implemented single Activity (`MainActivity`) using plain Android Views, custom vector drawables, and `org.webrtc.SurfaceViewRenderer`. Strictly excluded Jetpack Compose, Material 3, `material-icons-extended`, `zxing`, QR codes, ringing receivers, and call acceptance dialogs (Section 1.2 & 1.3).
 * **Rationale:** Complies with lightweight zero-bloat requirements, minimizing APK footprint and maximizing battery efficiency and security surface.
+
+### 6. Hardware Identity Key and Remote Pairing Implementation
+* **Decision:** Implemented EC P-256 keypair generation via `AndroidKeyStore` with StrongBox preference and automatic fallback to TEE if signing exceeds 300 ms (Section 3.1 & 3.6). Remote pairing enforces strict commit-then-reveal protocol with 32-byte nonces, deriving an 8-digit verification code using unsigned big-endian 64-bit integer modulo 100,000,000. Public keys are sorted lexicographically by DER bytes to establish deterministic code and transcript ordering. Any commitment mismatch or abort drops all ephemeral values and stores nothing.
+* **Rationale:** Satisfies Section 3.1 security architecture guaranteeing cryptographic peer pinning without trusting the signaling daemon or intermediate networks.
