@@ -33,7 +33,7 @@
 
 - [x] Run `git init` in `vc/`, and add a `.gitignore` covering build output, keystores, local properties and secrets
 - [x] Commit `DESIGN.md` and `CHECKLIST.md` as the first commit
-- [ ] Create `HUMAN_TESTS.md` and `DECISIONS.md`
+- [x] Create `HUMAN_TESTS.md` and `DECISIONS.md`
 - [ ] Create the Android project in `app/`, with one Activity and `arm64-v8a` only
 - [ ] Set up release signing from a local, uncommitted key file, with no debug key on release builds (section 3.5)
 - [ ] Create the Go module in `server/`
