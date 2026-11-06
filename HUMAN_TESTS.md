@@ -177,3 +177,38 @@ This document tracks all test procedures that require physical devices (OnePlus 
       10. **5-Minute Background Survival:** Minimize DirectVC and lock screen. Verify call survives 5 minutes in CallService.
       11. **Crash Rejoin:** Force kill app via `adb shell am force-stop com.directvc` and reopen. Verify automatic reconnection without re-pairing.
       12. **End Call:** Tap End Call. Confirm phone never reconnects automatically.
+26. **Offline Release Signing & First-Install Voice SHA-256 Verification (Human):**
+    - Generate an offline release keystore on an air-gapped machine using `keytool` (see `REBUILD_AND_UPDATE.md`).
+    - Sign the aligned release APK using `apksigner` with APK Signature Scheme v2 and v3.
+    - Compute `sha256sum DirectVC.apk`.
+    - Prior to installation, conduct a phone call between users over a separate, trusted voice channel (cellular PSTN). Read and confirm the 64-character SHA-256 hash on both ends.
+27. **Samsung Galaxy S24 Auto Blocker Handling (Device & Human):**
+    - On the Samsung Galaxy S24 (SM8650, One UI 6.0+), open `Settings` -> `Security and privacy` -> `Auto Blocker`.
+    - If Auto Blocker prevents sideloading `DirectVC.apk`, temporarily disable it or permit installation from the target source (ADB / My Files).
+    - Execute `adb install -r DirectVC.apk` and confirm successful installation.
+    - Re-enable Auto Blocker and confirm the app opens and functions without OS policy interference.
+28. **Monthly WebRTC Security Maintenance & Rebuild Verification (Human):**
+    - On the 1st of each calendar month, inspect Chrome Releases Stable updates (`chromereleases.googleblog.com`) and WebRTC Git changelogs (`webrtc.googlesource.com/src`) for security advisories and CVEs.
+    - When a patch is required, rebuild according to `REBUILD_AND_UPDATE.md`, bump `PROTO_VERSION` in `SessionCrypto.kt`, and distribute signed APKs.
+    - Confirm that connecting a patched build to an unpatched peer triggers the "Update Needed" screen.
+29. **Independent Cryptographic Review Checklist (Human):**
+    - Perform an independent expert cryptographic audit of `SessionCrypto.kt`, `SessionHandshakeManager.kt`, and `PairingCrypto.kt`:
+      1. Confirm ephemeral X25519 keypairs are generated with cryptographically secure random entropy (`SecureRandom`) and zero key reuse across calls.
+      2. Verify domain separation labels (`"DirectVC-daemon-v1"`, `"DirectVC-pair-confirm-v1"`, `"DirectVC-session-v1"`) prevent cross-protocol signature reuse.
+      3. Verify transcript hashing: $H(\text{"DirectVC-v1"} \parallel PK_{low} \parallel PK_{high} \parallel N_{low} \parallel N_{high} \parallel E_{low} \parallel E_{high})$ is strictly collision-resistant and ordered by canonical DER byte order.
+      4. Verify ECDSA P-256 signatures over transcript and role prove freshness and mutual identity binding.
+      5. Verify AES-256-GCM AEAD encryption uses strict 64-bit monotonically increasing counter nonces, preventing replay or message reordering.
+      6. Confirm Constant-Time byte comparison on authentication tags and signature verification routines.
+      7. Verify hardware Keystore isolation (StrongBox / TEE) prevents private key extraction.
+30. **Physical Device Pairing and Laptop Approval (Device & Human):**
+    - Start the daemon on the laptop: `directvc up` and open pairing with `directvc pair`.
+    - Launch DirectVC on the OnePlus 12R and Samsung Galaxy S24.
+    - Enter `wss://<machine>.<tailnet>.ts.net/ws` in the Server URL field and tap `Pair New Device`.
+    - Verify that both devices display identical 8-digit confirmation codes. Tap `Match` on both screens.
+    - On the laptop, run `directvc pending` to inspect the two ECDSA public key fingerprints.
+    - Run `directvc approve <code>` using the 8-digit code. Confirm the keys are atomically saved to `~/.config/directvc/approved_keys.json`.
+    - Verify both phones transition to "Waiting for peer…" and Keystore pairing lock is engaged.
+31. **Phase 13 Gate: User Sign-Off for Real Use (Human Gate):**
+    - Complete tests 1 through 30 on physical hardware between OnePlus 12R and Samsung Galaxy S24.
+    - Verify a continuous 30-minute 1080p call between City A and City B over 5G.
+    - Sign off for production daily communication.

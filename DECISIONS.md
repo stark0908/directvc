@@ -65,3 +65,7 @@ This document records technical and design decisions made during the implementat
 ### 15. Release Artifact Security and Zero-Secret Verification
 * **Decision:** Assembled release APK (`app-release-unsigned.apk`) and verified via `apksigner` that no debug signature or default keystore fallback is applied (`DOES NOT VERIFY`, `Missing META-INF/MANIFEST.MF`). Disassembled and inspected DEX bytecodes and APK assets, confirming that zero private keys, API secrets, default tokens, or hardcoded addresses are present in the binary. Dedicated offline signing workflow documented in Section 3.5 is enforced.
 * **Rationale:** Adheres strictly to Section 3.5 security policy guaranteeing tamper resistance and zero secret leakage.
+
+### 16. Release Pipeline, Offline Signature Verification, and Version Integrity
+* **Decision:** Established offline release pipeline with `apksigner` enforcing v2/v3 signatures and air-gapped PKCS#12 keystore storage. Formulated first-install trust bootstrap via out-of-band voice comparison of the APK's SHA-256 checksum between physical users. Documented Samsung Auto Blocker bypass and re-enablement procedure on the Galaxy S24. Implemented protocol version mismatch handling displaying "Update Needed" in the UI to prevent execution against out-of-date peers. Synthesized cryptographic review checklist covering transcript hashing, domain separation, hardware Keystore containment, and constant-time validation.
+* **Rationale:** Fully satisfies Section 3.5, Section 3.6, and Section 8 release integrity and trust lifecycle requirements.

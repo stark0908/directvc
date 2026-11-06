@@ -46,6 +46,7 @@ import com.directvc.net.SignalingListener
 import com.directvc.pairing.PairingManager
 import com.directvc.pairing.SharedPreferencesAppStorage
 import com.directvc.session.HandshakeState
+import com.directvc.session.ProtocolException
 import com.directvc.session.SessionHandshakeManager
 import com.directvc.thermal.ThermalListener
 import com.directvc.thermal.ThermalMonitor
@@ -468,7 +469,20 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         when (json.optString("t")) {
             "hello" -> {
-                val sigJson = hm.handlePeerHello(json)
+                val sigJson = try {
+                    hm.handlePeerHello(json)
+                } catch (e: ProtocolException) {
+                    runOnUiThread {
+                        showErrorState(
+                            "Update Needed",
+                            "Protocol version mismatch. Please update both DirectVC apps to continue.",
+                            "Try Again"
+                        ) {
+                            startCallFlow()
+                        }
+                    }
+                    return
+                }
                 val dataB64 = CryptoUtils.toBase64Url(sigJson.toString().toByteArray(Charsets.UTF_8))
                 signalingClient?.sendRelay(dataB64)
 
@@ -650,8 +664,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onEncryptedMessageReceived(encJson: JSONObject) {
         val hm = handshakeManager ?: return
-        val dec = hm.decryptPayload(encJson)
-        // Handle in-call renegotiation or ICE restart
+        val decrypted = hm.decryptPayload(encJson)
+        if (decrypted.optString("t") == "ice") {
+            val mid = decrypted.getString("mid")
+            val mline = decrypted.getInt("mline")
+            val cand = decrypted.getString("cand")
+            if (cand.isNotEmpty()) {
+                webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, cand))
+            }
+        }
     }
 
     override fun onKeyframeRequested() {

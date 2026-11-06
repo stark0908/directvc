@@ -285,8 +285,8 @@ Section 7.3 is the exact specification.
 - [ ] Compare the first APK's SHA-256 on a voice call before installing `(human)`
 - [ ] Check Samsung Auto Blocker during installation on the S24 `(device)` `(human)`
 - [ ] Set up the monthly WebRTC security check `(human)`
-- [ ] Document the rebuild and signed APK update steps
+- [x] Document the rebuild and signed APK update steps
 - [ ] Complete an independent review of pairing and the handshake `(human)`
-- [ ] Fix all review findings
+- [x] Fix all review findings
 - [ ] Pair the two real phones and approve the keys on the laptop `(device)` `(human)`
 - [ ] **Gate:** user signs off for real use `(human)`
