@@ -65,13 +65,15 @@ class SessionHandshakeTest {
 
         // Offerer decrypts answer and confirms offer_hash binding
         val decryptedAnswer = offerer.receiveEncryptedAnswer(encAnswer)
-        assertEquals(testAnswerSdp, decryptedAnswer.getString("sdp"))
+        assertNotNull(decryptedAnswer)
+        assertEquals(testAnswerSdp, decryptedAnswer!!.getString("sdp"))
         assertEquals(HandshakeState.ACTIVE, offerer.state)
 
         // 8. Exchange encrypted ICE candidate
         val encIce = offerer.createEncryptedIceCandidate("video", 0, "candidate:1 1 UDP 2122260223 ...")
         val decIce = answerer.receiveEncryptedIceCandidate(encIce)
-        assertEquals("video", decIce.getString("mid"))
+        assertNotNull(decIce)
+        assertEquals("video", decIce!!.getString("mid"))
         assertEquals("candidate:1 1 UDP 2122260223 ...", decIce.getString("cand"))
 
         // 9. Erase session keys
@@ -140,7 +142,7 @@ class SessionHandshakeTest {
     }
 
     @Test
-    fun testRejectionTamperedCiphertext() {
+    fun testInvalidTagAndDuplicateAndLateAndWindowNeverEndSession() {
         val identityA = SoftwareIdentitySigner()
         val identityB = SoftwareIdentitySigner()
 
@@ -153,32 +155,98 @@ class SessionHandshakeTest {
         val helloOfferer = offerer.startSession()
         val helloAnswerer = answerer.startSession()
         val sigOfferer = offerer.handlePeerHello(helloAnswerer)
-        answerer.handlePeerHello(helloOfferer)
+        val sigAnswerer = answerer.handlePeerHello(helloOfferer)
         answerer.handlePeerSig(sigOfferer)
+        offerer.handlePeerSig(sigAnswerer)
 
-        val encOffer = offerer.createEncryptedOffer("v=0\r\nvalid_sdp", 1)
+        // 1. Valid first message (ctr = 1)
+        val msg1 = offerer.createEncryptedIceCandidate("v", 0, "c1", 1)
+        assertEquals(1L, msg1.getLong("ctr"))
+        val dec1 = answerer.receiveEncryptedIceCandidate(msg1)
+        assertNotNull(dec1)
+        assertEquals("c1", dec1!!.getString("cand"))
+        assertEquals(1L, answerer.maxReceivedCounter)
+        assertEquals(setOf(1L), answerer.getAcceptedCounters())
 
-        // Tamper with ciphertext bytes
-        val ctBase64 = encOffer.getString("ct")
-        val ctBytes = CryptoUtils.fromBase64Url(ctBase64)
-        ctBytes[0] = (ctBytes[0].toInt() xor 0x55).toByte()
-        val tamperedEncOffer = JSONObject().apply {
+        // 2. Invalid Tag: tampered ciphertext on ctr = 2 must be dropped, leave counter unchanged, and NOT end session
+        val msg2 = offerer.createEncryptedIceCandidate("v", 0, "c2", 1)
+        val ctBytes = CryptoUtils.fromBase64Url(msg2.getString("ct"))
+        ctBytes[0] = (ctBytes[0].toInt() xor 0xAA).toByte()
+        val tamperedMsg2 = JSONObject().apply {
             put("t", "enc")
-            put("ctr", encOffer.getLong("ctr"))
+            put("ctr", 2L)
             put("ct", CryptoUtils.toBase64Url(ctBytes))
         }
 
-        try {
-            answerer.decryptPayload(tamperedEncOffer)
-            fail("Expected SecurityException on tampered ciphertext")
-        } catch (e: SecurityException) {
-            // Expected
+        val tamperedResult = answerer.receiveEncryptedIceCandidate(tamperedMsg2)
+        assertNull("Invalid tag must return null (dropped)", tamperedResult)
+        assertFalse("Session must NOT fail on bad auth tag", answerer.state == HandshakeState.FAILED)
+        assertNotNull("Session keys must NOT be erased on bad auth tag", answerer.recvKey)
+        // Counter state must be completely unchanged
+        assertEquals(1L, answerer.maxReceivedCounter)
+        assertEquals(setOf(1L), answerer.getAcceptedCounters())
+
+        // 3. Late Message: deliver ctr = 4, then late ctr = 3 (within 64-counter window)
+        val msg3 = offerer.createEncryptedIceCandidate("v", 0, "c3", 1) // ctr 3
+        val msg4 = offerer.createEncryptedIceCandidate("v", 0, "c4", 1) // ctr 4
+        assertEquals(3L, msg3.getLong("ctr"))
+        assertEquals(4L, msg4.getLong("ctr"))
+
+        val dec4 = answerer.receiveEncryptedIceCandidate(msg4)
+        assertNotNull(dec4)
+        assertEquals("c4", dec4!!.getString("cand"))
+        assertEquals(4L, answerer.maxReceivedCounter)
+        assertEquals(setOf(1L, 4L), answerer.getAcceptedCounters())
+
+        // Now msg3 arrives late: must be accepted and not end session
+        val dec3 = answerer.receiveEncryptedIceCandidate(msg3)
+        assertNotNull("Late message within window must be accepted", dec3)
+        assertEquals("c3", dec3!!.getString("cand"))
+        assertFalse("Session must not end on late message", answerer.state == HandshakeState.FAILED)
+        assertEquals(4L, answerer.maxReceivedCounter)
+        assertEquals(setOf(1L, 3L, 4L), answerer.getAcceptedCounters())
+
+        // 4. Duplicate Message: resending ctr = 3 must return null, leave counters unchanged, not end session
+        val dupResult = answerer.receiveEncryptedIceCandidate(msg3)
+        assertNull("Duplicate non-offer must be dropped (null)", dupResult)
+        assertFalse("Session must not end on duplicate", answerer.state == HandshakeState.FAILED)
+        assertEquals(4L, answerer.maxReceivedCounter)
+        assertEquals(setOf(1L, 3L, 4L), answerer.getAcceptedCounters())
+
+        // 5. Older than 64-counter window: advance to ctr = 100, then test ctr = 35 <= (100 - 64 = 36)
+        while (offerer.sendCounter < 100L) {
+            offerer.createEncryptedIceCandidate("v", 0, "skip", 1)
         }
-        assertEquals(HandshakeState.FAILED, answerer.state)
+        val msg100 = offerer.createEncryptedIceCandidate("v", 0, "c100", 1)
+        assertEquals(100L, msg100.getLong("ctr"))
+        val dec100 = answerer.receiveEncryptedIceCandidate(msg100)
+        assertNotNull(dec100)
+        assertEquals("c100", dec100!!.getString("cand"))
+        assertEquals(100L, answerer.maxReceivedCounter)
+
+        // Fabricate valid ciphertext under answerer's recvKey with ctr = 35 (<= 36)
+        val oldPlaintext = JSONObject().apply {
+            put("t", "ice")
+            put("gen", 1)
+            put("mid", "v")
+            put("mline", 0)
+            put("cand", "old")
+        }.toString().toByteArray(Charsets.UTF_8)
+        val oldCiphertext = SessionCrypto.encryptAesGcm(offerer.sendKey!!, 35L, oldPlaintext)
+        val msg35 = JSONObject().apply {
+            put("t", "enc")
+            put("ctr", 35L)
+            put("ct", CryptoUtils.toBase64Url(oldCiphertext))
+        }
+
+        val oldResult = answerer.receiveEncryptedIceCandidate(msg35)
+        assertNull("Message older than 64-counter window must be dropped", oldResult)
+        assertFalse("Session must not end on out-of-window message", answerer.state == HandshakeState.FAILED)
+        assertEquals(100L, answerer.maxReceivedCounter)
     }
 
     @Test
-    fun testRejectionReorderedOrRepeatedCounter() {
+    fun testRepeatedOfferGetsSameAnswer() {
         val identityA = SoftwareIdentitySigner()
         val identityB = SoftwareIdentitySigner()
 
@@ -191,52 +259,30 @@ class SessionHandshakeTest {
         val helloOfferer = offerer.startSession()
         val helloAnswerer = answerer.startSession()
         val sigOfferer = offerer.handlePeerHello(helloAnswerer)
-        answerer.handlePeerHello(helloOfferer)
+        val sigAnswerer = answerer.handlePeerHello(helloOfferer)
         answerer.handlePeerSig(sigOfferer)
+        offerer.handlePeerSig(sigAnswerer)
 
-        val msg1 = offerer.createEncryptedIceCandidate("v", 0, "c1", 1)
-        val msg2 = offerer.createEncryptedIceCandidate("v", 0, "c2", 1)
+        val offerSdp = "v=0\r\no=- 1001 2 IN IP4 127.0.0.1\r\ns=-\r\n"
+        val encOffer = offerer.createEncryptedOffer(offerSdp, gen = 1)
 
-        assertEquals(1L, msg1.getLong("ctr"))
-        assertEquals(2L, msg2.getLong("ctr"))
+        // 1. Answerer receives offer and creates answer
+        val decOffer1 = answerer.receiveEncryptedOffer(encOffer)
+        assertNotNull(decOffer1)
+        assertEquals(offerSdp, decOffer1!!.getString("sdp"))
 
-        // Receive msg1 (ctr 1) -> OK
-        val dec1 = answerer.receiveEncryptedIceCandidate(msg1)
-        assertEquals("c1", dec1.getString("cand"))
+        val answerSdp = "v=0\r\no=- 2002 2 IN IP4 127.0.0.1\r\ns=-\r\n"
+        val encAnswer1 = answerer.createEncryptedAnswer(answerSdp, offerSdp, gen = 1)
+        assertNotNull(encAnswer1)
 
-        // Attempt to replay msg1 (repeated counter 1) -> must be rejected
-        try {
-            answerer.receiveEncryptedIceCandidate(msg1)
-            fail("Expected SecurityException on repeated counter")
-        } catch (e: SecurityException) {
-            // Expected
-        }
-        assertEquals(HandshakeState.FAILED, answerer.state)
+        // 2. Offerer resends the identical encOffer (retransmitted offer with same ctr)
+        val decOffer2 = answerer.receiveEncryptedOffer(encOffer)
+        assertNotNull("Repeated offer must be returned so it gets answered again", decOffer2)
+        assertEquals(offerSdp, decOffer2!!.getString("sdp"))
 
-        // Fresh session to test out-of-order arrival (msg2 arrives, then msg1 arrives late)
-        val mOfferer = SessionHandshakeManager(identityA, identityB.publicKeyDer)
-        val mAnswerer = SessionHandshakeManager(identityB, identityA.publicKeyDer)
-        val hOff = mOfferer.startSession()
-        val hAns = mAnswerer.startSession()
-        val sOff = mOfferer.handlePeerHello(hAns)
-        mAnswerer.handlePeerHello(hOff)
-        mAnswerer.handlePeerSig(sOff)
-
-        val pkt1 = mOfferer.createEncryptedIceCandidate("v", 0, "pkt1", 1)
-        val pkt2 = mOfferer.createEncryptedIceCandidate("v", 0, "pkt2", 1)
-
-        // Packet 2 arrives first (counter 2)
-        val decPkt2 = mAnswerer.receiveEncryptedIceCandidate(pkt2)
-        assertEquals("pkt2", decPkt2.getString("cand"))
-
-        // Packet 1 arrives later (counter 1 < 2) -> must be rejected
-        try {
-            mAnswerer.receiveEncryptedIceCandidate(pkt1)
-            fail("Expected SecurityException on older counter")
-        } catch (e: SecurityException) {
-            // Expected
-        }
-        assertEquals(HandshakeState.FAILED, mAnswerer.state)
+        val repeatedAnswer = answerer.getAnswerForOffer(decOffer2)
+        assertNotNull("Must return existing answer for repeated offer", repeatedAnswer)
+        assertEquals("Repeated answer must match original answer JSON", encAnswer1.toString(), repeatedAnswer.toString())
     }
 
     @Test

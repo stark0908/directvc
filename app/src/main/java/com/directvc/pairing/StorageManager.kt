@@ -24,7 +24,7 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         private const val KEY_PINNED_PEER = "pinned_peer_key"
         private const val KEY_PAIRING_LOCKED = "pairing_locked"
         private const val KEY_SERVER_URL = "server_url"
-        private const val DEFAULT_SERVER_URL = "wss://directvc.ts.net/ws"
+        private const val DEFAULT_SERVER_URL = ""
     }
 
     override fun getPinnedPeerKey(): ByteArray? {
@@ -67,7 +67,7 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
  * In-memory storage for unit tests.
  */
 class InMemoryAppStorage(
-    private var serverUrl: String = "wss://test.local/ws"
+    private var serverUrl: String = ""
 ) : AppStorage {
     private var pinnedKey: ByteArray? = null
     private var locked: Boolean = false

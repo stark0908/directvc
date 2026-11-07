@@ -1,0 +1,26 @@
+diff --git a/android/gyp/compile_java.py b/android/gyp/compile_java.py
+index 55116a7..c73803f 100755
+--- a/android/gyp/compile_java.py
++++ b/android/gyp/compile_java.py
+@@ -873,7 +873,7 @@ def main(
+         # Keep consistent with javac_cmd in //build/android/gyp/turbine.py and
+         # -jvm-target in //build/android/gyp/compile_kt.py.
+         # LINT.IfChange
+-        '25',
++        '17',
+         # LINT.ThenChange(
+         #     //build/android/gyp/compile_kt.py,
+         #     //build/android/gyp/turbine.py,
+diff --git a/android/gyp/turbine.py b/android/gyp/turbine.py
+index 3c79e81..142ed04 100755
+--- a/android/gyp/turbine.py
++++ b/android/gyp/turbine.py
+@@ -127,7 +127,7 @@ def main(argv):
+     # //build/android/gyp/compile_java.py and
+     # compileOptions in //build/android/gradle/android.jinja
+     # LINT.IfChange
+-    javac_cmd = ['--release', '25']
++    javac_cmd = ['--release', '17']
+     # LINT.ThenChange(//depot/chromium/build/android/gyp/compile_java.py)
+ 
+     # Turbine reads lists from command line args by consuming args until one

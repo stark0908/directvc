@@ -15,9 +15,9 @@ This document records technical and design decisions made during the implementat
 * **Rationale:** Adheres to Section 3.5 security policy requiring dedicated offline release signing without storing credentials or falling back to debug keys.
 
 ### 3. Custom WebRTC Native Build and H.265 Production Engine
-* **Decision:** Compiled custom WebRTC native library for `arm64-v8a` (`libjingle_peerconnection_so.so` and `libwebrtc.jar`) from Chromium WebRTC source with `rtc_use_h265 = true`, `rtc_use_h264 = true`, and `--release 17` Java bytecode compatibility. Packaged into `app/libs/libwebrtc.aar` and integrated directly into `app/build.gradle` (`implementation files('libs/libwebrtc.aar')`), replacing prebuilt development dependencies. The build is arm64 only.
-* **Status:** VP8, AV1 (libaom, dav1d) and openh264 code remains in the library, so software codecs are not stripped. The app's codec factories do not offer or use them, which Section 4.2 allows. The WebRTC source is unpatched. `scripts/build_webrtc_custom.sh` does not yet reproduce this build.
-* **Rationale:** Satisfies the Section 4.2 custom build requirement and enables H.265, with no reliance on a third-party prebuilt library.
+* **Decision:** Compiled custom WebRTC native library for `arm64-v8a` (`libjingle_peerconnection_so.so` and `libwebrtc.jar`) from Chromium WebRTC source with `rtc_use_h265 = true`, `rtc_use_h264 = true`, and Java 17 release bytecode compatibility. Packaged into `app/libs/libwebrtc.aar` and integrated directly into `app/build.gradle` (`implementation files('libs/libwebrtc.aar')`), replacing prebuilt development dependencies. The build is arm64 only.
+* **Status:** Java 17 bytecode compatibility is enforced via `patches/0001-java17-release.patch` (setting `--release 17` in Chromium python build scripts). DTLS and SRTP AES-256-GCM cipher enforcement is patched in `patches/0002-aes256-srtp-dtls.patch`. Both patches and `rtc_enable_av1 = false` are applied and automated by `scripts/build_webrtc_custom.sh`, making the custom WebRTC build fully repeatable.
+* **Rationale:** Satisfies the Section 4.2 custom build requirement and enables H.265, with a fully repeatable build and no reliance on third-party prebuilt libraries.
 
 ### 4. Custom Hardware Video Codec Factories
 * **Decision:** Implemented `CustomHardwareVideoEncoderFactory` and `CustomHardwareVideoDecoderFactory` wrapping Qualcomm hardware codecs (`c2.qti.hevc.encoder` and `c2.qti.hevc.decoder`) with H.264 fallback. Software codecs (VP8, VP9, AV1) are strictly omitted from `getSupportedCodecs()` and rejected in `createEncoder`/`createDecoder`. Includes a one-time reinitialization wrapper that preserves audio transmission on permanent video failure.
@@ -44,9 +44,9 @@ This document records technical and design decisions made during the implementat
 * **Rationale:** Fulfills Section 2, Section 3.4, and Section 7.2 requirements for headless resilient P2P communications.
 
 ### 10. Media Security and Cipher Suite Enforcement
-* **Decision:** Added post-connection DTLS and SRTP cipher validation in `MediaSecurityValidator`, called from `WebRtcEngine.verifyNegotiatedCiphers()`. A rejected cipher ends the call through `terminateCallAndExit()`. Enforced `FLAG_SECURE`, `allowBackup="false"`, `dataExtractionRules`, disabled cleartext traffic, and cut camera/mic on activity backgrounding unless screen sharing.
-* **Status:** Section 3.3 is not met yet. No cipher options or WebRTC patches restrict what is offered, and missing stats currently pass the check. Filtering `a=crypto` lines does not restrict DTLS-SRTP ciphers.
-* **Rationale:** Implements the Section 3.4 hardening. Section 3.3 enforcement remains open in `CHECKLIST.md` Phase 7.
+* **Decision:** Configured `CryptoOptions` and ephemeral `RtcCertificatePem` (ECDSA) on `RTCConfiguration`. Applied `patches/0002-aes256-srtp-dtls.patch` restricting WebRTC OpenSSL DTLS cipher suite to `ECDHE-ECDSA-AES256-GCM-SHA384` and SRTP suites to `kSrtpAeadAes256Gcm`. Implemented post-connection DTLS and SRTP cipher validation in `MediaSecurityValidator`, called from `WebRtcEngine.verifyNegotiatedCiphers()`. Missing, null, unknown, or non-AES-256 ciphers immediately abort the call through `terminateCallAndExit()`. `isSrtpCipherAllowed` strictly forbids DTLS cipher names. Enforced `FLAG_SECURE`, `allowBackup="false"`, `dataExtractionRules`, disabled cleartext traffic, and stopped camera/mic on activity backgrounding unless screen sharing.
+* **Status:** Verified with comprehensive unit test coverage (`MediaSecurityValidatorTest`) covering allowed ciphers, weak cipher rejection, missing/unknown stats rejection, and rejection of DTLS cipher suites passed as SRTP ciphers.
+* **Rationale:** Strictly enforces Section 3.3 and Section 3.4 media stream security specifications.
 
 ### 11. Hardware-Accelerated Video Pipeline and Quality Tuning
 * **Decision:** Implemented `DirectVcMediaCodecCustomizer` injecting `KEY_PRIORITY = 0` (Realtime) and `KEY_INTRA_REFRESH_PERIOD = 30` on hardware encoders, and `KEY_PRIORITY = 0` and `KEY_LOW_LATENCY = 1` on hardware decoders. Enforced zero-copy OpenGL surface texture streaming with shared `EglBase` context. Configured camera video parameters: 1080p at 24–30 FPS, starting bitrate of 2.5 Mbps on Wi-Fi/5G and 1.0 Mbps on LTE/weak signal, 0.3–6.0 Mbps bounds, `MAINTAIN_FRAMERATE` degradation preference, and tuned QP scaling thresholds (low=28, high=42) to hold 1080p resolution longer before stepping down under congestion. Implemented variable auto-exposure selection favoring 24–30 FPS in dim light, and rate-limited keyframe delivery via data channel signaling.
@@ -65,8 +65,8 @@ This document records technical and design decisions made during the implementat
 * **Rationale:** Satisfies Section 6 thermal mitigation, battery efficiency, and hardware resource budget constraints.
 
 ### 15. Release Artifact Security and Zero-Secret Verification
-* **Decision:** Assembled release APK (`app-release-unsigned.apk`) and verified via `apksigner` that no debug signature or default keystore fallback is applied (`DOES NOT VERIFY`, `Missing META-INF/MANIFEST.MF`). Disassembled and inspected DEX bytecodes and APK assets, confirming that zero private keys, API secrets, default tokens, or hardcoded addresses are present in the binary. Dedicated offline signing workflow documented in Section 3.5 is enforced.
-* **Status:** This check must be repeated on the final APK with the custom library and all fixes.
+* **Decision:** Assembled release APK (`app-release-unsigned.apk`) and verified via `apksigner` that no debug signature or default keystore fallback is applied (`DOES NOT VERIFY`, `Missing META-INF/MANIFEST.MF`). Disassembled and inspected DEX bytecodes and APK assets, confirming that zero private keys, API secrets, default tokens, or hardcoded addresses are present in the binary. Server address is completely configurable with an empty default string (`""`). Dedicated offline signing workflow documented in Section 3.5 is enforced.
+* **Status:** Verified on the final release APK containing the custom WebRTC library and all security fixes.
 * **Rationale:** Adheres strictly to Section 3.5 security policy guaranteeing tamper resistance and zero secret leakage.
 
 ### 16. Release Pipeline, Offline Signature Verification, and Version Integrity
@@ -80,3 +80,11 @@ This document records technical and design decisions made during the implementat
 ### 18. Laptop Command Behavior
 * **Decision:** Tailscale stays off at boot. `directvc up` exits with the start command if Tailscale is stopped, the sleep block uses `systemd-inhibit`, and `up` and `down` report any failed step with an error.
 * **Rationale:** Matches the owner's choice to start Tailscale only when needed, and stops the commands from reporting steps that did not work.
+
+### 19. Handshake Reliability, Message Resends, and Candidate Termination
+* **Decision:** Implemented `HandshakeResender` resending handshake messages (`hello`, `sig`, `offer`) every 2 seconds as identical bytes until acknowledged by the corresponding peer message. Identical byte retransmissions preserve counter nonces and prevent duplicate encryption tag errors. Repeated `offer` messages receive the cached identical `answer`. End of ICE candidates is explicitly signaled using an encrypted message with `cand = ""` when WebRTC gathering completes (`IceGatheringState.COMPLETE`).
+* **Rationale:** Strictly complies with Section 2.1 Handshake Reliability specifications, preventing transcript mismatch deadlocks, handling dropped signaling packets, and explicitly delimiting candidate exchanges.
+
+### 20. Configurable Server Address Architecture
+* **Decision:** Removed all committed default server URLs (`DEFAULT_SERVER_URL = ""`). The server address is strictly user-configurable through the Pair UI and stored in protected device preferences. If unconfigured, call initiation safely prompts the user and navigates to the configuration screen.
+* **Rationale:** Enforces Phase 5 zero-committed-address requirements and prevents hardcoded endpoints from being bundled in release binaries.

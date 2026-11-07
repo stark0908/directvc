@@ -57,9 +57,11 @@ This document tracks all test procedures that require physical devices (OnePlus 
    - Run `directvc up` on the laptop.
    - Close the laptop lid while on AC power / battery.
    - Confirm that the laptop remains awake and reachable over the network.
-5. **Tailscale Funnel Activation (Human):**
-   - Confirm Funnel is active on port 8787: `tailscale funnel status`.
+5. **Tailscale Funnel Activation & Limits Verification (Human):**
+   - Confirm Funnel command syntax: `tailscale funnel --bg --yes 8787` (start) and `tailscale funnel reset` (stop).
+   - Activate Funnel: verify with `tailscale funnel status` that port 8787 is exposed over HTTPS.
    - Confirm public endpoint `https://<laptop>.<tailnet>.ts.net` is live with no open router ports.
+   - Confirm Tailscale Funnel's current throughput limits and WebSocket upgrade support for `directvc`. If Funnel WebSocket limits or performance are insufficient, consult the user before switching to Cloudflare Tunnel alternative.
 6. **Daemon Lifecycle on Laptop Restart (Human):**
    - Reboot the laptop.
    - Run `directvc up` and verify the daemon starts cleanly.

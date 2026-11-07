@@ -15,6 +15,7 @@ import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
+import org.webrtc.CryptoOptions
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -24,6 +25,7 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtcCertificatePem
 import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
 import org.webrtc.ScreenCapturerAndroid
@@ -145,8 +147,19 @@ class WebRtcEngine(
             // Section 2.2: Lost path detection in ~2 seconds with 1-second grace period
             iceConnectionReceivingTimeout = 2000
 
-            // Section 3.3: Media Stream Security: Ephemeral DTLS keys, ECDSA certificates
-            certificate = null // Default WebRTC generates ECDSA certificate
+            // Section 3.3: Media Stream Security: Ephemeral DTLS keys, ECDSA certificates, AES-256-GCM
+            try {
+                certificate = RtcCertificatePem.generateCertificate(PeerConnection.KeyType.ECDSA)
+            } catch (_: Throwable) {}
+
+            cryptoOptions = CryptoOptions.builder()
+                .setEnableGcmCryptoSuites(true)
+                .setPreferGcmCryptoSuites(true)
+                .setEnableAes128Sha1_80CryptoCipher(false)
+                .setEnableAes128Sha1_32CryptoCipher(false)
+                .setEnableEncryptedRtpHeaderExtensions(true)
+                .createCryptoOptions()
+
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
             tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
@@ -524,15 +537,15 @@ class WebRtcEngine(
      */
     fun verifyNegotiatedCiphers() {
         peerConnection?.getStats { report ->
-            var srtpCipher = "SRTP_AEAD_AES_256_GCM"
-            var dtlsCipher = "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+            var srtpCipher: String? = null
+            var dtlsCipher: String? = null
 
             for (stat in report.statsMap.values) {
                 if (stat.type == "transport") {
                     val srtp = stat.members["srtpCipher"] as? String
                     val dtls = stat.members["dtlsCipher"] as? String
-                    if (srtp != null) srtpCipher = srtp
-                    if (dtls != null) dtlsCipher = dtls
+                    if (!srtp.isNullOrBlank()) srtpCipher = srtp
+                    if (!dtls.isNullOrBlank()) dtlsCipher = dtls
                 }
             }
 
@@ -540,7 +553,7 @@ class WebRtcEngine(
             when (validation) {
                 is com.directvc.security.CipherValidationResult.Allowed -> {
                     handler.post {
-                        listener.onMediaCiphersVerified(srtpCipher, dtlsCipher)
+                        listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
                     }
                 }
                 is com.directvc.security.CipherValidationResult.Rejected -> {

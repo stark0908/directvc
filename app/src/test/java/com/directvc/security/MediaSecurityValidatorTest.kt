@@ -16,6 +16,35 @@ class MediaSecurityValidatorTest {
     }
 
     @Test
+    fun testRejectsDtlsCipherNamePassedAsSrtpCipher() {
+        val dtlsCipher = "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+        // Passing the DTLS cipher suite as the SRTP suite must be rejected
+        val result = MediaSecurityValidator.validateNegotiatedCiphers(dtlsCipher, dtlsCipher)
+        assertTrue("SRTP cipher validator must NOT accept a DTLS cipher suite", result is CipherValidationResult.Rejected)
+    }
+
+    @Test
+    fun testRejectsMissingOrUnknownStats() {
+        val validSrtp = "SRTP_AEAD_AES_256_GCM"
+        val validDtls = "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+
+        // Null SRTP
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers(null, validDtls) is CipherValidationResult.Rejected)
+        // Null DTLS
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers(validSrtp, null) is CipherValidationResult.Rejected)
+        // Both null
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers(null, null) is CipherValidationResult.Rejected)
+        // Blank SRTP
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers("   ", validDtls) is CipherValidationResult.Rejected)
+        // Blank DTLS
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers(validSrtp, "   ") is CipherValidationResult.Rejected)
+        // Unknown SRTP
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers("unknown", validDtls) is CipherValidationResult.Rejected)
+        // Unknown DTLS
+        assertTrue(MediaSecurityValidator.validateNegotiatedCiphers(validSrtp, "unknown") is CipherValidationResult.Rejected)
+    }
+
+    @Test
     fun testRejectsWeakerSrtpCiphers() {
         val weakCiphers = listOf(
             "AES_CM_128_HMAC_SHA1_80",

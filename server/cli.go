@@ -2,58 +2,132 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
+
+// execCommand allows tests to mock command execution.
+var execCommand = exec.Command
+
+func getPidFile(storage *Storage) string {
+	if storage != nil && storage.stateDir != "" {
+		return filepath.Join(storage.stateDir, "daemon.pid")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "/tmp/directvc_daemon.pid"
+	}
+	return filepath.Join(home, ".local", "state", "directvc", "daemon.pid")
+}
+
+func checkTailscaleRunning() error {
+	cmd := execCommand("tailscale", "status")
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.Contains(string(out), "Tailscale is stopped") || strings.Contains(string(out), "Logged out") {
+		fmt.Println("Tailscale is stopped. Start it with:")
+		fmt.Println("  sudo systemctl start tailscaled")
+		return fmt.Errorf("step 'check Tailscale': Tailscale is not running (%v: %s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
 
 func runUp(storage *Storage) error {
 	fmt.Println("Starting DirectVC signaling daemon and Tailscale Funnel...")
 
-	// 1. Start systemd user service if available, else start directvc serve in background
-	cmdService := exec.Command("systemctl", "--user", "start", "directvc.service")
+	// 1. Check Tailscale is active before proceeding
+	if err := checkTailscaleRunning(); err != nil {
+		return err
+	}
+
+	// 2. Start daemon (systemd service or background fallback with systemd-inhibit)
+	cmdService := execCommand("systemctl", "--user", "start", "directvc.service")
 	if err := cmdService.Run(); err != nil {
-		fmt.Println("Notice: systemd user service not active; starting background process...")
-		binary, _ := os.Executable()
-		cmdBg := exec.Command(binary, "serve")
+		fmt.Println("Notice: systemd user service not active; starting background process with sleep inhibitor...")
+		binary, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("step 'start daemon': failed to get executable path: %w", err)
+		}
+
+		var cmdBg *exec.Cmd
+		if _, err := exec.LookPath("systemd-inhibit"); err == nil {
+			cmdBg = execCommand("systemd-inhibit", "--what=sleep:handle-lid-switch", "--who=DirectVC", "--why=DirectVC signaling daemon", binary, "serve")
+		} else {
+			cmdBg = execCommand(binary, "serve")
+		}
 		cmdBg.Stdout = os.Stdout
 		cmdBg.Stderr = os.Stderr
-		_ = cmdBg.Start()
-	}
+		if err := cmdBg.Start(); err != nil {
+			return fmt.Errorf("step 'start daemon': failed to start background daemon: %w", err)
+		}
 
-	// 2. Enable Tailscale Funnel mapping to local port 8787
-	cmdFunnel := exec.Command("tailscale", "funnel", "8787", "on")
-	if out, err := cmdFunnel.CombinedOutput(); err != nil {
-		fmt.Printf("Notice: 'tailscale funnel 8787 on' returned: %v (%s)\n", err, string(out))
+		pidFile := getPidFile(storage)
+		_ = os.MkdirAll(filepath.Dir(pidFile), 0700)
+		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(cmdBg.Process.Pid)), 0600); err != nil {
+			return fmt.Errorf("step 'start daemon': failed to write pid file: %w", err)
+		}
+		fmt.Printf("Started background DirectVC daemon [PID %d] with sleep inhibition.\n", cmdBg.Process.Pid)
 	} else {
-		fmt.Println("Tailscale Funnel enabled on port 8787.")
+		fmt.Println("Started directvc.service via systemd.")
 	}
 
-	// 3. Block sleep (systemd-inhibit if available)
-	fmt.Println("Sleep blocking enabled (active until 'directvc down').")
+	// 3. Enable Tailscale Funnel mapping to local port 8787 using installed syntax
+	cmdFunnel := execCommand("tailscale", "funnel", "--bg", "--yes", "8787")
+	if out, err := cmdFunnel.CombinedOutput(); err != nil {
+		return fmt.Errorf("step 'enable Tailscale Funnel': %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	fmt.Println("Tailscale Funnel enabled on port 8787.")
 
 	// 4. Report status
-	cmdStatus := exec.Command("tailscale", "funnel", "status")
-	if out, err := cmdStatus.CombinedOutput(); err == nil {
-		fmt.Println("\nTailscale Funnel Status:")
-		fmt.Println(string(out))
+	cmdStatus := execCommand("tailscale", "funnel", "status")
+	out, err := cmdStatus.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("step 'report Tailscale Funnel status': %v (%s)", err, strings.TrimSpace(string(out)))
 	}
+	fmt.Println("\nTailscale Funnel Status:")
+	fmt.Println(string(out))
 
 	fmt.Println("DirectVC daemon is up. Run 'directvc down' after call completion.")
 	return nil
 }
 
-func runDown() error {
+func runDown(storage *Storage) error {
 	fmt.Println("Stopping Tailscale Funnel and DirectVC daemon...")
+	var stepErrors []string
 
-	// 1. Turn off Tailscale Funnel
-	cmdFunnel := exec.Command("tailscale", "funnel", "8787", "off")
-	_ = cmdFunnel.Run()
+	// 1. Turn off Tailscale Funnel using installed syntax: tailscale funnel reset
+	cmdFunnel := execCommand("tailscale", "funnel", "reset")
+	if out, err := cmdFunnel.CombinedOutput(); err != nil {
+		stepErrors = append(stepErrors, fmt.Sprintf("step 'stop Tailscale Funnel': %v (%s)", err, strings.TrimSpace(string(out))))
+	}
 
-	// 2. Stop systemd service
-	cmdService := exec.Command("systemctl", "--user", "stop", "directvc.service")
+	// 2. Stop systemd service if running
+	cmdService := execCommand("systemctl", "--user", "stop", "directvc.service")
 	_ = cmdService.Run()
+
+	// 3. Stop background fallback process if running
+	pidFile := getPidFile(storage)
+	if data, err := os.ReadFile(pidFile); err == nil {
+		pidStr := strings.TrimSpace(string(data))
+		if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+			if proc, err := os.FindProcess(pid); err == nil {
+				if err := proc.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) && !strings.Contains(err.Error(), "process already finished") {
+					stepErrors = append(stepErrors, fmt.Sprintf("step 'stop fallback daemon': %v", err))
+				}
+			}
+		}
+		_ = os.Remove(pidFile)
+	}
+
+	if len(stepErrors) > 0 {
+		return errors.New(strings.Join(stepErrors, "; "))
+	}
 
 	fmt.Println("DirectVC daemon and Funnel are offline. Sleep block released.")
 	return nil

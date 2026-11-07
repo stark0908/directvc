@@ -99,6 +99,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private var signalingClient: SignalingClient? = null
     private var handshakeManager: SessionHandshakeManager? = null
+    private var handshakeResender: com.directvc.session.HandshakeResender? = null
     private var webRtcEngine: WebRtcEngine? = null
     private var eglBase: EglBase? = null
 
@@ -275,13 +276,18 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun startCallFlow() {
+        val serverUrl = storage.getServerUrl()
+        if (serverUrl.isEmpty()) {
+            showPairingUi()
+            return
+        }
         callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER)
         val pinnedKey = storage.getPinnedPeerKey() ?: return
 
         handshakeManager = SessionHandshakeManager(identitySigner, pinnedKey)
         signalingClient?.disconnect()
         signalingClient = SignalingClient(
-            storage.getServerUrl(),
+            serverUrl,
             identitySigner,
             mode = "call",
             listener = this
@@ -372,13 +378,23 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         engine.createPeerConnection(hm.isOfferer, startingBitrate)
         dataChannelController.dataChannel = engine.dataChannel
 
-        // Send hello
+        // Send hello with 2-second periodic resend (Section 2.1)
         val helloMsg = hm.startSession()
         val dataB64 = CryptoUtils.toBase64Url(helloMsg.toString().toByteArray(Charsets.UTF_8))
         signalingClient?.sendRelay(dataB64)
+
+        handshakeResender?.stop()
+        handshakeResender = com.directvc.session.HandshakeResender(
+            sendAction = { b64 -> signalingClient?.sendRelay(b64) },
+            intervalMs = 2000L,
+            handler = android.os.Handler(android.os.Looper.getMainLooper())
+        ).apply {
+            startResendingHello(dataB64)
+        }
     }
 
     override fun onPeerLeft() {
+        handshakeResender?.stop()
         if (callStateMachine.currentState == CallState.HANDSHAKE) {
             callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left during handshake")
         } else if (callStateMachine.currentState == CallState.CONNECTED) {
@@ -469,6 +485,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         when (json.optString("t")) {
             "hello" -> {
+                handshakeResender?.onPeerHelloReceived()
                 val sigJson = try {
                     hm.handlePeerHello(json)
                 } catch (e: ProtocolException) {
@@ -483,8 +500,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     }
                     return
                 }
-                val dataB64 = CryptoUtils.toBase64Url(sigJson.toString().toByteArray(Charsets.UTF_8))
-                signalingClient?.sendRelay(dataB64)
+                val sigB64 = CryptoUtils.toBase64Url(sigJson.toString().toByteArray(Charsets.UTF_8))
+                signalingClient?.sendRelay(sigB64)
 
                 // If offerer, pipeline encrypted offer right after sig (Section 2.1 & 3.2)
                 if (hm.isOfferer) {
@@ -495,11 +512,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                             val encOffer = hm.createEncryptedOffer(desc.description, iceGeneration)
                             val offerB64 = CryptoUtils.toBase64Url(encOffer.toString().toByteArray(Charsets.UTF_8))
                             signalingClient?.sendRelay(offerB64)
+                            handshakeResender?.startResendingSigAndOffer(sigB64, offerB64)
                         }
                     })
+                } else {
+                    handshakeResender?.startResendingSigAndOffer(sigB64, null)
                 }
             }
             "sig" -> {
+                handshakeResender?.onPeerSigReceived()
                 hm.handlePeerSig(json)
                 // If answerer, process held offer now that signature verified
                 if (!hm.isOfferer) {
@@ -522,6 +543,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     when (decrypted.optString("t")) {
                         "offer" -> applyOfferAndCreateAnswer(decrypted)
                         "answer" -> {
+                            handshakeResender?.onAnswerReceived()
                             val sdpStr = decrypted.getString("sdp")
                             val sdp = SessionDescription(SessionDescription.Type.ANSWER, sdpStr)
                             engine.setRemoteDescription(sdp, object : SdpObserverAdapter() {})
@@ -541,8 +563,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun applyOfferAndCreateAnswer(offerJson: JSONObject) {
-        val engine = webRtcEngine ?: return
         val hm = handshakeManager ?: return
+
+        // Section 7.3: A repeated offer gets the same answer again
+        val existingAnswer = hm.getAnswerForOffer(offerJson)
+        if (existingAnswer != null) {
+            val ansB64 = CryptoUtils.toBase64Url(existingAnswer.toString().toByteArray(Charsets.UTF_8))
+            signalingClient?.sendRelay(ansB64)
+            return
+        }
+
+        val engine = webRtcEngine ?: return
         val sdpStr = offerJson.getString("sdp")
         val sdp = SessionDescription(SessionDescription.Type.OFFER, sdpStr)
 
@@ -664,11 +695,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onEncryptedMessageReceived(encJson: JSONObject) {
         val hm = handshakeManager ?: return
-        val decrypted = hm.decryptPayload(encJson)
+        val decrypted = hm.decryptPayload(encJson) ?: return
         if (decrypted.optString("t") == "ice") {
-            val mid = decrypted.getString("mid")
-            val mline = decrypted.getInt("mline")
-            val cand = decrypted.getString("cand")
+            val mid = decrypted.optString("mid", "")
+            val mline = decrypted.optInt("mline", 0)
+            val cand = decrypted.optString("cand", "")
             if (cand.isNotEmpty()) {
                 webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, cand))
             }
@@ -816,6 +847,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine = null
         signalingClient?.disconnect()
         signalingClient = null
+        handshakeResender?.stop()
+        handshakeResender = null
         handshakeManager?.eraseSession()
         handshakeManager = null
 

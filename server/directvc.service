@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/directvc serve
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:handle-lid-switch --who=DirectVC --why="DirectVC signaling daemon" %h/.local/bin/directvc serve
 Restart=on-failure
 RestartSec=3s
 LimitNOFILE=1024

@@ -56,7 +56,16 @@ class SessionHandshakeManager(
     // Counter nonces (start at 1, per direction)
     var sendCounter: Long = 1L
         private set
-    var lastReceivedCounter: Long = 0L
+    var maxReceivedCounter: Long = 0L
+        private set
+    val lastReceivedCounter: Long
+        get() = maxReceivedCounter
+
+    private val acceptedCounters = LinkedHashSet<Long>()
+
+    var lastProcessedOfferSdp: String? = null
+        private set
+    var lastEncryptedAnswer: JSONObject? = null
         private set
 
     // Offerer holds offer SDP for offer_hash check; Answerer holds offer until signature verifies
@@ -68,6 +77,8 @@ class SessionHandshakeManager(
     var peerSignatureVerified: Boolean = false
         private set
 
+    fun getAcceptedCounters(): Set<Long> = acceptedCounters.toSet()
+
     /**
      * Launch: generate in-memory ephemeral X25519 keypair and 32-byte nonce.
      * Returns the `hello` message payload.
@@ -76,7 +87,10 @@ class SessionHandshakeManager(
         localNonce = CryptoUtils.generateRandomNonce(32)
         localEphemeralKeyPair = SessionCrypto.generateEphemeralX25519()
         sendCounter = 1L
-        lastReceivedCounter = 0L
+        maxReceivedCounter = 0L
+        acceptedCounters.clear()
+        lastProcessedOfferSdp = null
+        lastEncryptedAnswer = null
         peerSignatureVerified = false
         heldOfferPayload = null
         sentOfferSdp = null
@@ -227,6 +241,7 @@ class SessionHandshakeManager(
         if (isOfferer) {
             throw IllegalStateException("Only the answerer creates answers")
         }
+        lastProcessedOfferSdp = offerSdp
         val offerHash = CryptoUtils.computeSha256(offerSdp.toByteArray(Charsets.UTF_8))
         val answerMsg = JSONObject().apply {
             put("t", "answer")
@@ -234,13 +249,27 @@ class SessionHandshakeManager(
             put("offer_hash", CryptoUtils.toBase64Url(offerHash))
             put("sdp", answerSdp)
         }
-        return encryptPayload(answerMsg)
+        val enc = encryptPayload(answerMsg)
+        lastEncryptedAnswer = enc
+        state = HandshakeState.ACTIVE
+        return enc
+    }
+
+    /**
+     * If an offer was already processed, returns the existing encrypted answer.
+     */
+    fun getAnswerForOffer(offerJson: JSONObject): JSONObject? {
+        val sdp = offerJson.optString("sdp")
+        if (sdp.isNotEmpty() && sdp == lastProcessedOfferSdp) {
+            return lastEncryptedAnswer
+        }
+        return null
     }
 
     /**
      * Offerer receives encrypted answer. Verifies signature first, then decrypts and checks offer_hash.
      */
-    fun receiveEncryptedAnswer(encJson: JSONObject): JSONObject {
+    fun receiveEncryptedAnswer(encJson: JSONObject): JSONObject? {
         if (!isOfferer) {
             throw IllegalStateException("Only offerer receives answers")
         }
@@ -248,8 +277,11 @@ class SessionHandshakeManager(
             abortSession("Cannot process answer before peer signature is verified")
             throw SecurityException(failureReason)
         }
-        val decrypted = decryptPayload(encJson)
-        val offerHashB64 = decrypted.getString("offer_hash")
+        val decrypted = decryptPayload(encJson) ?: return null
+        val offerHashB64 = decrypted.optString("offer_hash", "")
+        if (offerHashB64.isEmpty()) {
+            return null
+        }
         val receivedHash = CryptoUtils.fromBase64Url(offerHashB64)
 
         val myOfferSdp = sentOfferSdp ?: throw IllegalStateException("No sent offer SDP recorded")
@@ -281,7 +313,7 @@ class SessionHandshakeManager(
     /**
      * Decrypt ICE candidate.
      */
-    fun receiveEncryptedIceCandidate(encJson: JSONObject): JSONObject {
+    fun receiveEncryptedIceCandidate(encJson: JSONObject): JSONObject? {
         if (!peerSignatureVerified) {
             abortSession("Cannot process ICE candidate before peer signature is verified")
             throw SecurityException(failureReason)
@@ -306,30 +338,70 @@ class SessionHandshakeManager(
     }
 
     /**
-     * Decrypt payload using recvKey. Rejects repeated or older counters.
+     * Decrypt payload using recvKey.
+     * Section 7.3:
+     * - The receiver verifies the AES-GCM tag before it looks at or changes any counter state.
+     * - Invalid tag: The message is dropped. It never ends the session.
+     * - Already accepted counter: The message is a duplicate and is not processed again. A repeated offer gets the same answer again.
+     * - New counter: The message is accepted, even if it arrives late. The receiver remembers the last 64 counters.
+     * - Older than the 64-counter window: The message is dropped.
      */
-    fun decryptPayload(encJson: JSONObject): JSONObject {
+    fun decryptPayload(encJson: JSONObject): JSONObject? {
         val key = recvKey ?: throw IllegalStateException("Session recv key not initialized")
-        val ctr = encJson.getLong("ctr")
-
-        // Section 3.2: The receiver rejects repeated or older counters
-        if (ctr <= lastReceivedCounter) {
-            abortSession("Replay detected: received counter $ctr <= last counter $lastReceivedCounter")
-            throw SecurityException(failureReason)
+        val ctr = encJson.optLong("ctr", -1L)
+        if (ctr <= 0L) {
+            return null
         }
 
-        val ctBase64 = encJson.getString("ct")
-        val ciphertext = CryptoUtils.fromBase64Url(ctBase64)
+        val ctBase64 = encJson.optString("ct", "")
+        if (ctBase64.isEmpty()) {
+            return null
+        }
 
+        val ciphertext = try {
+            CryptoUtils.fromBase64Url(ctBase64)
+        } catch (_: Exception) {
+            return null
+        }
+
+        // 1. Verify AES-GCM tag BEFORE looking at or modifying counter state
         val plaintextBytes = try {
             SessionCrypto.decryptAesGcm(key, ctr, ciphertext)
-        } catch (e: Exception) {
-            abortSession("AES-GCM decryption failed: tampered ciphertext or bad auth tag")
-            throw SecurityException(failureReason, e)
+        } catch (_: Exception) {
+            // Invalid tag: dropped without modifying counter state or aborting session
+            return null
         }
 
-        lastReceivedCounter = ctr
-        return JSONObject(String(plaintextBytes, Charsets.UTF_8))
+        val plaintextJson = try {
+            JSONObject(String(plaintextBytes, Charsets.UTF_8))
+        } catch (_: Exception) {
+            return null
+        }
+
+        // 2. Window check: older than 64-counter window is dropped
+        val windowFloor = maxReceivedCounter - 64
+        if (ctr <= windowFloor) {
+            return null
+        }
+
+        // 3. Duplicate check: already accepted counter is not processed again
+        if (acceptedCounters.contains(ctr)) {
+            // A repeated offer gets the same answer again
+            if (plaintextJson.optString("t") == "offer") {
+                return plaintextJson
+            }
+            return null
+        }
+
+        // 4. New counter: accept it, even if late, and track within 64-counter window
+        acceptedCounters.add(ctr)
+        if (ctr > maxReceivedCounter) {
+            maxReceivedCounter = ctr
+            val newFloor = maxReceivedCounter - 64
+            acceptedCounters.removeIf { it <= newFloor }
+        }
+
+        return plaintextJson
     }
 
     fun abortSession(reason: String) {
@@ -350,6 +422,10 @@ class SessionHandshakeManager(
         heldOfferPayload = null
         sentOfferSdp = null
         peerSignatureVerified = false
+        maxReceivedCounter = 0L
+        acceptedCounters.clear()
+        lastProcessedOfferSdp = null
+        lastEncryptedAnswer = null
     }
 }
 

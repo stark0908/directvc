@@ -9,20 +9,33 @@ object MediaSecurityValidator {
      * Only SRTP_AEAD_AES_256_GCM is offered and allowed.
      * DTLS must use ephemeral key exchange, ECDSA certificates, and AES-256-GCM.
      */
-    fun isSrtpCipherAllowed(cipher: String): Boolean {
+    fun isSrtpCipherAllowed(cipher: String?): Boolean {
+        if (cipher.isNullOrBlank()) return false
         val upper = cipher.uppercase().trim()
-        return upper == "SRTP_AEAD_AES_256_GCM" ||
-               upper == "AEAD_AES_256_GCM" ||
-               upper == "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+        if (upper == "UNKNOWN" || upper == "NULL") return false
+        // Strictly only accept SRTP AEAD AES 256 GCM. Must NOT accept DTLS cipher names!
+        return upper == "SRTP_AEAD_AES_256_GCM" || upper == "AEAD_AES_256_GCM"
     }
 
-    fun isDtlsCipherAllowed(cipher: String): Boolean {
+    fun isDtlsCipherAllowed(cipher: String?): Boolean {
+        if (cipher.isNullOrBlank()) return false
         val upper = cipher.uppercase().trim()
+        if (upper == "UNKNOWN" || upper == "NULL") return false
         return (upper.contains("ECDHE_ECDSA") || upper.contains("ECDSA")) &&
                upper.contains("AES_256_GCM")
     }
 
-    fun validateNegotiatedCiphers(srtpCipher: String, dtlsCipher: String): CipherValidationResult {
+    fun validateNegotiatedCiphers(srtpCipher: String?, dtlsCipher: String?): CipherValidationResult {
+        if (srtpCipher.isNullOrBlank() || srtpCipher.trim().equals("unknown", ignoreCase = true)) {
+            return CipherValidationResult.Rejected(
+                "Missing or unknown SRTP cipher in WebRTC transport stats. DirectVC strictly requires SRTP_AEAD_AES_256_GCM."
+            )
+        }
+        if (dtlsCipher.isNullOrBlank() || dtlsCipher.trim().equals("unknown", ignoreCase = true)) {
+            return CipherValidationResult.Rejected(
+                "Missing or unknown DTLS cipher in WebRTC transport stats. DirectVC strictly requires ECDHE-ECDSA with AES-256-GCM."
+            )
+        }
         if (!isSrtpCipherAllowed(srtpCipher)) {
             return CipherValidationResult.Rejected(
                 "Disallowed SRTP cipher: '$srtpCipher'. DirectVC strictly enforces SRTP_AEAD_AES_256_GCM."
