@@ -513,8 +513,24 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
+    override fun onConnectionReplaced() {
+        runOnUiThread {
+            showErrorState(
+                "Connection Replaced",
+                "This connection was replaced by a newer session.",
+                "Rejoin"
+            ) {
+                startCallFlow()
+            }
+        }
+    }
+
     override fun onAuthFailed(code: Int, reason: String) {
         runOnUiThread {
+            if (code == 4409) {
+                onConnectionReplaced()
+                return@runOnUiThread
+            }
             showErrorState("Authentication Failed", "Device public key is not approved ($code)", "Pair Again") {
                 showPairingUi()
             }

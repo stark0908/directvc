@@ -200,7 +200,7 @@ Section 7.3 is the exact specification.
 - [x] Rejoin after a crash with a new `hello` and no pairing
 - [x] Close the app on End Call, and show Call Ended with Rejoin on the other phone
 - [x] Confirm a phone never reconnects automatically after End Call
-- [ ] Return automatically to Waiting for Peer only after recovery fails, and confirm the next `peer_present` starts a fresh handshake
+- [x] Return automatically to Waiting for Peer only after recovery fails, and confirm the next `peer_present` starts a fresh handshake
 - [ ] Pass the short signal loss test `(device)`
 - [ ] Pass the weak network test, with no false Reconnecting during video pause `(device)`
 - [ ] Pass the backgrounding test `(device)`

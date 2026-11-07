@@ -107,6 +107,7 @@ class RecoveryCoordinator(
         if (callStateMachine.currentState != CallState.WAITING_FOR_PEER) {
             callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Recovery timed out after 60s limit")
         }
+        connectDaemon()
     }
 
     fun triggerReconnect() {
@@ -115,6 +116,7 @@ class RecoveryCoordinator(
         }
         callStateMachine.transitionTo(CallState.RECONNECTING)
         dataChannelController.sendReconnect()
+        connectDaemon()
         sessionRouter.startIceRestart()
     }
 
@@ -123,6 +125,7 @@ class RecoveryCoordinator(
             return
         }
         callStateMachine.transitionTo(CallState.RECONNECTING)
+        connectDaemon()
         sessionRouter.startIceRestart()
     }
 }

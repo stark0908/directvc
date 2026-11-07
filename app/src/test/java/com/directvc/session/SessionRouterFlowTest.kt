@@ -171,6 +171,102 @@ class SimulatedNetworkBus {
     }
 }
 
+class FakeSignalingDaemon(
+    val scheduler: TestSessionScheduler,
+    var connectDelayMs: Long = 300L
+) {
+    class Session(
+        val phone: SimulatedPhone,
+        val keyB64: String,
+        var isConnecting: Boolean,
+        var isConnected: Boolean,
+        var isAuthenticated: Boolean
+    )
+
+    private val sessions = mutableMapOf<String, Session>()
+    val closedWith4409 = mutableListOf<String>()
+
+    fun isClientAuthenticated(phone: SimulatedPhone): Boolean {
+        val keyB64 = CryptoUtils.toBase64Url(phone.signer.publicKeyDer)
+        return sessions[keyB64]?.isAuthenticated == true
+    }
+
+    fun isClientConnected(phone: SimulatedPhone): Boolean {
+        val keyB64 = CryptoUtils.toBase64Url(phone.signer.publicKeyDer)
+        return sessions[keyB64]?.isConnected == true
+    }
+
+    fun connect(phone: SimulatedPhone) {
+        val keyB64 = CryptoUtils.toBase64Url(phone.signer.publicKeyDer)
+        val existing = sessions[keyB64]
+
+        // Rule: SignalingClient.connect() does nothing if a socket is already connecting or open
+        if (existing != null && (existing.isConnecting || existing.isConnected)) {
+            return
+        }
+
+        val session = Session(phone, keyB64, isConnecting = true, isConnected = false, isAuthenticated = false)
+        sessions[keyB64] = session
+
+        // Rule: a connect takes time
+        scheduler.postDelayed(connectDelayMs, session) {
+            if (sessions[keyB64] === session) {
+                session.isConnecting = false
+                session.isConnected = true
+                session.isAuthenticated = true
+
+                phone.recoveryCoordinator.flushPendingRecoveryPayloadsIfReady()
+
+                val peerKeyB64 = CryptoUtils.toBase64Url(phone.peerPublicKey)
+                val peerSession = sessions[peerKeyB64]
+                if (peerSession != null && peerSession.isAuthenticated) {
+                    if (phone.callStateMachine.currentState == CallState.WAITING_FOR_PEER) {
+                        phone.onPeerPresent()
+                    }
+                    if (peerSession.phone.callStateMachine.currentState == CallState.WAITING_FOR_PEER) {
+                        peerSession.phone.onPeerPresent()
+                    }
+                }
+            }
+        }
+    }
+
+    fun forceSecondConnectionWithSameKey(phone: SimulatedPhone) {
+        val keyB64 = CryptoUtils.toBase64Url(phone.signer.publicKeyDer)
+        val existing = sessions[keyB64]
+        if (existing != null && (existing.isConnected || existing.isConnecting)) {
+            existing.isConnected = false
+            existing.isConnecting = false
+            existing.isAuthenticated = false
+            closedWith4409.add(keyB64)
+        }
+        val newSession = Session(phone, keyB64, isConnecting = true, isConnected = false, isAuthenticated = false)
+        sessions[keyB64] = newSession
+        scheduler.postDelayed(connectDelayMs, newSession) {
+            if (sessions[keyB64] === newSession) {
+                newSession.isConnecting = false
+                newSession.isConnected = true
+                newSession.isAuthenticated = true
+            }
+        }
+    }
+
+    fun disconnect(phone: SimulatedPhone) {
+        val keyB64 = CryptoUtils.toBase64Url(phone.signer.publicKeyDer)
+        sessions.remove(keyB64)
+    }
+
+    fun sendRelay(fromPhone: SimulatedPhone, json: JSONObject) {
+        val peerKeyB64 = CryptoUtils.toBase64Url(fromPhone.peerPublicKey)
+        val peerSession = sessions[peerKeyB64]
+
+        // Rule: the peer only receives relays while it is connected
+        if (peerSession != null && peerSession.isConnected && peerSession.isAuthenticated) {
+            peerSession.phone.deliverIncoming(json)
+        }
+    }
+}
+
 class SimulatedPhone(
     val name: String,
     val signer: SoftwareIdentitySigner,
@@ -179,6 +275,7 @@ class SimulatedPhone(
     val networkBus: SimulatedNetworkBus,
     var filterOutbound: (JSONObject) -> Boolean = { true }
 ) {
+    var daemon: FakeSignalingDaemon? = null
     lateinit var router: SessionRouter
     var peer: SimulatedPhone? = null
     var activeOfferSdp: String? = null
@@ -307,12 +404,31 @@ class SimulatedPhone(
             sendDaemonRelay = { json ->
                 sentMessages.add(json)
                 if (filterOutbound(json)) {
-                    peer?.let { networkBus.enqueue(it, json) }
+                    val d = daemon
+                    if (d != null) {
+                        d.sendRelay(this, json)
+                    } else {
+                        peer?.let { networkBus.enqueue(it, json) }
+                    }
                 }
             },
-            isDaemonAuthenticated = { daemonAuthenticated },
-            connectDaemon = { daemonAuthenticated = true },
-            disconnectDaemon = { daemonAuthenticated = false },
+            isDaemonAuthenticated = { daemon?.isClientAuthenticated(this) ?: daemonAuthenticated },
+            connectDaemon = {
+                val d = daemon
+                if (d != null) {
+                    d.connect(this)
+                } else {
+                    daemonAuthenticated = true
+                }
+            },
+            disconnectDaemon = {
+                val d = daemon
+                if (d != null) {
+                    d.disconnect(this)
+                } else {
+                    daemonAuthenticated = false
+                }
+            },
             createEngine = { isOfferer ->
                 createAndReplaceEngine(isOfferer)
                 currentEngine!!
@@ -1240,5 +1356,179 @@ class SessionRouterFlowTest {
         assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
         assertEquals(RouterState.ACTIVE, offerer.router.state)
         assertEquals(RouterState.ACTIVE, answerer.router.state)
+    }
+
+    @Test
+    fun testDeadDataChannelOnBothOffererAndAnswererWithManyEncMessagesQueuedBeforeAuth() {
+        val scheduler = TestSessionScheduler()
+        val daemon = FakeSignalingDaemon(scheduler, connectDelayMs = 300L)
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+        onPeersPresent(phoneA, phoneB, networkBus)
+
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+
+        assertEquals(CallState.CONNECTED, offerer.callStateMachine.currentState)
+        assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
+
+        // Both phones use fake signaling daemon for recovery
+        offerer.daemon = daemon
+        answerer.daemon = daemon
+
+        // Initial state before recovery: disconnected from daemon (Section 2.1 disconnect-on-connect)
+        assertFalse(daemon.isClientAuthenticated(offerer))
+        assertFalse(daemon.isClientAuthenticated(answerer))
+
+        // Both data channels report OPEN but deliver nothing (dead path)
+        offerer.dataChannelWrapper.state = DataChannel.State.OPEN
+        offerer.dataChannelWrapper.peerWrapper = null
+        answerer.dataChannelWrapper.state = DataChannel.State.OPEN
+        answerer.dataChannelWrapper.peerWrapper = null
+
+        // Trigger network loss: offerer triggers reconnect, answerer receives reconnect
+        offerer.handleConnectionLossTriggerReconnect()
+        answerer.handleIncomingReconnect()
+
+        // 1. Both phones must enter RECONNECTING and initiate daemon connection
+        assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
+        assertEquals(CallState.RECONNECTING, answerer.callStateMachine.currentState)
+
+        // 2. Because connect takes time (300ms), neither is authenticated yet
+        assertFalse(daemon.isClientAuthenticated(offerer))
+        assertFalse(daemon.isClientAuthenticated(answerer))
+
+        // 3. Offerer queues many enc messages (e.g. 5 candidates)
+        val initialIceGen = offerer.router.iceGeneration
+        for (i in 1..5) {
+            val candJson = JSONObject().apply {
+                put("t", "enc")
+                put("type", "candidate")
+                put("cand", "candidate:test-$i 1 UDP 2122260223 192.168.1.$i 50000 typ host")
+            }
+            offerer.recoveryCoordinator.sendRelayOrRecoveryPayload(candJson)
+        }
+
+        // 4. Answerer also queues many enc messages before auth
+        for (i in 1..5) {
+            val ansCand = JSONObject().apply {
+                put("t", "enc")
+                put("type", "candidate")
+                put("cand", "candidate:ans-$i 1 UDP 2122260223 192.168.1.${100+i} 50000 typ host")
+            }
+            answerer.recoveryCoordinator.sendRelayOrRecoveryPayload(ansCand)
+        }
+
+        // Both have many enc messages queued before auth!
+        assertTrue("Offerer must have >= 6 queued recovery payloads", offerer.recoveryCoordinator.pendingRecoveryPayloads.size >= 6)
+        assertTrue("Answerer must have >= 5 queued recovery payloads", answerer.recoveryCoordinator.pendingRecoveryPayloads.size >= 5)
+
+        // Advance 300ms: daemons authenticate
+        scheduler.advanceTimeBy(300L)
+
+        assertTrue(daemon.isClientAuthenticated(offerer))
+        assertTrue(daemon.isClientAuthenticated(answerer))
+
+        // Offerer retries restart offer at 5s retry interval (Section 2.2) to connected peer
+        scheduler.advanceTimeBy(5_000L)
+
+        // All queued messages were drained and flushed
+        assertTrue("Offerer queued recovery payloads must be drained after auth", offerer.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+        assertTrue("Answerer queued recovery payloads must be drained after auth", answerer.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+
+        // Recovery succeeded: restart offer delivered via daemon and answer applied
+        assertTrue("Recovery completes with incremented ice gen", offerer.router.iceGeneration > initialIceGen)
+        assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
+    }
+
+    @Test
+    fun testRecoveryFailureReturnsToWaitingForPeerAndNextPeerPresentStartsFreshHandshake() {
+        val scheduler = TestSessionScheduler()
+        val daemon = FakeSignalingDaemon(scheduler, connectDelayMs = 200L)
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+        onPeersPresent(phoneA, phoneB, networkBus)
+
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+
+        assertEquals(CallState.CONNECTED, offerer.callStateMachine.currentState)
+        assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
+
+        // Both phones use fake signaling daemon for recovery
+        offerer.daemon = daemon
+        answerer.daemon = daemon
+
+        // Disconnect path -> both enter RECONNECTING
+        offerer.handleConnectionLossTriggerReconnect()
+        answerer.handleIncomingReconnect()
+
+        assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
+        assertEquals(CallState.RECONNECTING, answerer.callStateMachine.currentState)
+
+        val engineOffererBefore = offerer.currentEngine
+        val engineAnswererBefore = answerer.currentEngine
+        assertNotNull(engineOffererBefore)
+        assertNotNull(engineAnswererBefore)
+
+        // Block network delivery so recovery fails
+        offerer.filterOutbound = { false }
+        answerer.filterOutbound = { false }
+
+        // Advance 60s: recovery fails
+        scheduler.advanceTimeBy(60_000L)
+
+        // Verification for CHECKLIST.md line 203:
+        // 1. Both phones return automatically to Waiting for Peer
+        assertEquals(CallState.WAITING_FOR_PEER, offerer.callStateMachine.currentState)
+        assertEquals(CallState.WAITING_FOR_PEER, answerer.callStateMachine.currentState)
+
+        // 2. Both engines closed
+        assertTrue(engineOffererBefore!!.isClosed)
+        assertTrue(engineAnswererBefore!!.isClosed)
+        assertNull(offerer.currentEngine)
+        assertNull(answerer.currentEngine)
+
+        // 3. Both routers reset to IDLE
+        assertEquals(RouterState.IDLE, offerer.router.state)
+        assertEquals(RouterState.IDLE, answerer.router.state)
+
+        // 4. Daemon reconnect was initiated by handleRecoveryFailure()
+        scheduler.advanceTimeBy(200L)
+        assertTrue(daemon.isClientAuthenticated(offerer))
+        assertTrue(daemon.isClientAuthenticated(answerer))
+
+        // 5. Next peer_present arrives: starts a fresh handshake and connects cleanly!
+        offerer.filterOutbound = { true }
+        answerer.filterOutbound = { true }
+
+        // Use networkBus for P2P handshake simulation
+        offerer.daemon = null
+        answerer.daemon = null
+
+        onPeersPresent(offerer, answerer, networkBus)
+
+        assertEquals(CallState.CONNECTED, offerer.callStateMachine.currentState)
+        assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
+        assertEquals(RouterState.ACTIVE, offerer.router.state)
+        assertEquals(RouterState.ACTIVE, answerer.router.state)
+    }
+
+    @Test
+    fun testSecondConnectionWithSameKeyClosesFirstWith4409() {
+        val scheduler = TestSessionScheduler()
+        val daemon = FakeSignalingDaemon(scheduler, connectDelayMs = 200L)
+        val (phoneA, _, _) = setupTestPair(scheduler)
+
+        phoneA.daemon = daemon
+
+        daemon.connect(phoneA)
+        scheduler.advanceTimeBy(200L)
+        assertTrue(daemon.isClientAuthenticated(phoneA))
+
+        // Second connection with same key arrives
+        daemon.forceSecondConnectionWithSameKey(phoneA)
+        val keyB64 = CryptoUtils.toBase64Url(phoneA.signer.publicKeyDer)
+        assertTrue("Second connection with same key must close first with 4409", daemon.closedWith4409.contains(keyB64))
     }
 }

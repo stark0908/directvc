@@ -17,6 +17,7 @@ interface SignalingListener {
     fun onServerUnreachable(error: String)
     fun onAuthOk()
     fun onAuthFailed(code: Int, reason: String)
+    fun onConnectionReplaced() {}
     fun onPeerPresent()
     fun onPeerLeft()
     fun onPairReady()
@@ -30,14 +31,28 @@ class SignalingClient(
     val identitySigner: IdentitySigner,
     val mode: String = "call", // "call" or "pair"
     val listener: SignalingListener,
-    val handler: Handler = Handler(Looper.getMainLooper())
+    val handler: Handler = Handler(Looper.getMainLooper()),
+    var postRunner: ((Runnable) -> Unit) = { handler.post(it) }
 ) {
+
+    private fun postToListener(block: () -> Unit) = postRunner(Runnable { block() })
 
     private val httpClient = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    enum class SocketState {
+        DISCONNECTED,
+        CONNECTING,
+        OPEN
+    }
+
+    var socketState: SocketState = SocketState.DISCONNECTED
+        private set
+
+    var webSocketFactory: ((Request, WebSocketListener) -> WebSocket)? = null
 
     private var webSocket: WebSocket? = null
     private var isClosed = false
@@ -50,13 +65,16 @@ class SignalingClient(
     // Section 7.3: retry automatically after 1, 2, 4, 8, then every 10 seconds
     private val retryIntervalsMs = longArrayOf(1000L, 2000L, 4000L, 8000L, 10000L)
 
-    private val wsListener = object : WebSocketListener() {
+    internal val wsListener = object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) {
+            if (ws != webSocket) return
+            socketState = SocketState.OPEN
             retryCount = 0
-            handler.post { listener.onConnectedToServer() }
+            postToListener { listener.onConnectedToServer() }
         }
 
         override fun onMessage(ws: WebSocket, text: String) {
+            if (ws != webSocket) return
             handleServerMessage(ws, text)
         }
 
@@ -65,23 +83,39 @@ class SignalingClient(
         }
 
         override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-            handleConnectionClosed(code, reason)
+            val wasCurrentSocket = (ws == webSocket)
+            if (wasCurrentSocket) {
+                socketState = SocketState.DISCONNECTED
+                webSocket = null
+            }
+            handleConnectionClosed(code, reason, wasCurrentSocket)
         }
 
         override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-            handleConnectionFailed(t.message ?: "Unknown socket error")
+            val wasCurrentSocket = (ws == webSocket)
+            if (wasCurrentSocket) {
+                socketState = SocketState.DISCONNECTED
+                webSocket = null
+                handleConnectionFailed(t.message ?: "Unknown socket error")
+            }
         }
     }
 
     fun connect() {
+        if (socketState == SocketState.CONNECTING || socketState == SocketState.OPEN) {
+            return
+        }
         isClosed = false
+        cancelRetry()
+        socketState = SocketState.CONNECTING
         val request = Request.Builder().url(serverUrl).build()
-        webSocket = httpClient.newWebSocket(request, wsListener)
+        webSocket = webSocketFactory?.invoke(request, wsListener) ?: httpClient.newWebSocket(request, wsListener)
     }
 
     fun disconnect() {
         isClosed = true
         isAuthenticated = false
+        socketState = SocketState.DISCONNECTED
         cancelRetry()
         webSocket?.close(1000, "Normal disconnect")
         webSocket = null
@@ -89,6 +123,8 @@ class SignalingClient(
 
     fun clearDeadSocket() {
         isAuthenticated = false
+        socketState = SocketState.DISCONNECTED
+        cancelRetry()
         webSocket?.cancel()
         webSocket = null
     }
@@ -134,19 +170,19 @@ class SignalingClient(
                 }
                 "auth_ok" -> {
                     isAuthenticated = true
-                    handler.post { listener.onAuthOk() }
+                    postToListener { listener.onAuthOk() }
                 }
-                "peer_present" -> handler.post { listener.onPeerPresent() }
-                "peer_left" -> handler.post { listener.onPeerLeft() }
-                "pair_ready" -> handler.post { listener.onPairReady() }
-                "pair_done" -> handler.post { listener.onPairDone() }
+                "peer_present" -> postToListener { listener.onPeerPresent() }
+                "peer_left" -> postToListener { listener.onPeerLeft() }
+                "pair_ready" -> postToListener { listener.onPairReady() }
+                "pair_done" -> postToListener { listener.onPairDone() }
                 "pair_failed" -> {
                     val reason = json.optString("reason", "unknown")
-                    handler.post { listener.onPairFailed(reason) }
+                    postToListener { listener.onPairFailed(reason) }
                 }
                 "relay" -> {
                     val data = json.getString("data")
-                    handler.post { listener.onRelayMessageReceived(data) }
+                    postToListener { listener.onRelayMessageReceived(data) }
                 }
             }
         } catch (_: Exception) {
@@ -154,13 +190,24 @@ class SignalingClient(
         }
     }
 
-    private fun handleConnectionClosed(code: Int, reason: String) {
-        isAuthenticated = false
-        if (code == 4401 || code == 4403 || code == 4409) {
-            handler.post { listener.onAuthFailed(code, reason) }
+    private fun handleConnectionClosed(code: Int, reason: String, wasCurrentSocket: Boolean) {
+        if (wasCurrentSocket) {
+            isAuthenticated = false
+        }
+        if (code == 4401 || code == 4403) {
+            postToListener { listener.onAuthFailed(code, reason) }
             return
         }
-        if (!isClosed) {
+        if (code == 4409) {
+            // A 4409 close must not show the auth error when this phone replaced its
+            // own connection, and must never show "Pair Again".
+            if (!wasCurrentSocket) {
+                return
+            }
+            postToListener { listener.onConnectionReplaced() }
+            return
+        }
+        if (!isClosed && wasCurrentSocket) {
             scheduleRetry("Socket closed ($code: $reason)")
         }
     }
@@ -173,7 +220,7 @@ class SignalingClient(
     }
 
     private fun scheduleRetry(error: String) {
-        handler.post { listener.onServerUnreachable(error) }
+        postToListener { listener.onServerUnreachable(error) }
 
         val delayMs = if (retryCount < retryIntervalsMs.size) {
             retryIntervalsMs[retryCount]
