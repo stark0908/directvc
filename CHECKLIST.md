@@ -47,7 +47,8 @@ Everything else depends on this, so it comes first. Without phones, the agent bu
 
 If the custom build can't be completed here, mark it `[!]`, use prebuilt `stream-webrtc-android` for development only, and continue. Production still needs the custom build.
 
-- [x] Create a repeatable custom WebRTC build for `arm64-v8a`
+- [ ] Create a repeatable custom WebRTC build for `arm64-v8a`
+  Reopened: the current library was built, but `scripts/build_webrtc_custom.sh` lacks `rtc_enable_av1 = false` and the `--release 17` step, so it can't reproduce it. Any patches for Phase 7 must also be in the script.
 - [x] Enable H.265 in the build
 - [x] Use the custom build in the Android project
 - [x] Add `CustomHardwareVideoEncoderFactory`, selecting `c2.qti.hevc.encoder`
@@ -101,21 +102,28 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 - [x] Verify the signature against the pinned key
 - [x] Derive one AES-256-GCM key per direction with HKDF
 - [x] Encrypt all SDP, DTLS fingerprints and ICE candidates end to end
-- [x] Use per-direction counter nonces, and reject repeated or older counters
+- [ ] Use per-direction counter nonces, and handle received `enc` messages exactly as section 7.3 specifies
+  Reopened: a repeated counter currently aborts the session and erases its keys before the tag is checked, and a bad tag also aborts it.
 - [x] Add ICE generation numbers and the offer hash to answers
 - [x] Verify signatures and tags before any SDP or ICE string reaches WebRTC
 - [x] Erase session keys when the call ends
 - [x] Choose the offerer by public key byte order
 - [x] Test a wrong key, replayed handshake, tampered ciphertext, reordered counter and swapped fingerprint
-- [x] **Gate:** all rejection tests pass
+- [ ] Test that an invalid tag, a duplicate, a late message and a message older than the 64-counter window never end the session
+- [ ] Test that invalid messages leave counter state unchanged, and that a repeated `offer` gets the same `answer`
+- [ ] **Gate:** all rejection tests pass
 
 ## Phase 5: Laptop Daemon (Section 7.1)
 
 Section 7.3 is the exact specification.
 
 - [x] Build the single Go binary `directvc`, with `up`, `down`, `pair`, `serve`, `pending` and `approve` commands
-- [x] Make `directvc up` start the daemon and Funnel, block sleep including lid close, and report status
-- [x] Make `directvc down` take both offline and release the sleep block
+- [ ] Make `directvc up` start the daemon and Funnel, block sleep including lid close, and report status
+  Reopened: the sleep block only prints a message, and `tailscale funnel 8787 on` is not in the installed CLI's help. Use the installed syntax.
+- [ ] Make `directvc down` take both offline and release the sleep block
+  Reopened: it doesn't stop a daemon started by the fallback in `up`, and it ignores errors.
+- [ ] Make `directvc up` print the start command and exit if Tailscale is stopped
+- [ ] Make `directvc up` and `directvc down` name any failed step and exit with an error
 - [x] Shut the daemon down 4 hours after the last phone connection
 - [x] Keep pairing closed unless `directvc pair` opened the 10-minute window, and close it after 3 failures
 - [x] Listen only on `127.0.0.1:8787`, path `/ws`
@@ -138,8 +146,10 @@ Section 7.3 is the exact specification.
 - [ ] Turn off Tailscale key expiry for the laptop `(human)`
 - [ ] Confirm the laptop stays awake with the lid closed after `directvc up` `(human)`
 - [ ] Set up Tailscale on the laptop and enable Funnel for the daemon, with no open router ports `(human)`
-- [x] Confirm Funnel's current limits and WebSocket support, and ask before switching to the Cloudflare Tunnel alternative
-- [x] Keep the server address configurable, with no real address committed
+- [ ] Confirm Funnel's current limits and WebSocket support, and ask before switching to the Cloudflare Tunnel alternative `(human)`
+  Reopened: no test is recorded. This needs Funnel turned on, so a person must run it.
+- [ ] Keep the server address configurable, with no real address committed and no default address
+  Reopened: `StorageManager.kt` defaults to `wss://directvc.ts.net/ws`.
 - [ ] Confirm `directvc up` works after a full laptop restart, and `directvc down` makes the address unreachable `(human)`
 - [ ] **Gate:** phones connect through Funnel over mobile data, and an unapproved client is rejected `(device)`
 
@@ -155,7 +165,8 @@ Section 7.3 is the exact specification.
 - [x] Configure public STUN
 - [x] Disconnect from the daemon once P2P is established
 - [x] Implement every state and timeout in section 2.1
-- [x] Resend handshake messages every 2 seconds as identical bytes, handle duplicates safely, and mark end of candidates
+- [ ] Resend handshake messages every 2 seconds as identical bytes, handle duplicates safely, and mark end of candidates
+  Reopened: no resend code or test was found. Add a test where a dropped message is recovered by a resend.
 - [x] Restart an unfinished handshake when a `hello` has a new nonce, and test that this can't deadlock
 - [x] Clear a dead socket on handshake timeout
 - [x] Show clear status for server offline, peer absent, no direct path and reconnecting
@@ -199,14 +210,17 @@ Section 7.3 is the exact specification.
 
 ## Phase 7: Media Security (Sections 3.3, 3.4)
 
-- [x] Offer only `SRTP_AEAD_AES_256_GCM`, patching the build if needed
-- [x] Require ephemeral DTLS key exchange, ECDSA certificates and AES-256-GCM
-- [x] Check negotiated ciphers in WebRTC stats, and abort if not allowed
+- [ ] Offer only `SRTP_AEAD_AES_256_GCM`, patching the build if needed
+  Reopened: the app sets no cipher options and the WebRTC source is unpatched.
+- [ ] Require ephemeral DTLS key exchange, ECDSA certificates and AES-256-GCM
+  Reopened: nothing configures or patches this.
+- [ ] Check negotiated ciphers in WebRTC stats, and abort if not allowed
+  Reopened: the check starts from allowed values, so missing stats pass. Missing or unknown values must fail, and `isSrtpCipherAllowed` must not accept a DTLS cipher name.
 - [x] Set `FLAG_SECURE`
 - [x] Set `allowBackup="false"` and `dataExtractionRules`
 - [x] Prohibit cleartext traffic
 - [x] Stop camera and mic when minimized, unless screen sharing
-- [x] Test the weaker-cipher rejection
+- [ ] Test the weaker-cipher rejection, including missing stats
 - [ ] **Gate:** both phones report the allowed ciphers `(device)`
 
 ## Phase 8: Video Quality (Section 4.3)
@@ -274,7 +288,8 @@ Section 7.3 is the exact specification.
 - [ ] Zero background services, receivers or wake locks when closed `(device)`
 - [ ] Network switch recovery under 3 seconds with the laptop awake `(device)`
 - [ ] Confirm measured power figures, or update the estimates in section 6.1 `(device)`
-- [x] Decompile the release APK and confirm no secrets or debug signing
+- [ ] Decompile the release APK and confirm no secrets or debug signing
+  Reopened: repeat on the final APK with the custom library and all fixes.
 
 ## Phase 13: Release (Section 3.5)
 
@@ -284,6 +299,7 @@ Section 7.3 is the exact specification.
 - [ ] Set up the monthly WebRTC security check `(human)`
 - [x] Document the rebuild and signed APK update steps
 - [ ] Complete an independent review of pairing and the handshake `(human)`
-- [x] Fix all review findings
+- [ ] Fix all review findings
+  Reopened: the independent review hasn't happened yet.
 - [ ] Pair the two real phones and approve the keys on the laptop `(device)` `(human)`
 - [ ] **Gate:** user signs off for real use `(human)`

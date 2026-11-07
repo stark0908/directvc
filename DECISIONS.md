@@ -15,8 +15,9 @@ This document records technical and design decisions made during the implementat
 * **Rationale:** Adheres to Section 3.5 security policy requiring dedicated offline release signing without storing credentials or falling back to debug keys.
 
 ### 3. Custom WebRTC Native Build and H.265 Production Engine
-* **Decision:** Compiled custom WebRTC native library for `arm64-v8a` (`libjingle_peerconnection_so.so` and `libwebrtc.jar`) from Chromium WebRTC source with `rtc_use_h265 = true`, `rtc_use_h264 = true`, minimal codecs, and `--release 17` Java bytecode compatibility. Packaged into `app/libs/libwebrtc.aar` and integrated directly into `app/build.gradle` (`implementation files('libs/libwebrtc.aar')`), replacing prebuilt development dependencies. Stripped 32-bit ARM, x86, and unnecessary software codecs.
-* **Rationale:** Satisfies Section 4.2 custom build requirements, guaranteeing native H.265 enablement, arm64-only optimization, and zero third-party prebuilt reliance.
+* **Decision:** Compiled custom WebRTC native library for `arm64-v8a` (`libjingle_peerconnection_so.so` and `libwebrtc.jar`) from Chromium WebRTC source with `rtc_use_h265 = true`, `rtc_use_h264 = true`, and `--release 17` Java bytecode compatibility. Packaged into `app/libs/libwebrtc.aar` and integrated directly into `app/build.gradle` (`implementation files('libs/libwebrtc.aar')`), replacing prebuilt development dependencies. The build is arm64 only.
+* **Status:** VP8, AV1 (libaom, dav1d) and openh264 code remains in the library, so software codecs are not stripped. The app's codec factories do not offer or use them, which Section 4.2 allows. The WebRTC source is unpatched. `scripts/build_webrtc_custom.sh` does not yet reproduce this build.
+* **Rationale:** Satisfies the Section 4.2 custom build requirement and enables H.265, with no reliance on a third-party prebuilt library.
 
 ### 4. Custom Hardware Video Codec Factories
 * **Decision:** Implemented `CustomHardwareVideoEncoderFactory` and `CustomHardwareVideoDecoderFactory` wrapping Qualcomm hardware codecs (`c2.qti.hevc.encoder` and `c2.qti.hevc.decoder`) with H.264 fallback. Software codecs (VP8, VP9, AV1) are strictly omitted from `getSupportedCodecs()` and rejected in `createEncoder`/`createDecoder`. Includes a one-time reinitialization wrapper that preserves audio transmission on permanent video failure.
@@ -43,8 +44,9 @@ This document records technical and design decisions made during the implementat
 * **Rationale:** Fulfills Section 2, Section 3.4, and Section 7.2 requirements for headless resilient P2P communications.
 
 ### 10. Media Security and Cipher Suite Enforcement
-* **Decision:** Implemented strict post-connection DTLS and SRTP cipher validation in `MediaSecurityValidator` and wired into `WebRtcEngine.onStatsDelivered`. Enforces `SRTP_AEAD_AES_256_GCM` and DTLS with `ECDHE_ECDSA` and `AES_256_GCM`. Automatically strips any non-AES-256 or weak SDES `a=crypto` lines during SDP creation and remote description parsing. If any disallowed or weak cipher is negotiated, the call is immediately torn down with `CallFailureReason.CIPHER_NEGOTIATION_REJECTED`. Enforced `FLAG_SECURE`, `allowBackup="false"`, `dataExtractionRules`, disabled cleartext traffic, and cut camera/mic on activity backgrounding unless screen sharing.
-* **Rationale:** Complies strictly with Section 3.3 and Section 3.4 zero-trust media confidentiality guarantees.
+* **Decision:** Added post-connection DTLS and SRTP cipher validation in `MediaSecurityValidator`, called from `WebRtcEngine.verifyNegotiatedCiphers()`. A rejected cipher ends the call through `terminateCallAndExit()`. Enforced `FLAG_SECURE`, `allowBackup="false"`, `dataExtractionRules`, disabled cleartext traffic, and cut camera/mic on activity backgrounding unless screen sharing.
+* **Status:** Section 3.3 is not met yet. No cipher options or WebRTC patches restrict what is offered, and missing stats currently pass the check. Filtering `a=crypto` lines does not restrict DTLS-SRTP ciphers.
+* **Rationale:** Implements the Section 3.4 hardening. Section 3.3 enforcement remains open in `CHECKLIST.md` Phase 7.
 
 ### 11. Hardware-Accelerated Video Pipeline and Quality Tuning
 * **Decision:** Implemented `DirectVcMediaCodecCustomizer` injecting `KEY_PRIORITY = 0` (Realtime) and `KEY_INTRA_REFRESH_PERIOD = 30` on hardware encoders, and `KEY_PRIORITY = 0` and `KEY_LOW_LATENCY = 1` on hardware decoders. Enforced zero-copy OpenGL surface texture streaming with shared `EglBase` context. Configured camera video parameters: 1080p at 24–30 FPS, starting bitrate of 2.5 Mbps on Wi-Fi/5G and 1.0 Mbps on LTE/weak signal, 0.3–6.0 Mbps bounds, `MAINTAIN_FRAMERATE` degradation preference, and tuned QP scaling thresholds (low=28, high=42) to hold 1080p resolution longer before stepping down under congestion. Implemented variable auto-exposure selection favoring 24–30 FPS in dim light, and rate-limited keyframe delivery via data channel signaling.
@@ -64,8 +66,17 @@ This document records technical and design decisions made during the implementat
 
 ### 15. Release Artifact Security and Zero-Secret Verification
 * **Decision:** Assembled release APK (`app-release-unsigned.apk`) and verified via `apksigner` that no debug signature or default keystore fallback is applied (`DOES NOT VERIFY`, `Missing META-INF/MANIFEST.MF`). Disassembled and inspected DEX bytecodes and APK assets, confirming that zero private keys, API secrets, default tokens, or hardcoded addresses are present in the binary. Dedicated offline signing workflow documented in Section 3.5 is enforced.
+* **Status:** This check must be repeated on the final APK with the custom library and all fixes.
 * **Rationale:** Adheres strictly to Section 3.5 security policy guaranteeing tamper resistance and zero secret leakage.
 
 ### 16. Release Pipeline, Offline Signature Verification, and Version Integrity
 * **Decision:** Established offline release pipeline with `apksigner` enforcing v2/v3 signatures and air-gapped PKCS#12 keystore storage. Formulated first-install trust bootstrap via out-of-band voice comparison of the APK's SHA-256 checksum between physical users. Documented Samsung Auto Blocker bypass and re-enablement procedure on the Galaxy S24. Implemented protocol version mismatch handling displaying "Update Needed" in the UI to prevent execution against out-of-date peers. Synthesized cryptographic review checklist covering transcript hashing, domain separation, hardware Keystore containment, and constant-time validation.
 * **Rationale:** Fully satisfies Section 3.5, Section 3.6, and Section 8 release integrity and trust lifecycle requirements.
+
+### 17. Replay Handling for Encrypted Signaling
+* **Decision:** The receiver verifies the AES-GCM tag before reading or changing counter state. Invalid, duplicate, late and too-old messages never end a session. A 64-counter window accepts out-of-order delivery across the data channel and daemon paths, and a repeated `offer` gets the same `answer`.
+* **Rationale:** Rejecting every repeated counter conflicted with resending identical bytes (Section 2.1), and aborting on an unauthenticated message would let anyone on the relay path end a session.
+
+### 18. Laptop Command Behavior
+* **Decision:** Tailscale stays off at boot. `directvc up` exits with the start command if Tailscale is stopped, the sleep block uses `systemd-inhibit`, and `up` and `down` report any failed step with an error.
+* **Rationale:** Matches the owner's choice to start Tailscale only when needed, and stops the commands from reporting steps that did not work.

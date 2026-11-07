@@ -110,7 +110,7 @@ Every state has a timeout, so a phone can never get stuck.
 **Ending a Call:** Tapping End Call sends End Call and closes the app. A phone never reconnects automatically after End Call, so the camera and mic cannot turn back on without a user action.
 
 **Handshake Reliability:**
-* `hello`, `sig`, and `offer` are resent every 2 seconds as identical bytes until the expected reply arrives. A repeated `offer` is answered again.
+* `hello`, `sig`, and `offer` are resent every 2 seconds as identical bytes until the expected reply arrives, so a resent `enc` message keeps its original counter. A repeated `offer` is answered again with the same answer.
 * A `hello` with a new nonce means the peer restarted its handshake. The phone discards its unfinished handshake and replies with a fresh `hello`, which prevents a transcript mismatch deadlock. An active session is replaced only after the new signature verifies.
 * To save a round trip, the offerer sends its encrypted `offer` immediately after its `sig`, without waiting for the answerer's `sig`. The answerer holds the `offer` until the signature verifies, and the offerer accepts an `answer` only after verifying the answerer's signature.
 * Repeated messages with the same `gen` are handled safely and do not change state.
@@ -208,7 +208,7 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 5. **Encrypted Signaling:** All SDP, DTLS fingerprints, and ICE candidates are encrypted end-to-end under these keys. The laptop and Tailscale Funnel see only encrypted bytes, message sizes, and timing.
 
 * **Freshness:** Each phone's own nonce proves the peer's signature is new, so a hacked laptop cannot replay an old handshake. Device clocks are not used.
-* **Message Ordering:** AES-GCM nonces come from a per-direction counter, never from the time. The receiver rejects repeated or older counters.
+* **Message Ordering:** AES-GCM nonces come from a per-direction counter, never from the time. Section 7.3 defines how repeated, late, and invalid messages are handled. None of them can end a session.
 * **Offer Binding:** Every offer carries an ICE generation number, and every answer includes the hash of the offer it answers.
 * **Verify Before Parsing:** Signatures and AES-GCM tags are verified **before** any SDP or ICE candidate string reaches the WebRTC parser.
 * **Key Lifetime:** Session keys live in memory only and are erased when the call ends.
@@ -217,8 +217,8 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 ### 3.3 Media Stream Security
 * **Transport Encryption:** WebRTC media is encrypted via **DTLS-SRTP**.
 * **Enforced Cipher Suites:** Only `SRTP_AEAD_AES_256_GCM` is offered for media, which may require a WebRTC build patch. DTLS must use ephemeral key exchange, ECDSA certificates, and AES-256-GCM.
-* **Negotiation Check:** Both phones confirm the negotiated DTLS and SRTP ciphers from WebRTC stats as soon as the connection is up, and abort if either is not allowed.
-* **Zero Frame-Level Bloat:** SFrame / Insertable Streams are excluded. DTLS-SRTP is strictly end-to-end between the two devices because the DTLS certificates are signed and verified against the pinned identities.
+* **Negotiation Check:** Both phones confirm the negotiated DTLS and SRTP ciphers from WebRTC stats as soon as the connection is up, and abort if either is not allowed. A missing or unknown cipher value counts as not allowed.
+* **Zero Frame-Level Bloat:** SFrame / Insertable Streams are excluded. DTLS-SRTP is strictly end-to-end between the two devices because the DTLS fingerprints travel inside SDP encrypted with the session keys, and those keys come from a handshake verified against the pinned identities. The certificates themselves are not signed by the identity keys.
 
 ### 3.4 OS-Level App Hardening
 * `FLAG_SECURE` set on the window to prevent OS-level screen leaks and task switcher snapshots.
@@ -358,7 +358,7 @@ Add these only if measurements show a need:
   * No home router ports (Port Forwarding) are opened.
   * Reached via a stable `wss://<machine>.<tailnet>.ts.net` address, with no custom domain needed.
   * Funnel's current limits and WebSocket support must be confirmed in testing. If it is unsuitable, Cloudflare Tunnel with a custom domain is the alternative.
-  * The server address is entered on the Pair screen and stored locally, so the daemon can move without a rebuild or a settings screen.
+  * The server address is entered on the Pair screen and stored locally, so the daemon can move without a rebuild or a settings screen. The app has no default address and makes no connection until one is entered.
 * **Availability:** The daemon runs on demand and is offline between calls. The laptop must be on, awake, and online for pairing, connecting, and any recovery that needs the daemon. An established call continues while the laptop is unavailable unless its direct path breaks, so it stays on until the call ends.
 * **State & Authentication:**
   * Stores only the two approved public keys in a static configuration file, updated only by the local approval command.
@@ -390,14 +390,16 @@ Add these only if measurements show a need:
 #### Laptop Setup
 * **One-Time Setup:** Install Tailscale, allow Funnel for this laptop, and allow the normal user to manage Funnel without `sudo`.
 * **Key Expiry:** Tailscale key expiry is turned off for this laptop in the Tailscale admin console.
-* **During a Call:** `directvc up` blocks sleep, including when the lid closes, until `directvc down` runs.
+* **Before a Call:** Tailscale does not start at boot, so the laptop owner runs `sudo systemctl start tailscaled` first. If Tailscale is stopped, `directvc up` prints that command and exits without starting anything.
+* **During a Call:** `directvc up` blocks sleep, including when the lid closes, until `directvc down` runs. The block uses `systemd-inhibit` with `sleep:handle-lid-switch`, and is released whenever the daemon exits, including idle shutdown.
+* **Failed Steps:** If any step of `directvc up` or `directvc down` fails, the command says which step failed and exits with an error. It never reports success for a step that did not work.
 * **Forgotten Server:** The daemon goes offline by itself 4 hours after the last phone connection. A shorter limit could stop it during a long direct call, because phones disconnect from it once connected.
 * **Live Check:** `directvc up` reports the local daemon and `tailscale funnel status`. It cannot fully prove public access, because the laptop may resolve its Tailscale name locally. A phone showing that the server is live is the real test.
 
 | Command | Purpose |
 | :--- | :--- |
 | `directvc up` | Starts the daemon service and Funnel, blocks sleep, and reports status |
-| `directvc down` | Stops Funnel and the daemon service, and releases the sleep block |
+| `directvc down` | Stops Funnel and the daemon, however it was started, and releases the sleep block |
 | `directvc pair` | Opens the pairing slot for 10 minutes |
 | `directvc serve` | Runs the daemon, used by the service |
 | `directvc pending` | Shows any completed pairing waiting for approval, with its code and key fingerprints |
@@ -467,6 +469,11 @@ An `enc` payload decrypts to one of these messages:
 * **Key Derivation:** HKDF-SHA256 with the transcript as salt, and `info` set to `"DirectVC-offerer-to-answerer-v1"` or `"DirectVC-answerer-to-offerer-v1"`.
 * **AES-GCM Nonce:** 4 zero bytes followed by the 8-byte big-endian counter `ctr`, starting at 1 for each direction.
 * **Additional Data:** The label `"DirectVC-enc-v1"` followed by the 8-byte counter.
+* **Receiving `enc`:** The receiver verifies the AES-GCM tag before it looks at or changes any counter state. Then:
+  * **Invalid tag:** The message is dropped. It never ends the session, because anyone on the relay path could send one.
+  * **Already accepted counter:** The message is a duplicate and is not processed again. A repeated `offer` gets the same `answer` again.
+  * **New counter:** The message is accepted, even if it arrives late. The receiver remembers the last 64 counters, because the data channel and daemon paths can deliver out of order.
+  * **Older than the 64-counter window:** The message is dropped.
 
 **Data Channel Messages:** These are JSON messages over the DTLS-encrypted data channel: `end_call`, `camera` with `on`, `paused` with `on`, `video_paused` with `on`, and `reconnect`. ICE restart messages sent over the data channel still use `enc`.
 
@@ -486,7 +493,7 @@ An `enc` payload decrypts to one of these messages:
 4. A timeout, invalid confirmation, or early disconnect counts as a failure and sends `pair_failed`.
 
 #### Reconnection
-* During network recovery, the phones send `enc` messages with the existing session keys, a higher `gen`, and continuing counters.
+* During network recovery, the phones send `enc` messages with the existing session keys, a higher `gen`, and continuing counters. Both paths share one counter sequence per direction.
 * If a `hello` arrives during a session, the peer has restarted. The phone runs a new handshake, and replaces the old session only after the signature verifies.
 * If the daemon is unreachable, the app shows "Waiting for server…" and retries automatically after 1, 2, 4, 8, then every 10 seconds. The user does not need to reopen the app.
 * Retrying stops at the existing limits: 10 minutes when waiting to connect, and 60 seconds during call recovery.
