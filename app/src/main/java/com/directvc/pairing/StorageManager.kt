@@ -31,7 +31,8 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         val b64 = prefs.getString(KEY_PINNED_PEER, null) ?: return null
         return try {
             CryptoUtils.fromBase64Url(b64)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("StorageManager", e.javaClass.simpleName)
             null
         }
     }

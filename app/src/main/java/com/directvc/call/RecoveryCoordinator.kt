@@ -85,6 +85,7 @@ class RecoveryCoordinator(
      * reconnects, and transitions to WAITING_FOR_PEER (never RECONNECTING).
      */
     fun handleHandshakeTimeout() {
+        com.directvc.log.DeviceLog.logRecovery("HANDSHAKE_TIMEOUT")
         sessionRouter.reset()
         closeEngine()
         if (callStateMachine.currentState == CallState.HANDSHAKE ||
@@ -100,6 +101,7 @@ class RecoveryCoordinator(
      * clears queued messages, and transitions to WAITING_FOR_PEER so next peer_present starts fresh handshake.
      */
     fun handleRecoveryFailure() {
+        com.directvc.log.DeviceLog.logRecovery("RECOVERY_FAILURE")
         sessionRouter.cancelIceRestartRetry()
         sessionRouter.reset()
         closeEngine()
@@ -114,6 +116,7 @@ class RecoveryCoordinator(
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }
+        com.directvc.log.DeviceLog.logRecovery("TRIGGER_RECONNECT")
         callStateMachine.transitionTo(CallState.RECONNECTING)
         dataChannelController.sendReconnect()
         connectDaemon()
@@ -124,6 +127,7 @@ class RecoveryCoordinator(
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }
+        com.directvc.log.DeviceLog.logRecovery("INCOMING_RECONNECT")
         callStateMachine.transitionTo(CallState.RECONNECTING)
         connectDaemon()
         sessionRouter.startIceRestart()

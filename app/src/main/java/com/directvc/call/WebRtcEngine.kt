@@ -70,6 +70,7 @@ interface IWebRtcEngine {
     )
     fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int)
     fun stopScreenShare()
+    fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)? = null) {}
     fun close()
 }
 
@@ -201,12 +202,14 @@ class WebRtcEngine(
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
 
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                com.directvc.log.DeviceLog.logIceGathering(state.name)
                 if (state == PeerConnection.IceGatheringState.COMPLETE) {
                     handler.post { listener.onIceGatheringCompleted() }
                 }
             }
 
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                com.directvc.log.DeviceLog.logIceConnection(state.name)
                 when (state) {
                     PeerConnection.IceConnectionState.CONNECTED -> {
                         // Section 1.1 & 7.3: Disconnect-on-Connect
@@ -230,6 +233,7 @@ class WebRtcEngine(
             }
 
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+                com.directvc.log.DeviceLog.logPeerConnection(newState.name)
                 if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
                     isDisconnectedFromDaemon = true
                     handler.post { listener.onP2PMediaConnected() }
@@ -586,16 +590,87 @@ class WebRtcEngine(
             val validation = com.directvc.security.MediaSecurityValidator.validateNegotiatedCiphers(srtpCipher, dtlsCipher)
             when (validation) {
                 is com.directvc.security.CipherValidationResult.Allowed -> {
+                    com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
                     handler.post {
                         listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
                     }
                 }
                 is com.directvc.security.CipherValidationResult.Rejected -> {
+                    com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
+                    com.directvc.log.DeviceLog.logSecurityRejected(validation.reason)
                     handler.post {
                         listener.onCipherNegotiationRejected(validation.reason)
                     }
                 }
             }
+        }
+    }
+
+    private var lastStatsBytesSent: Long = 0L
+    private var lastStatsBytesReceived: Long = 0L
+    private var lastStatsFramesSent: Long = 0L
+    private var lastStatsFramesReceived: Long = 0L
+    private var hasLoggedCodecInfo = false
+
+    override fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)?) {
+        peerConnection?.getStats { report ->
+            var codecName: String? = null
+            var encImpl: String? = null
+            var decImpl: String? = null
+            var bytesSent = 0L
+            var bytesRecv = 0L
+            var framesSent = 0L
+            var framesRecv = 0L
+
+            for (stat in report.statsMap.values) {
+                if (stat.type == "outbound-rtp") {
+                    val kind = stat.members["kind"] as? String
+                    if (kind == "video") {
+                        (stat.members["encoderImplementation"] as? String)?.let { encImpl = it }
+                        (stat.members["framesEncoded"] as? Number)?.let { framesSent = it.toLong() }
+                    }
+                    (stat.members["bytesSent"] as? Number)?.let { bytesSent += it.toLong() }
+                } else if (stat.type == "inbound-rtp") {
+                    val kind = stat.members["kind"] as? String
+                    if (kind == "video") {
+                        (stat.members["decoderImplementation"] as? String)?.let { decImpl = it }
+                        (stat.members["framesDecoded"] as? Number)?.let { framesRecv = it.toLong() }
+                    }
+                    (stat.members["bytesReceived"] as? Number)?.let { bytesRecv += it.toLong() }
+                } else if (stat.type == "codec") {
+                    val mime = stat.members["mimeType"] as? String
+                    if (mime != null && mime.contains("video", ignoreCase = true)) {
+                        codecName = mime
+                    }
+                }
+            }
+
+            if (!hasLoggedCodecInfo && (encImpl != null || decImpl != null || codecName != null)) {
+                hasLoggedCodecInfo = true
+                com.directvc.log.DeviceLog.logCodecInfo(
+                    codec = codecName ?: "video/H265",
+                    encoder = encImpl,
+                    decoder = decImpl
+                )
+            }
+
+            val deltaBytesSent = if (lastStatsBytesSent > 0 && bytesSent >= lastStatsBytesSent) bytesSent - lastStatsBytesSent else 0L
+            val deltaBytesRecv = if (lastStatsBytesReceived > 0 && bytesRecv >= lastStatsBytesReceived) bytesRecv - lastStatsBytesReceived else 0L
+            val deltaFramesSent = if (lastStatsFramesSent > 0 && framesSent >= lastStatsFramesSent) framesSent - lastStatsFramesSent else 0L
+            val deltaFramesRecv = if (lastStatsFramesReceived > 0 && framesRecv >= lastStatsFramesReceived) framesRecv - lastStatsFramesReceived else 0L
+
+            lastStatsBytesSent = bytesSent
+            lastStatsBytesReceived = bytesRecv
+            lastStatsFramesSent = framesSent
+            lastStatsFramesReceived = framesRecv
+
+            val txKbps = (deltaBytesSent * 8L) / (1000L * 10L)
+            val rxKbps = (deltaBytesRecv * 8L) / (1000L * 10L)
+            val txFps = deltaFramesSent / 10.0
+            val rxFps = deltaFramesRecv / 10.0
+
+            com.directvc.log.DeviceLog.logStatsSummary(txKbps, rxKbps, txFps, rxFps)
+            onSample?.invoke(codecName, encImpl, decImpl, txKbps, rxKbps, txFps, rxFps)
         }
     }
 
@@ -611,18 +686,24 @@ class WebRtcEngine(
         try {
             screenCapturer?.stopCapture()
             screenCapturer?.dispose()
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
+        }
         screenCapturer = null
 
         try {
             videoCapturer?.stopCapture()
             videoCapturer?.dispose()
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
+        }
         videoCapturer = null
 
         try {
             surfaceTextureHelper?.dispose()
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
+        }
         surfaceTextureHelper = null
 
         localAudioTrack?.dispose()

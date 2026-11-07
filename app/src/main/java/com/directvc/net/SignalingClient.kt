@@ -68,6 +68,7 @@ class SignalingClient(
     internal val wsListener = object : WebSocketListener() {
         override fun onOpen(ws: WebSocket, response: Response) {
             if (ws != webSocket) return
+            com.directvc.log.DeviceLog.logSignaling("OPEN")
             socketState = SocketState.OPEN
             retryCount = 0
             postToListener { listener.onConnectedToServer() }
@@ -93,6 +94,7 @@ class SignalingClient(
 
         override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
             val wasCurrentSocket = (ws == webSocket)
+            com.directvc.log.DeviceLog.logError("SignalingClient", t.javaClass.simpleName)
             if (wasCurrentSocket) {
                 socketState = SocketState.DISCONNECTED
                 webSocket = null
@@ -170,10 +172,17 @@ class SignalingClient(
                 }
                 "auth_ok" -> {
                     isAuthenticated = true
+                    com.directvc.log.DeviceLog.logSignaling("AUTH_OK")
                     postToListener { listener.onAuthOk() }
                 }
-                "peer_present" -> postToListener { listener.onPeerPresent() }
-                "peer_left" -> postToListener { listener.onPeerLeft() }
+                "peer_present" -> {
+                    com.directvc.log.DeviceLog.logSignaling("PEER_PRESENT")
+                    postToListener { listener.onPeerPresent() }
+                }
+                "peer_left" -> {
+                    com.directvc.log.DeviceLog.logSignaling("PEER_LEFT")
+                    postToListener { listener.onPeerLeft() }
+                }
                 "pair_ready" -> postToListener { listener.onPairReady() }
                 "pair_done" -> postToListener { listener.onPairDone() }
                 "pair_failed" -> {
@@ -185,12 +194,14 @@ class SignalingClient(
                     postToListener { listener.onRelayMessageReceived(data) }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("SignalingClient", e.javaClass.simpleName)
             // Drop invalid messages
         }
     }
 
     private fun handleConnectionClosed(code: Int, reason: String, wasCurrentSocket: Boolean) {
+        com.directvc.log.DeviceLog.logSignaling("CLOSED_CODE_$code")
         if (wasCurrentSocket) {
             isAuthenticated = false
         }

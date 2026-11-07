@@ -11,6 +11,8 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -86,6 +88,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var tvPairingCode: TextView
     private lateinit var btnMatch: Button
     private lateinit var btnResetPairing: Button
+    private lateinit var btnShareLogs: Button
+    private lateinit var tvDebugStatus: TextView
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var statsSummaryRunnable: Runnable? = null
 
     // Infrastructure & Managers
     private lateinit var storage: SharedPreferencesAppStorage
@@ -132,6 +139,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        com.directvc.log.DeviceLog.init(this)
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            com.directvc.log.DeviceLog.logAppCrash(throwable.javaClass.simpleName)
+            com.directvc.log.DeviceLog.flush()
+            defaultHandler?.uncaughtException(thread, throwable)
+        }
+        com.directvc.log.DeviceLog.logAppStart(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
 
         // Section 3.4: FLAG_SECURE
         window.setFlags(
@@ -181,6 +197,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         tvPairingCode = findViewById(R.id.tv_pairing_code)
         btnMatch = findViewById(R.id.btn_match)
         btnResetPairing = findViewById(R.id.btn_reset_pairing)
+        btnShareLogs = findViewById(R.id.btn_share_logs)
+        tvDebugStatus = findViewById(R.id.tv_debug_status)
 
         btnEndCall.setOnClickListener { terminateCallAndExit() }
         btnMic.setOnClickListener { toggleMic() }
@@ -190,6 +208,26 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnPair.setOnClickListener { startPairingFlow() }
         btnMatch.setOnClickListener { onMatchClicked() }
         btnResetPairing.setOnClickListener { resetDevicePairing() }
+
+        btnShareLogs.setOnClickListener {
+            val exportFile = com.directvc.log.DeviceLog.exportLogsForSharing(this) ?: return@setOnClickListener
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "${packageName}.fileprovider", exportFile)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Share Logs"))
+        }
+
+        if (BuildConfig.DEBUG) {
+            tvDebugStatus.visibility = View.VISIBLE
+            com.directvc.log.DeviceLog.onDebugStatusListener = { status ->
+                runOnUiThread { tvDebugStatus.text = status }
+            }
+        } else {
+            tvDebugStatus.visibility = View.GONE
+        }
     }
 
     private fun initVideoRenderers() {
@@ -241,6 +279,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         tvStatus.text = "Pair New Device"
         tvSubstatus.visibility = View.GONE
         btnAction.visibility = View.GONE
+        btnShareLogs.visibility = View.GONE
         etServerUrl.setText(storage.getServerUrl())
     }
 
@@ -274,6 +313,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun resetDevicePairing() {
+        com.directvc.log.DeviceLog.reset()
         pairingManager.resetIdentityAndPairing()
         showPairingUi()
     }
@@ -441,6 +481,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     // CallStateListener implementation
     override fun onStateChanged(oldState: CallState, newState: CallState, reason: String?) {
         runOnUiThread {
+            if (oldState == CallState.CONNECTED && newState != CallState.CONNECTED) {
+                stopStatsLogging()
+            }
+            if (newState == CallState.CONNECTED) {
+                startStatsLogging()
+            }
+
             if (oldState == CallState.HANDSHAKE && newState == CallState.WAITING_FOR_PEER) {
                 if (::recoveryCoordinator.isInitialized) {
                     recoveryCoordinator.handleHandshakeTimeout()
@@ -682,7 +729,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onCipherNegotiationRejected(reason: String) {
         runOnUiThread {
-            terminateCallAndExit()
+            showErrorState(
+                "Security Rejection",
+                reason,
+                "Close"
+            ) {
+                terminateCallAndExit()
+            }
         }
     }
 
@@ -890,6 +943,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         localVideoView.visibility = View.GONE
         btnAction.visibility = View.GONE
         pairingContainer.visibility = View.GONE
+        btnShareLogs.visibility = View.VISIBLE
         tvStatus.text = title
         tvSubstatus.text = subtitle
         tvSubstatus.visibility = View.VISIBLE
@@ -900,6 +954,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         controlsLayout.visibility = View.VISIBLE
         remoteVideoView.visibility = View.VISIBLE
         localVideoView.visibility = View.VISIBLE
+        btnShareLogs.visibility = View.GONE
     }
 
     private fun showErrorState(title: String, subtitle: String, actionText: String, onAction: () -> Unit) {
@@ -911,6 +966,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnAction.text = actionText
         btnAction.visibility = View.VISIBLE
         btnAction.setOnClickListener { onAction() }
+        btnShareLogs.visibility = View.VISIBLE
     }
 
     override fun onPause() {
@@ -958,6 +1014,25 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
+    private fun startStatsLogging() {
+        stopStatsLogging()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (callStateMachine.currentState == CallState.CONNECTED) {
+                    webRtcEngine?.pollStatsSummary()
+                    mainHandler.postDelayed(this, 10_000L)
+                }
+            }
+        }
+        statsSummaryRunnable = runnable
+        mainHandler.postDelayed(runnable, 10_000L)
+    }
+
+    private fun stopStatsLogging() {
+        statsSummaryRunnable?.let { mainHandler.removeCallbacks(it) }
+        statsSummaryRunnable = null
+    }
+
     /**
      * Section 6.2: Display Refresh Rate Clamping:
      * Clamps display rendering to 30 Hz for camera and 60 Hz for screen share,
@@ -976,7 +1051,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
                     }
                 }
-            } catch (_: Throwable) {}
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("MainActivity", t.javaClass.simpleName)
+            }
         }
     }
 
@@ -990,10 +1067,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onDestroy() {
         super.onDestroy()
+        stopStatsLogging()
         terminateCallLocally(showEnded = false)
         localVideoView.release()
         remoteVideoView.release()
         eglBase?.release()
+        com.directvc.log.DeviceLog.flush()
     }
 }
 

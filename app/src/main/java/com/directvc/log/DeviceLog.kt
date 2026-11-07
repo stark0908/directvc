@@ -1,0 +1,344 @@
+package com.directvc.log
+
+import android.content.Context
+import android.util.Log
+import com.directvc.BuildConfig
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
+import java.io.FileReader
+import java.io.FileWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+
+/**
+ * Section 3.7: Device Diagnostic Logger.
+ *
+ * Requirements:
+ * - Single logger with zero external dependencies.
+ * - Two rotating 1 MB files in app-private storage; total size never exceeds 2 MB.
+ * - Pruning of entries older than 7 days.
+ * - Dedicated background thread: write failure can never block, throw, or affect a call.
+ * - Fixed events and checked values; strictly sanitizes and prevents forbidden data
+ *   (IPs, URLs, SDP, ICE candidates, keys, nonces, signatures, pairing codes).
+ * - Release builds keep device log; debug builds additionally use adb logcat and on-screen status line.
+ * - Excluded from backups; completely wiped on Reset.
+ */
+object DeviceLog {
+
+    const val MAX_FILE_BYTES = 1024 * 1024L // 1 MB per file
+    const val MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000L // 7 days
+
+    const val ACTIVE_LOG_FILE = "directvc.log"
+    const val ROTATED_LOG_FILE = "directvc.log.1"
+    const val EXPORT_DIAGNOSTICS_FILE = "directvc-diagnostics.txt"
+
+    var logDir: File? = null
+    var isDebugBuild: Boolean = BuildConfig.DEBUG
+    var onDebugStatusListener: ((String) -> Unit)? = null
+
+    // Dedicated single-thread background executor
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "directvc-logger").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+
+    // Date formatter in UTC ISO-8601
+    private val dateFormat: SimpleDateFormat
+        get() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+
+    // Forbidden patterns regexes
+    private val IPV4_PATTERN = Pattern.compile("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b")
+    private val IPV6_PATTERN = Pattern.compile("(?i)\\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\\b")
+    private val URL_PATTERN = Pattern.compile("(?i)(https?|wss?|ftp)://[^\\s]+")
+    private val SDP_PATTERN = Pattern.compile("(?i)(v=0|m=video|m=audio|a=candidate|a=fingerprint|c=IN IP)")
+    private val PAIRING_CODE_PATTERN = Pattern.compile("\\b\\d{8}\\b")
+    private val LONG_HEX_OR_B64_PATTERN = Pattern.compile("\\b[A-Za-z0-9_-]{43,}\\b")
+
+    fun init(context: Context) {
+        val dir = File(context.filesDir, "logs")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        init(dir)
+    }
+
+    fun init(directory: File) {
+        logDir = directory
+        if (!directory.exists()) {
+            directory.mkdirs()
+        }
+        // Prune entries older than 7 days on initialization
+        executor.execute {
+            try {
+                pruneOldEntries(System.currentTimeMillis() - MAX_AGE_MS)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Sanitizes input strings against forbidden data.
+     */
+    fun sanitize(value: String?): String {
+        if (value.isNullOrBlank()) return ""
+        var result: String = value
+        result = URL_PATTERN.matcher(result).replaceAll("[REDACTED_URL]")
+        result = IPV4_PATTERN.matcher(result).replaceAll("[REDACTED_IP]")
+        result = IPV6_PATTERN.matcher(result).replaceAll("[REDACTED_IP]")
+        result = SDP_PATTERN.matcher(result).replaceAll("[REDACTED_SDP]")
+        result = PAIRING_CODE_PATTERN.matcher(result).replaceAll("[REDACTED_CODE]")
+        result = LONG_HEX_OR_B64_PATTERN.matcher(result).replaceAll("[REDACTED_TOKEN]")
+        return result
+    }
+
+    /**
+     * Core logging dispatcher running strictly on background executor.
+     */
+    private fun logEntry(eventName: String, details: String) {
+        val safeDetails = sanitize(details)
+        val timestamp = dateFormat.format(Date())
+        val formattedLine = "$timestamp [$eventName] $safeDetails"
+
+        // Debug output dispatch (logcat and status line)
+        if (isDebugBuild) {
+            try {
+                Log.d("DirectVC", "[$eventName] $safeDetails")
+            } catch (_: Throwable) {}
+
+            val statusSummary = "[$eventName] $safeDetails"
+            try {
+                onDebugStatusListener?.invoke(statusSummary)
+            } catch (_: Throwable) {}
+        }
+
+        // Asynchronously write to disk
+        executor.execute {
+            try {
+                writeToFile(formattedLine)
+            } catch (_: Throwable) {
+                // Must never propagate or affect callers
+            }
+        }
+    }
+
+    @Synchronized
+    private fun writeToFile(line: String) {
+        val dir = logDir ?: return
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+
+        val activeFile = File(dir, ACTIVE_LOG_FILE)
+        val backupFile = File(dir, ROTATED_LOG_FILE)
+
+        val lineBytes = (line + "\n").toByteArray(Charsets.UTF_8)
+
+        // Rotate if active file would exceed 1 MB limit
+        if (activeFile.exists() && (activeFile.length() + lineBytes.size > MAX_FILE_BYTES)) {
+            if (backupFile.exists()) {
+                backupFile.delete()
+            }
+            activeFile.renameTo(backupFile)
+            // Prune old entries on rotation
+            pruneOldEntries(System.currentTimeMillis() - MAX_AGE_MS)
+        }
+
+        FileOutputStream(activeFile, true).use { out ->
+            out.write(lineBytes)
+            out.flush()
+        }
+    }
+
+    /**
+     * Prunes lines with timestamps older than cutoffMs from both log files.
+     */
+    @Synchronized
+    fun pruneOldEntries(cutoffMs: Long) {
+        val dir = logDir ?: return
+        val activeFile = File(dir, ACTIVE_LOG_FILE)
+        val backupFile = File(dir, ROTATED_LOG_FILE)
+
+        pruneFile(backupFile, cutoffMs)
+        pruneFile(activeFile, cutoffMs)
+    }
+
+    private fun pruneFile(file: File, cutoffMs: Long) {
+        if (!file.exists() || file.length() == 0L) return
+
+        val tempFile = File(file.parentFile, "${file.name}.tmp")
+        val parser = dateFormat
+
+        var modified = false
+        try {
+            BufferedReader(FileReader(file)).use { reader ->
+                FileWriter(tempFile).use { writer ->
+                    var line: String? = reader.readLine()
+                    while (line != null) {
+                        var keep = true
+                        val spaceIndex = line.indexOf(' ')
+                        if (spaceIndex > 0) {
+                            val timeStr = line.substring(0, spaceIndex)
+                            try {
+                                val parsedDate = parser.parse(timeStr)
+                                if (parsedDate != null && parsedDate.time < cutoffMs) {
+                                    keep = false
+                                    modified = true
+                                }
+                            } catch (_: Throwable) {
+                                // Keep unparseable lines rather than silently dropping
+                            }
+                        }
+                        if (keep) {
+                            writer.write(line + "\n")
+                        }
+                        line = reader.readLine()
+                    }
+                }
+            }
+
+            if (modified) {
+                if (file.delete()) {
+                    tempFile.renameTo(file)
+                } else {
+                    tempFile.delete()
+                }
+            } else {
+                tempFile.delete()
+            }
+        } catch (_: Throwable) {
+            tempFile.delete()
+        }
+    }
+
+    // Fixed event loggers with checked parameters
+
+    fun logAppStart(versionName: String, versionCode: Int) {
+        logEntry("APP_START", "version=$versionName code=$versionCode")
+    }
+
+    fun logAppCrash(errorType: String) {
+        logEntry("APP_CRASH", "type=$errorType")
+    }
+
+    fun logStateChange(fromState: String, toState: String, reason: String?) {
+        val safeReason = reason?.let { " reason=$it" } ?: ""
+        logEntry("STATE_CHANGE", "from=$fromState to=$toState$safeReason")
+    }
+
+    fun logHandshake(step: String) {
+        logEntry("HANDSHAKE", "step=$step")
+    }
+
+    fun logSignaling(status: String) {
+        logEntry("SIGNALING", "status=$status")
+    }
+
+    fun logPeerConnection(state: String) {
+        logEntry("PEER_CONNECTION", "state=$state")
+    }
+
+    fun logIceConnection(state: String) {
+        logEntry("ICE_CONNECTION", "state=$state")
+    }
+
+    fun logIceGathering(state: String) {
+        logEntry("ICE_GATHERING", "state=$state")
+    }
+
+    fun logMediaSecurity(dtlsCipher: String, srtpCipher: String) {
+        logEntry("MEDIA_SECURITY", "dtls=$dtlsCipher srtp=$srtpCipher")
+    }
+
+    fun logSecurityRejected(reason: String) {
+        logEntry("SECURITY_REJECTED", "reason=$reason")
+    }
+
+    fun logCodecInfo(codec: String, encoder: String?, decoder: String?) {
+        val enc = encoder ?: "unknown"
+        val dec = decoder ?: "unknown"
+        logEntry("CODEC_INFO", "codec=$codec encoder=$enc decoder=$dec")
+    }
+
+    fun logStatsSummary(txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) {
+        val fpsTx = String.format(Locale.US, "%.1f", txFps)
+        val fpsRx = String.format(Locale.US, "%.1f", rxFps)
+        logEntry("STATS_SUMMARY", "tx_kbps=$txKbps rx_kbps=$rxKbps tx_fps=$fpsTx rx_fps=$fpsRx")
+    }
+
+    fun logError(component: String, errorType: String) {
+        logEntry("ERROR", "component=$component type=$errorType")
+    }
+
+    fun logRecovery(step: String) {
+        logEntry("RECOVERY", "step=$step")
+    }
+
+    /**
+     * Consolidates log files for the Android Share Menu.
+     */
+    fun exportLogsForSharing(context: Context): File? {
+        val dir = logDir ?: return null
+        flush()
+
+        val activeFile = File(dir, ACTIVE_LOG_FILE)
+        val backupFile = File(dir, ROTATED_LOG_FILE)
+
+        val cacheLogsDir = File(context.cacheDir, "logs")
+        if (!cacheLogsDir.exists()) {
+            cacheLogsDir.mkdirs()
+        }
+
+        val exportFile = File(cacheLogsDir, EXPORT_DIAGNOSTICS_FILE)
+        try {
+            FileOutputStream(exportFile, false).use { out ->
+                if (backupFile.exists() && backupFile.length() > 0L) {
+                    backupFile.inputStream().use { it.copyTo(out) }
+                }
+                if (activeFile.exists() && activeFile.length() > 0L) {
+                    activeFile.inputStream().use { it.copyTo(out) }
+                }
+                out.flush()
+            }
+            logEntry("SHARE_LOGS", "exported_bytes=${exportFile.length()}")
+            return exportFile
+        } catch (_: Throwable) {
+            return null
+        }
+    }
+
+    /**
+     * Deletes all local diagnostic logs on Reset.
+     */
+    @Synchronized
+    fun reset() {
+        flush()
+        val dir = logDir ?: return
+        try {
+            File(dir, ACTIVE_LOG_FILE).delete()
+            File(dir, ROTATED_LOG_FILE).delete()
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * Synchronously waits for pending executor tasks to complete (for testing and shutdown).
+     */
+    fun flush() {
+        val latch = CountDownLatch(1)
+        executor.execute {
+            latch.countDown()
+        }
+        try {
+            latch.await(2, TimeUnit.SECONDS)
+        } catch (_: Throwable) {}
+    }
+}

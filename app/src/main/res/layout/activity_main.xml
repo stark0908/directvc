@@ -80,6 +80,17 @@
             android:text="Try Again"
             android:visibility="gone" />
 
+        <Button
+            android:id="@+id/btn_share_logs"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Share Logs"
+            android:textColor="#CCCCCC"
+            android:visibility="gone" />
+
         <!-- Pairing Section (Section 3.1 & 7.1) -->
         <LinearLayout
             android:id="@+id/pairing_container"
@@ -192,5 +203,21 @@
             android:contentDescription="End Call"
             android:src="@drawable/ic_call_end" />
     </LinearLayout>
+
+    <!-- On-screen Status Line (Debug Builds Only) -->
+    <TextView
+        android:id="@+id/tv_debug_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="8dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:gravity="center"
+        android:textColor="#888888"
+        android:textSize="11sp"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:visibility="gone" />
 
 </FrameLayout>

@@ -48,6 +48,8 @@ class CallStateMachine(
         val oldState = currentState
         currentState = newState
 
+        com.directvc.log.DeviceLog.logStateChange(oldState.name, newState.name, reason)
+
         scheduleTimeoutForState(newState)
         listener?.onStateChanged(oldState, newState, reason)
     }

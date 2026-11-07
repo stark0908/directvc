@@ -45,7 +45,9 @@ class ThermalMonitor(
             try {
                 powerManager.addThermalStatusListener(this)
                 isRegistered = true
-            } catch (_: Throwable) {}
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("ThermalMonitor", t.javaClass.simpleName)
+            }
         }
         handler?.post(pollRunnable)
     }
@@ -55,7 +57,9 @@ class ThermalMonitor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
             try {
                 powerManager.removeThermalStatusListener(this)
-            } catch (_: Throwable) {}
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("ThermalMonitor", t.javaClass.simpleName)
+            }
         }
         handler?.removeCallbacks(pollRunnable)
         isRegistered = false

@@ -110,6 +110,7 @@ class SessionRouter(
         if (state == RouterState.ACTIVE) {
             return
         }
+        com.directvc.log.DeviceLog.logHandshake("START_HANDSHAKE")
         state = RouterState.HANDSHAKING
         cancelHandshakeTimeout()
         cancelIceRestartRetry()
@@ -120,10 +121,12 @@ class SessionRouter(
         currentHandshakeManager = hm
 
         val hello = hm.startSession()
+        com.directvc.log.DeviceLog.logHandshake("HELLO_SENT")
         listener.sendRelayMessage(hello)
 
         scheduler.postDelayed(HANDSHAKE_TIMEOUT_MS, handshakeTimeoutToken) {
             if (state == RouterState.HANDSHAKING) {
+                com.directvc.log.DeviceLog.logHandshake("HANDSHAKE_TIMEOUT")
                 reset()
                 listener.onHandshakeTimeout()
             }
@@ -133,12 +136,14 @@ class SessionRouter(
     fun onRelayMessageReceived(base64Data: String) {
         val rawBytes = try {
             CryptoUtils.fromBase64Url(base64Data)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("SessionRouter", e.javaClass.simpleName)
             return
         }
         val json = try {
             JSONObject(String(rawBytes, Charsets.UTF_8))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("SessionRouter", e.javaClass.simpleName)
             return
         }
         onRelayMessageReceived(json)
@@ -162,6 +167,8 @@ class SessionRouter(
         val peerNonceB64 = json.optString("n", "")
         if (peerNonceB64.isEmpty()) return
 
+        com.directvc.log.DeviceLog.logHandshake("HELLO_RECEIVED")
+
         // 1. Duplicate check: same nonce is ignored completely (Section 2.1 & 7.3)
         if (peerNonceB64 == lastReceivedHelloNonce) {
             return
@@ -181,13 +188,16 @@ class SessionRouter(
 
             val sigJson = try {
                 pending.handlePeerHello(json)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                com.directvc.log.DeviceLog.logError("SessionRouter", e.javaClass.simpleName)
                 cancelPendingHandshakeTimeout()
                 pendingHandshakeManager?.eraseSession()
                 pendingHandshakeManager = null
                 return
             }
             lastReceivedHelloNonce = peerNonceB64
+            com.directvc.log.DeviceLog.logHandshake("HELLO_SENT")
+            com.directvc.log.DeviceLog.logHandshake("SIG_SENT")
             listener.sendRelayMessage(myHello)
             listener.sendRelayMessage(sigJson)
 
@@ -220,13 +230,16 @@ class SessionRouter(
         val sigJson = try {
             hm.handlePeerHello(json)
         } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("SessionRouter", e.javaClass.simpleName)
             listener.onHandshakeFailed(e.message ?: "Failed to process hello")
             return
         }
 
         if (freshHelloToSend != null) {
+            com.directvc.log.DeviceLog.logHandshake("HELLO_SENT")
             listener.sendRelayMessage(freshHelloToSend)
         }
+        com.directvc.log.DeviceLog.logHandshake("SIG_SENT")
         listener.sendRelayMessage(sigJson)
 
         if (hm.isOfferer) {
@@ -239,11 +252,14 @@ class SessionRouter(
     }
 
     private fun handleSig(json: JSONObject) {
+        com.directvc.log.DeviceLog.logHandshake("SIG_RECEIVED")
         // Case 1: Pending handshake staged while active session was running (rejoin / re-handshake)
         val pending = pendingHandshakeManager
         if (pending != null) {
             try {
                 pending.handlePeerSig(json)
+                com.directvc.log.DeviceLog.logHandshake("SIG_VERIFIED")
+                com.directvc.log.DeviceLog.logHandshake("SESSION_ACTIVE")
                 // Peer signature successfully verified! Safe to replace active session keys
                 cancelPendingHandshakeTimeout()
 
@@ -275,7 +291,8 @@ class SessionRouter(
                     }
                 }
                 listener.onSessionActivated(activeHandshakeManager!!.isOfferer)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                com.directvc.log.DeviceLog.logError("SessionRouter", e.javaClass.simpleName)
                 // Forged hello or invalid sig: discard pending without disturbing active session
                 cancelPendingHandshakeTimeout()
                 pending.eraseSession()
@@ -288,6 +305,7 @@ class SessionRouter(
         val hm = currentHandshakeManager ?: return
         try {
             hm.handlePeerSig(json)
+            com.directvc.log.DeviceLog.logHandshake("SIG_VERIFIED")
             cancelHandshakeTimeout()
 
             if (!hm.isOfferer) {
@@ -301,6 +319,7 @@ class SessionRouter(
                         activeHandshakeManager = hm
                         currentHandshakeManager = null
                         state = RouterState.ACTIVE
+                        com.directvc.log.DeviceLog.logHandshake("SESSION_ACTIVE")
                         listener.onSessionActivated(false)
                     }
                 }
@@ -308,6 +327,7 @@ class SessionRouter(
                 listener.onPeerSignatureVerified()
             }
         } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("SessionRouter", e.javaClass.simpleName)
             hm.abortSession("Peer signature verification failed: ${e.message}")
             currentHandshakeManager = null
             state = RouterState.FAILED
@@ -408,6 +428,7 @@ class SessionRouter(
 
                 val sdp = decrypted.getString("sdp")
                 cancelIceRestartRetry()
+                com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_ANSWER_RECEIVED_GEN_$answerGen")
                 if (state != RouterState.ACTIVE) {
                     activeHandshakeManager = hm
                     currentHandshakeManager = null
@@ -442,6 +463,7 @@ class SessionRouter(
 
     private fun sendIceRestartOfferWithRetry(gen: Int) {
         val hm = activeHandshakeManager ?: return
+        com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_SENT_GEN_$gen")
         listener.onCreateOffer(gen, isIceRestart = true) { offerSdp ->
             val encOffer = hm.createEncryptedOffer(offerSdp, gen)
             listener.sendRelayMessage(encOffer)

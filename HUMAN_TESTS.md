@@ -11,10 +11,14 @@ This document tracks all test procedures that require physical devices (OnePlus 
    - Install DirectVC debug/release APK on both the OnePlus 12R (SM8550-AB) and Samsung Galaxy S24 (SM8650).
    - Initiate a call between both phones.
    - Using `adb logcat | grep -i "webrtc\|hevc\|h265"`, verify outgoing and incoming RTP payload type corresponding to H.265.
-2. **Hardware Encoder Implementation (Device):**
-   - Query WebRTC getStats during an active call.
-   - Inspect the outbound video stream stat `encoderImplementation`.
-   - Confirm it reports `c2.qti.hevc.encoder` on both OnePlus 12R and Samsung Galaxy S24.
+2. **Hardware Encoder Implementation & Diagnostic Log (Device):**
+   - Conduct or complete a call between OnePlus 12R (SM8550-AB) and Samsung Galaxy S24 (SM8650).
+   - Tap "Share Logs" on the Waiting, Error, or Call Ended screen on both phones.
+   - Open the shared `directvc-diagnostics.txt` file and find the fixed event:
+     `[CODEC_INFO] codec=video/H265 encoder=c2.qti.hevc.encoder decoder=c2.qti.hevc.decoder`
+   - Confirm `c2.qti.hevc.encoder` is reported as the hardware encoder and `c2.qti.hevc.decoder` as the hardware decoder on both phones.
+   - Also locate the fixed event `[MEDIA_SECURITY]` and confirm negotiated cipher names:
+     `[MEDIA_SECURITY] dtls=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 srtp=SRTP_AEAD_AES_256_GCM`
 3. **Direct P2P Traversal on Real Networks (Device & Human):**
    - Connect Phone A (City A) to cellular (Jio/Airtel 5G) and Phone B (City B) to cellular/Wi-Fi.
    - Confirm direct hole punching over native IPv6 or STUN without TURN relay.
@@ -170,7 +174,13 @@ This document tracks all test procedures that require physical devices (OnePlus 
       1. **Call Establishment Time:** Measure time from opening DirectVC on both devices to first decoded video frame. Target: < 2.0 seconds.
       2. **End-to-End Latency:** Perform optical glass-to-glass stopwatch test. Point Phone A camera at stopwatch screen, display on Phone B, film both screens with a high-speed camera. Target: < 200 ms.
       3. **Inter-city 5G Latency (City A to City B):** Measure round-trip time between City A (Airtel/Jio 5G) and City B (Airtel/Jio 5G). Target: < 250 ms.
-      4. **Hardware Codec Verification:** Query `getStats()` report for `c2.qti.hevc.encoder` on Phone A and `c2.qti.hevc.decoder` on Phone B. Target: 100% hardware Adreno VPU.
+      4. **Hardware Codec & Cipher Verification via Share Logs:**
+         - After establishing a call, tap "End Call" on Phone A, returning both devices to Waiting / Call Ended.
+         - Tap "Share Logs" on both phones and export `directvc-diagnostics.txt` via Android's share menu.
+         - Open `directvc-diagnostics.txt` on Phone A and Phone B:
+           - Search for `[CODEC_INFO]`: verify `codec=video/H265 encoder=c2.qti.hevc.encoder decoder=c2.qti.hevc.decoder`. Confirm Phone A and Phone B both utilize Qualcomm Adreno VPU hardware (`c2.qti.hevc.encoder` and `c2.qti.hevc.decoder`).
+           - Search for `[MEDIA_SECURITY]`: verify `dtls=TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 srtp=SRTP_AEAD_AES_256_GCM`. Confirm AES-256-GCM is active on both DTLS and SRTP layers.
+           - Search for `[STATS_SUMMARY]`: verify 10-second summaries report `tx_kbps`, `rx_kbps`, and `tx_fps`/`rx_fps` around 24–30 FPS with expected ~2.5 Mbps bitrate target.
       5. **Keystore Signing Speed:** Measure StrongBox/TEE signing duration. Target: < 300 ms.
       6. **Zero Idle Drain:** Close DirectVC; inspect `adb shell dumpsys alarm` and `adb shell dumpsys jobscheduler`. Confirm zero background wake locks, zero jobs, zero alarm triggers.
       7. **Reconnection on Network Switch:** During active call, toggle Wi-Fi to cellular. Target: < 3.0 seconds recovery.
@@ -222,3 +232,14 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - Complete tests 1 through 31 on physical hardware between OnePlus 12R and Samsung Galaxy S24.
     - Verify a continuous 30-minute 1080p call between City A and City B over 5G.
     - Sign off for production daily communication.
+33. **Device Log, Share Logs, and Reset Verification (Device):**
+    - Install release APK on both physical devices.
+    - Launch DirectVC: verify "Share Logs" button is visible on the Waiting screen.
+    - Tap "Share Logs": verify Android system share sheet appears, allowing exporting `directvc-diagnostics.txt`.
+    - Inspect exported log:
+      1. Confirm entries contain UTC timestamps and fixed event names (`APP_START`, `SIGNALING`, `STATE_CHANGE`).
+      2. Confirm ZERO sensitive information is logged: no IP addresses, no server URLs, no SDP, no candidate strings, no pairing codes, and no cryptographic keys or nonces.
+      3. Confirm `adb logcat` on release APK produces zero application logs (`Log.d`).
+    - Tap "Reset Identity / Pairing" after authenticating with lock screen:
+      - Confirm `directvc.log` and `directvc.log.1` are completely deleted from device storage.
+      - Confirm tapping "Share Logs" shows an empty or freshly reset log.

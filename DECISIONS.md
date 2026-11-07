@@ -140,6 +140,6 @@ This document records technical and design decisions made during the implementat
   3. **Recovery Failure Daemon Connectivity:** `handleRecoveryFailure()` calls `connectDaemon()` so that after recovery fails and the phone returns to `CallState.WAITING_FOR_PEER`, the daemon connection is active to receive subsequent `peer_present` signaling messages.
 * **Rationale:** Satisfies Section 2.1, 2.2, 3.2, and 7.3 requirements for clean socket lifecycle, preventing redundant socket floods, misleading pairing errors on session replacement, and disconnected states after recovery failure.
 
-### 25. Local Device Log
+### 27. Local Device Log
 * **Decision:** Debug and release builds keep a local diagnostic log: two rotating 1 MB files, 7-day retention, fixed safe events only, and sharing only through a user action. Debug builds also use `adb logcat` and an on-screen status line.
 * **Rationale:** The app previously logged nothing, so failures on either phone could not be diagnosed. The owner chose to keep the log in release builds. It stays local, and the size and age limits stop it becoming call history.

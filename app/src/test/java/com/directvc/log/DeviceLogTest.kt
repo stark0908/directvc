@@ -1,0 +1,208 @@
+package com.directvc.log
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+class DeviceLogTest {
+
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        tempDir = File(System.getProperty("java.io.tmpdir"), "directvc_test_logs_" + System.nanoTime())
+        tempDir.mkdirs()
+        DeviceLog.init(tempDir)
+        DeviceLog.isDebugBuild = true
+        DeviceLog.onDebugStatusListener = null
+    }
+
+    @After
+    fun tearDown() {
+        DeviceLog.flush()
+        DeviceLog.onDebugStatusListener = null
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun test2MbLimitAndRotation() {
+        // Write entries until total written exceeds 2.5 MB
+        // Each entry is about 1 KB with spaces so it isn't treated as a single long key token
+        val padding = "test line message chunk with spaces for log rotation verification ".repeat(20)
+        for (i in 0 until 2500) {
+            DeviceLog.logStateChange("STATE_$i", "STATE_${i + 1}", padding)
+        }
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val backupFile = File(tempDir, DeviceLog.ROTATED_LOG_FILE)
+
+        assertTrue("Active log file must exist", activeFile.exists())
+        assertTrue("Rotated backup log file must exist", backupFile.exists())
+
+        assertTrue(
+            "Active log file (${activeFile.length()} bytes) must not exceed 1 MB limit (${DeviceLog.MAX_FILE_BYTES})",
+            activeFile.length() <= DeviceLog.MAX_FILE_BYTES
+        )
+        assertTrue(
+            "Backup log file (${backupFile.length()} bytes) must not exceed 1 MB limit (${DeviceLog.MAX_FILE_BYTES})",
+            backupFile.length() <= DeviceLog.MAX_FILE_BYTES
+        )
+
+        val totalBytes = activeFile.length() + backupFile.length()
+        val maxTotalBytes = 2 * DeviceLog.MAX_FILE_BYTES
+        assertTrue(
+            "Total disk space ($totalBytes bytes) must never exceed 2 MB ($maxTotalBytes bytes)",
+            totalBytes <= maxTotalBytes
+        )
+
+        // Ensure no extra files exist in the log directory
+        val logFiles = tempDir.listFiles()?.filter { it.isFile } ?: emptyList()
+        assertTrue("At most 2 files should exist in log directory", logFiles.size <= 2)
+    }
+
+    @Test
+    fun testSevenDayRetentionPruning() {
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val now = System.currentTimeMillis()
+
+        val tenDaysAgo = now - 10 * 24 * 60 * 60 * 1000L
+        val eightDaysAgo = now - 8 * 24 * 60 * 60 * 1000L
+        val threeDaysAgo = now - 3 * 24 * 60 * 60 * 1000L
+        val oneHourAgo = now - 60 * 60 * 1000L
+
+        val line1 = "${dateFormat.format(Date(tenDaysAgo))} [STATE_CHANGE] from=A to=B reason=ten_days_old\n"
+        val line2 = "${dateFormat.format(Date(eightDaysAgo))} [HANDSHAKE] step=eight_days_old\n"
+        val line3 = "${dateFormat.format(Date(threeDaysAgo))} [MEDIA_SECURITY] dtls=three_days_old\n"
+        val line4 = "${dateFormat.format(Date(oneHourAgo))} [STATS_SUMMARY] tx_kbps=100 rx_kbps=100 one_hour_old\n"
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        activeFile.writeText(line1 + line2 + line3 + line4)
+
+        // Run pruning with cutoff = 7 days ago
+        DeviceLog.pruneOldEntries(now - DeviceLog.MAX_AGE_MS)
+
+        val remainingContent = activeFile.readText()
+        assertFalse("10-day-old entry must be pruned", remainingContent.contains("ten_days_old"))
+        assertFalse("8-day-old entry must be pruned", remainingContent.contains("eight_days_old"))
+        assertTrue("3-day-old entry must be retained", remainingContent.contains("three_days_old"))
+        assertTrue("1-hour-old entry must be retained", remainingContent.contains("one_hour_old"))
+    }
+
+    @Test
+    fun testFailedWriteDoesNotAffectCaller() {
+        // Point logger to an unwriteable directory (read-only file instead of directory)
+        val dummyFile = File(tempDir, "unwriteable_dir_blocker")
+        dummyFile.createNewFile()
+        dummyFile.setReadOnly()
+
+        val invalidLogDir = File(dummyFile, "logs") // Cannot create dir inside a file
+        DeviceLog.logDir = invalidLogDir
+
+        // Logging calls must execute safely without throwing exceptions to caller
+        try {
+            DeviceLog.logAppStart("1.0.0", 1)
+            DeviceLog.logStateChange("CONNECTED", "RECONNECTING", "loss")
+            DeviceLog.logHandshake("HELLO_SENT")
+            DeviceLog.logError("Test", "SimulatedFailure")
+            DeviceLog.flush()
+        } catch (t: Throwable) {
+            org.junit.Assert.fail("Logging failure threw an exception to the caller: ${t.message}")
+        }
+    }
+
+    @Test
+    fun testForbiddenDataNeverWritten() {
+        val forbiddenIp = "192.168.1.150"
+        val forbiddenIp2 = "10.0.0.42"
+        val forbiddenUrl = "wss://signal.directvc.example:8787/ws"
+        val forbiddenHttp = "https://internal.laptop.tailnet.ts.net"
+        val forbiddenSdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=candidate:1 1 UDP 2130706431 192.168.1.5 5000 typ host"
+        val forbiddenFingerprint = "a=fingerprint:sha-256 AA:BB:CC:DD"
+        val forbiddenPairingCode = "94826153"
+        val forbiddenLongSecret = "A".repeat(45)
+
+        DeviceLog.logStateChange("CONNECTED", "FAILED", "Error connecting to $forbiddenIp at $forbiddenUrl with $forbiddenPairingCode")
+        DeviceLog.logError("WebRTC", "Failed parsing SDP $forbiddenSdp with $forbiddenFingerprint from $forbiddenIp2")
+        DeviceLog.logHandshake("Received secret token $forbiddenLongSecret from $forbiddenHttp")
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        assertTrue("Active log file must exist", activeFile.exists())
+        val logContent = activeFile.readText()
+
+        assertFalse("Log must never contain IPv4 addresses", logContent.contains(forbiddenIp))
+        assertFalse("Log must never contain IPv4 addresses", logContent.contains(forbiddenIp2))
+        assertFalse("Log must never contain WebSocket URLs", logContent.contains(forbiddenUrl))
+        assertFalse("Log must never contain HTTP URLs", logContent.contains(forbiddenHttp))
+        assertFalse("Log must never contain SDP protocol tokens", logContent.contains("v=0"))
+        assertFalse("Log must never contain SDP candidate tokens", logContent.contains("a=candidate"))
+        assertFalse("Log must never contain SDP fingerprint tokens", logContent.contains("a=fingerprint"))
+        assertFalse("Log must never contain 8-digit pairing codes", logContent.contains(forbiddenPairingCode))
+        assertFalse("Log must never contain raw long key tokens", logContent.contains(forbiddenLongSecret))
+
+        // Ensure redaction tags are present
+        assertTrue("Log should contain redacted markers", logContent.contains("[REDACTED_IP]"))
+        assertTrue("Log should contain redacted markers", logContent.contains("[REDACTED_URL]"))
+        assertTrue("Log should contain redacted markers", logContent.contains("[REDACTED_SDP]"))
+        assertTrue("Log should contain redacted markers", logContent.contains("[REDACTED_CODE]"))
+    }
+
+    @Test
+    fun testReleaseLoggingConfiguration() {
+        // 1. Release mode: isDebugBuild = false
+        DeviceLog.isDebugBuild = false
+        var debugStatusDispatched = false
+        DeviceLog.onDebugStatusListener = {
+            debugStatusDispatched = true
+        }
+
+        DeviceLog.logStateChange("WAITING_FOR_PEER", "HANDSHAKE", "peer_present")
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        assertTrue("Release build must still write to the device log file", activeFile.exists())
+        assertTrue("Device log file must contain the state change", activeFile.readText().contains("STATE_CHANGE"))
+        assertFalse("Release build must NOT dispatch on-screen debug status line", debugStatusDispatched)
+
+        // 2. Debug mode: isDebugBuild = true
+        DeviceLog.isDebugBuild = true
+        var statusReceived: String? = null
+        DeviceLog.onDebugStatusListener = {
+            statusReceived = it
+        }
+
+        DeviceLog.logHandshake("HELLO_SENT")
+        DeviceLog.flush()
+
+        assertNotNull("Debug build must dispatch on-screen debug status line", statusReceived)
+        assertTrue("Debug status should contain event name", statusReceived!!.contains("[HANDSHAKE]"))
+    }
+
+    @Test
+    fun testResetDeletesAllLogs() {
+        DeviceLog.logStateChange("A", "B", "test")
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        assertTrue(activeFile.exists())
+
+        DeviceLog.reset()
+
+        assertFalse("Active log file must be deleted on Reset", activeFile.exists())
+        val backupFile = File(tempDir, DeviceLog.ROTATED_LOG_FILE)
+        assertFalse("Rotated log file must be deleted on Reset", backupFile.exists())
+    }
+}

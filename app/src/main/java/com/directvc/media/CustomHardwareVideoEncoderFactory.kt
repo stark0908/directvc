@@ -53,7 +53,8 @@ class CustomHardwareVideoEncoderFactory(
         val customEncoder = try {
             val codecName = if (mimeTypeName == "H265") CodecConstants.QTI_HEVC_ENCODER else CodecConstants.QTI_AVC_ENCODER
             org.webrtc.DirectVcMediaCodecCustomizer.createEncoder(codecName, mimeTypeName, info.params, eglContext)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("VideoEncoderFactory", t.javaClass.simpleName)
             null
         }
 
