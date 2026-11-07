@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,35 @@ import (
 
 // execCommand allows tests to mock command execution.
 var execCommand = exec.Command
+
+// checkDaemonListening confirms the daemon is accepting connections on 127.0.0.1:8787.
+var checkDaemonListening = func() error {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:8787", 200*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("daemon port 8787 unreachable on 127.0.0.1")
+}
+
+// checkSleepInhibitorHeld confirms an active sleep inhibitor is held for DirectVC (including lid switch).
+var checkSleepInhibitorHeld = func() error {
+	cmd := execCommand("systemd-inhibit", "--list")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("failed to query systemd-inhibit: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	outStr := string(out)
+	if (!strings.Contains(outStr, "DirectVC") && !strings.Contains(outStr, "directvc")) ||
+		(!strings.Contains(outStr, "sleep") && !strings.Contains(outStr, "handle-lid-switch")) {
+		return errors.New("sleep inhibitor not held by DirectVC (check systemd-inhibit permissions)")
+	}
+	return nil
+}
 
 func getPidFile(storage *Storage) string {
 	if storage != nil && storage.stateDir != "" {
@@ -77,14 +107,26 @@ func runUp(storage *Storage) error {
 		fmt.Println("Started directvc.service via systemd.")
 	}
 
-	// 3. Enable Tailscale Funnel mapping to local port 8787 using installed syntax
+	// 3. Confirm daemon is listening on 127.0.0.1:8787
+	if err := checkDaemonListening(); err != nil {
+		return fmt.Errorf("step 'confirm daemon listening': %w", err)
+	}
+	fmt.Println("Confirmed DirectVC daemon is listening on 127.0.0.1:8787.")
+
+	// 4. Confirm sleep inhibitor is held
+	if err := checkSleepInhibitorHeld(); err != nil {
+		return fmt.Errorf("step 'confirm sleep inhibitor active': %w", err)
+	}
+	fmt.Println("Confirmed sleep inhibitor is active (lid close and sleep blocked).")
+
+	// 5. Enable Tailscale Funnel mapping to local port 8787 using installed syntax
 	cmdFunnel := execCommand("tailscale", "funnel", "--bg", "--yes", "8787")
 	if out, err := cmdFunnel.CombinedOutput(); err != nil {
 		return fmt.Errorf("step 'enable Tailscale Funnel': %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	fmt.Println("Tailscale Funnel enabled on port 8787.")
 
-	// 4. Report status
+	// 6. Report status
 	cmdStatus := execCommand("tailscale", "funnel", "status")
 	out, err := cmdStatus.CombinedOutput()
 	if err != nil {
@@ -107,9 +149,22 @@ func runDown(storage *Storage) error {
 		stepErrors = append(stepErrors, fmt.Sprintf("step 'stop Tailscale Funnel': %v (%s)", err, strings.TrimSpace(string(out))))
 	}
 
-	// 2. Stop systemd service if running
-	cmdService := execCommand("systemctl", "--user", "stop", "directvc.service")
-	_ = cmdService.Run()
+	// 2. Stop systemd service if running or active
+	cmdIsActive := execCommand("systemctl", "--user", "is-active", "--quiet", "directvc.service")
+	if err := cmdIsActive.Run(); err == nil {
+		cmdService := execCommand("systemctl", "--user", "stop", "directvc.service")
+		if out, err := cmdService.CombinedOutput(); err != nil {
+			stepErrors = append(stepErrors, fmt.Sprintf("step 'stop systemd service directvc.service': %v (%s)", err, strings.TrimSpace(string(out))))
+		}
+	} else {
+		cmdService := execCommand("systemctl", "--user", "stop", "directvc.service")
+		if out, err := cmdService.CombinedOutput(); err != nil {
+			outStr := strings.TrimSpace(string(out))
+			if !strings.Contains(outStr, "not loaded") && !strings.Contains(outStr, "not found") {
+				stepErrors = append(stepErrors, fmt.Sprintf("step 'stop systemd service directvc.service': %v (%s)", err, outStr))
+			}
+		}
+	}
 
 	// 3. Stop background fallback process if running
 	pidFile := getPidFile(storage)

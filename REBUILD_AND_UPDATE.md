@@ -32,30 +32,16 @@ The signaling daemon is a single, zero-dependency static Go binary `directvc`.
 From the repository root (`~/src/directvc`):
 ```bash
 cd server
-go test -v ./...
-go build -ldflags="-s -w" -o directvc ./cmd/directvc
+go test -race -v ./...
+go build -ldflags="-s -w" -o directvc .
 ```
 
 ### 2.2 Systemd User Service Setup
-Copy the binary to a user bin folder (e.g. `~/.local/bin/directvc`) and configure systemd:
+Copy the binary to a user bin folder (e.g. `~/.local/bin/directvc`) and configure systemd with sleep inhibition:
 ```bash
-mkdir -p ~/.config/systemd/user
-cat << 'EOF' > ~/.config/systemd/user/directvc.service
-[Unit]
-Description=DirectVC Signaling Daemon
-After=network.target
-
-[Service]
-ExecStart=%h/.local/bin/directvc serve
-Restart=on-failure
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=default.target
-EOF
-
+mkdir -p ~/.config/systemd/user ~/.local/bin
+cp directvc ~/.local/bin/
+cp directvc.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
 
@@ -63,7 +49,7 @@ systemctl --user daemon-reload
 ```bash
 directvc up
 ```
-This blocks system sleep during calls, starts the user service, turns on Funnel, and reports status. It cannot fully prove public access to `wss://<machine>.<tailnet>.ts.net/ws`, so a phone showing that the server is live is the real test.
+This starts the signaling daemon (or fallback background process with `systemd-inhibit`), confirms the daemon is actively listening on `127.0.0.1:8787`, verifies that the DirectVC sleep inhibitor is held against sleep and lid close, enables Tailscale Funnel on port 8787, and reports status. It fails and names the exact step if any check fails. Run `directvc down` to take both offline and release the sleep inhibitor.
 
 ---
 

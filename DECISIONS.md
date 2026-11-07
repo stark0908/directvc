@@ -89,6 +89,24 @@ This document records technical and design decisions made during the implementat
 * **Decision:** Removed all committed default server URLs (`DEFAULT_SERVER_URL = ""`). The server address is strictly user-configurable through the Pair UI and stored in protected device preferences. If unconfigured, call initiation safely prompts the user and navigates to the configuration screen.
 * **Rationale:** Enforces Phase 5 zero-committed-address requirements and prevents hardcoded endpoints from being bundled in release binaries.
 
-### 21. DTLS Version Cap
-* **Decision:** DTLS is capped at version 1.2 in the WebRTC build.
-* **Rationale:** WebRTC defaults to DTLS 1.3, whose suites are not controlled by the cipher list. The cap lets Section 3.3's ECDSA and AES-256-GCM rules be enforced and checked.
+### 21. DTLS Version Cap and Strict Cipher Enforcement
+* **Decision:** DTLS is strictly capped at version 1.2 in the WebRTC native build via `patches/0002-aes256-srtp-dtls.patch`.
+* **WebRTC Source Tracing:** Confirmed in WebRTC Chromium source tree that `p2p/dtls/dtls_transport.cc:536` invokes `SSLStreamAdapter::Create(stream_.get())`, which instantiates `OpenSSLStreamAdapter`. During context initialization, `OpenSSLStreamAdapter::SetupSSLContext()` at `rtc_base/openssl_stream_adapter.cc:1164` calls `SSL_CTX_set_max_proto_version(ctx, DTLS1_2_VERSION)` and `SSL_CTX_set_cipher_list(ctx, "ECDHE-ECDSA-AES256-GCM-SHA384")`. This guarantees that DTLS 1.3 is disabled on all WebRTC P2P media connections, enabling deterministic enforcement and verification of ephemeral ECDSA key exchange with AES-256-GCM cipher suites without DTLS 1.3 cipher negotiation bypass.
+* **Rationale:** WebRTC defaults to DTLS 1.3 where `SSL_CTX_set_cipher_list` is ignored by OpenSSL/BoringSSL. Capping at DTLS 1.2 ensures strict adherence to Section 3.3 cryptographic rules.
+
+### 22. Decoupled Session Routing and End-to-End Flow Verification
+* **Decision:** Extracted all call relay message handling (`hello`, `sig`, `enc`) from `MainActivity` into a decoupled, testable `SessionRouter` engine in `com.directvc.session`. Implemented pluggable `SessionScheduler` allowing comprehensive virtual-time testing. All handshake and recovery flows are exercised through unit tests (`SessionRouterFlowTest.kt`):
+  1. Full handshake flow end-to-end with deterministic role assignment and pipelined offer.
+  2. Lost `hello` recovery via 15-second handshake timeout.
+  3. Lost `sig` recovery via 15-second handshake timeout.
+  4. Duplicate `hello` with identical nonce is ignored completely without re-signing or duplicate offers.
+  5. Restart of unfinished handshake upon receiving a `hello` with a new nonce without transcript deadlock.
+  6. Forged `hello` during active call: active session keys are preserved untouched until a new signature verifies.
+  7. Forged `enc` message before `sig` is dropped silently on the offerer without ending the session.
+  8. Crash rejoin with fresh `hello` seamlessly derives new forward-secret session keys without requiring re-pairing.
+  9. ICE restart retries every 5 seconds with an incrementing `gen` offer until answered or the 60-second recovery window ends.
+* **Rationale:** Satisfies Section 2.1, 2.2, 3.2, and 7.3 specifications while decoupling routing logic from Android UI components.
+
+### 23. Daemon Lifecycle and Inhibitor Verification
+* **Decision:** Updated `directvc up` to verify that the signaling daemon is actively accepting TCP connections on `127.0.0.1:8787` (with retry loop) and queries `systemd-inhibit --list` to confirm that the DirectVC inhibitor is active holding `sleep` and `handle-lid-switch`. If either check fails, `up` fails immediately and names the failed step. Updated `directvc down` to verify `systemctl --user stop directvc.service` and name any failed stop step instead of silently ignoring failures.
+* **Rationale:** Guarantees that neither daemon listening errors nor denied sleep inhibitors go unnoticed during laptop startup.

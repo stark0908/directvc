@@ -271,11 +271,12 @@ class SessionHandshakeManager(
      */
     fun receiveEncryptedAnswer(encJson: JSONObject): JSONObject? {
         if (!isOfferer) {
-            throw IllegalStateException("Only offerer receives answers")
+            return null
         }
         if (!peerSignatureVerified) {
-            abortSession("Cannot process answer before peer signature is verified")
-            throw SecurityException(failureReason)
+            // Section 2.1: Any enc message arriving on offerer before peer signature verifies is dropped
+            // and never ends the session.
+            return null
         }
         val decrypted = decryptPayload(encJson) ?: return null
         val offerHashB64 = decrypted.optString("offer_hash", "")
@@ -315,8 +316,9 @@ class SessionHandshakeManager(
      */
     fun receiveEncryptedIceCandidate(encJson: JSONObject): JSONObject? {
         if (!peerSignatureVerified) {
-            abortSession("Cannot process ICE candidate before peer signature is verified")
-            throw SecurityException(failureReason)
+            // Section 2.1: Any enc message arriving before peer signature verifies is dropped
+            // and never ends the session.
+            return null
         }
         return decryptPayload(encJson)
     }

@@ -6,6 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BUILD_DIR="${1:-$HOME/webrtc_build}"
 OUTPUT_AAR="${2:-$REPO_DIR/app/libs/libwebrtc.aar}"
+WEBRTC_REVISION="d2a33df5a6ecee860e7d30691cdd8376d02f8f11"
+
 echo "Setting up WebRTC custom build in $BUILD_DIR..."
 
 mkdir -p "$BUILD_DIR"
@@ -18,20 +20,41 @@ fi
 export PATH="$BUILD_DIR/depot_tools:$PATH"
 
 if [ ! -d "src" ]; then
-    echo "Fetching WebRTC for Android..."
+    echo "Fetching WebRTC for Android at pinned revision $WEBRTC_REVISION..."
     fetch --nohooks --no-history webrtc_android
+    (cd src && git checkout "$WEBRTC_REVISION" && gclient sync -D --no-history --nohooks)
 fi
 
 cd "$BUILD_DIR/src"
 
-# Apply patches from repo
+# Function to strictly apply patches without silently swallowing errors
+apply_patch_strict() {
+    local patch_path="$1"
+    local target_dir="${2:-.}"
+    local patch_name
+    patch_name="$(basename "$patch_path")"
+    echo "Processing patch: $patch_name..."
+    if [ ! -f "$patch_path" ]; then
+        echo "ERROR: Patch file $patch_path does not exist!" >&2
+        exit 1
+    fi
+
+    # Check if the patch is already cleanly applied
+    if git -C "$target_dir" apply --reverse --check "$patch_path" &>/dev/null; then
+        echo "Patch $patch_name is already applied."
+    else
+        echo "Applying $patch_name to $target_dir..."
+        if ! git -C "$target_dir" apply "$patch_path"; then
+            echo "ERROR: Failed to apply $patch_name cleanly!" >&2
+            exit 1
+        fi
+        echo "Successfully applied $patch_name."
+    fi
+}
+
 echo "Applying DirectVC WebRTC custom patches..."
-if [ -f "$REPO_DIR/patches/0001-java17-release.patch" ]; then
-    (cd build && git apply --check "$REPO_DIR/patches/0001-java17-release.patch" 2>/dev/null && git apply "$REPO_DIR/patches/0001-java17-release.patch" || echo "Patch 0001 already applied or skipped")
-fi
-if [ -f "$REPO_DIR/patches/0002-aes256-srtp-dtls.patch" ]; then
-    (git apply --check "$REPO_DIR/patches/0002-aes256-srtp-dtls.patch" 2>/dev/null && git apply "$REPO_DIR/patches/0002-aes256-srtp-dtls.patch" || echo "Patch 0002 already applied or skipped")
-fi
+apply_patch_strict "$REPO_DIR/patches/0001-java17-release.patch" "$BUILD_DIR/src/build"
+apply_patch_strict "$REPO_DIR/patches/0002-aes256-srtp-dtls.patch" "$BUILD_DIR/src"
 
 echo "Configuring GN arguments for arm64-v8a with H.265 enabled and minimal codecs..."
 gn gen out/Release-arm64 --args='

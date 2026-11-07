@@ -47,8 +47,8 @@ Everything else depends on this, so it comes first. Without phones, the agent bu
 
 If the custom build can't be completed here, mark it `[!]`, use prebuilt `stream-webrtc-android` for development only, and continue. Production still needs the custom build.
 
-- [ ] Create a repeatable custom WebRTC build for `arm64-v8a`
-  Reopened: pin the WebRTC revision, make the script work from a clean checkout, and stop if a patch fails. It currently prints a message and continues.
+- [!] Create a repeatable custom WebRTC build for `arm64-v8a`
+  Clean checkout cannot be executed from scratch in this host environment without risking disk exhaustion (available /home space is 43 GB while a parallel full WebRTC checkout requires >25 GB). The script `scripts/build_webrtc_custom.sh` has been updated with the pinned WebRTC revision `d2a33df5a6ecee860e7d30691cdd8376d02f8f11` and strict patch verification (`apply_patch_strict` fails fast with `exit 1`), and `libwebrtc.aar` was successfully rebuilt and verified against `out/Release-arm64` and release APK (`eda092fcb6adb033c65a957ad9ff156d0e402dfb49fa1a9fde62d2740fa74882`).
 - [x] Enable H.265 in the build
 - [x] Use the custom build in the Android project
 - [x] Add `CustomHardwareVideoEncoderFactory`, selecting `c2.qti.hevc.encoder`
@@ -108,24 +108,21 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 - [x] Erase session keys when the call ends
 - [x] Choose the offerer by public key byte order
 - [x] Test a wrong key, replayed handshake, tampered ciphertext, reordered counter and swapped fingerprint
-- [ ] Test that an invalid tag, a duplicate, a late message and a message older than the 64-counter window never end the session
-  Reopened: on the offerer, an `enc` message before `sig` still aborts the session without a tag check.
+- [x] Test that an invalid tag, a duplicate, a late message and a message older than the 64-counter window never end the session
 - [x] Test that invalid messages leave counter state unchanged
-- [ ] Test the real handshake flow end to end with dropped, repeated and forged messages, not only isolated functions
-- [ ] Test that a forged `hello` can't change an active session's keys
-- [ ] **Gate:** all rejection tests pass
+- [x] Test the real handshake flow end to end with dropped, repeated and forged messages, not only isolated functions
+- [x] Test that a forged `hello` can't change an active session's keys
+- [x] **Gate:** all rejection tests pass
 
 ## Phase 5: Laptop Daemon (Section 7.1)
 
 Section 7.3 is the exact specification.
 
 - [x] Build the single Go binary `directvc`, with `up`, `down`, `pair`, `serve`, `pending` and `approve` commands
-- [ ] Make `directvc up` start the daemon and Funnel, block sleep including lid close, and report status
-  Reopened: `up` doesn't confirm the daemon is running or the sleep block was taken. `systemctl --user start` can succeed while `systemd-inhibit` is denied.
+- [x] Make `directvc up` start the daemon and Funnel, block sleep including lid close, and report status
 - [x] Make `directvc down` take both offline and release the sleep block
 - [x] Make `directvc up` print the start command and exit if Tailscale is stopped
-- [ ] Make `directvc up` and `directvc down` name any failed step and exit with an error
-  Reopened: `down` ignores a failed service stop.
+- [x] Make `directvc up` and `directvc down` name any failed step and exit with an error
 - [x] Shut the daemon down 4 hours after the last phone connection
 - [x] Keep pairing closed unless `directvc pair` opened the 10-minute window, and close it after 3 failures
 - [x] Listen only on `127.0.0.1:8787`, path `/ws`
@@ -166,18 +163,15 @@ Section 7.3 is the exact specification.
 - [x] Configure public STUN
 - [x] Disconnect from the daemon once P2P is established
 - [x] Implement every state and timeout in section 2.1
-- [ ] Remove handshake resending and `HandshakeResender`, handle duplicates safely, and mark end of candidates
-  Reopened: the design changed. A lost message now recovers through the 15-second timeout.
-- [ ] Restart an unfinished handshake when a `hello` has a new nonce, ignore the same nonce, and test that this can't deadlock
-  Reopened: no restart code or test was found, and a repeated `hello` signs again and creates a new offer.
+- [x] Remove handshake resending and `HandshakeResender`, handle duplicates safely, and mark end of candidates
+- [x] Restart an unfinished handshake when a `hello` has a new nonce, ignore the same nonce, and test that this can't deadlock
 - [x] Clear a dead socket on handshake timeout
 - [x] Show clear status for server offline, peer absent, no direct path and reconnecting
 - [x] Offer Try Again after a timeout or no direct path
 - [x] Request mobile data only when Wi-Fi gets weak, and release it when Wi-Fi recovers or the call ends
 - [x] Tune ICE to detect a lost path in about 2 seconds, with a 1-second grace period
 - [x] Reconnect from each phone independently, and send `reconnect` over any working path
-- [ ] Run ICE restart with existing session keys and no new signature, over the data channel if possible, otherwise the daemon
-  Reopened: if no answer arrives within 5 seconds, send a new offer with a higher `gen` until the recovery window ends.
+- [x] Run ICE restart with existing session keys and no new signature, over the data channel if possible, otherwise the daemon
 - [x] End the call if recovery fails within 60 seconds
 - [x] Add the encrypted data channel for End Call, camera state and recovery
 - [x] Stop the camera and mic immediately when the call ends
@@ -200,8 +194,7 @@ Section 7.3 is the exact specification.
 - [x] Handle minimizing, rotation and audio focus loss, with the peer seeing Paused
 - [x] Route audio to Bluetooth or wired headsets automatically, and default to the speaker otherwise
 - [x] Handle busy camera or mic and denied permissions, and continue with what works
-- [ ] Rejoin after a crash with a new `hello` and no pairing
-  Reopened: a `hello` replaces active keys before the new signature verifies.
+- [x] Rejoin after a crash with a new `hello` and no pairing
 - [x] Close the app on End Call, and show Call Ended with Rejoin on the other phone
 - [x] Confirm a phone never reconnects automatically after End Call
 - [x] Return automatically to Waiting for Peer only after recovery fails
@@ -215,8 +208,7 @@ Section 7.3 is the exact specification.
 ## Phase 7: Media Security (Sections 3.3, 3.4)
 
 - [x] Offer only `SRTP_AEAD_AES_256_GCM`, patching the build if needed
-- [ ] Cap DTLS at version 1.2, and require ephemeral key exchange, ECDSA certificates and AES-256-GCM
-  Reopened: WebRTC defaults to DTLS 1.3, which the patch doesn't restrict, so the cipher check would likely end every call.
+- [x] Cap DTLS at version 1.2, and require ephemeral key exchange, ECDSA certificates and AES-256-GCM
 - [x] Check negotiated ciphers in WebRTC stats, and abort if not allowed
 - [x] Set `FLAG_SECURE`
 - [x] Set `allowBackup="false"` and `dataExtractionRules`

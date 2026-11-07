@@ -45,9 +45,8 @@ import com.directvc.net.SignalingClient
 import com.directvc.net.SignalingListener
 import com.directvc.pairing.PairingManager
 import com.directvc.pairing.SharedPreferencesAppStorage
-import com.directvc.session.HandshakeState
-import com.directvc.session.ProtocolException
-import com.directvc.session.SessionHandshakeManager
+import com.directvc.session.SessionRouter
+import com.directvc.session.SessionRouterListener
 import com.directvc.thermal.ThermalListener
 import com.directvc.thermal.ThermalMonitor
 import org.json.JSONObject
@@ -98,8 +97,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var thermalMonitor: ThermalMonitor
 
     private var signalingClient: SignalingClient? = null
-    private var handshakeManager: SessionHandshakeManager? = null
-    private var handshakeResender: com.directvc.session.HandshakeResender? = null
+    private var sessionRouter: SessionRouter? = null
     private var webRtcEngine: WebRtcEngine? = null
     private var eglBase: EglBase? = null
 
@@ -284,7 +282,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER)
         val pinnedKey = storage.getPinnedPeerKey() ?: return
 
-        handshakeManager = SessionHandshakeManager(identitySigner, pinnedKey)
+        setupSessionRouter(pinnedKey)
         signalingClient?.disconnect()
         signalingClient = SignalingClient(
             serverUrl,
@@ -293,6 +291,92 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             listener = this
         )
         signalingClient?.connect()
+    }
+
+    private fun setupSessionRouter(pinnedKey: ByteArray) {
+        sessionRouter = SessionRouter(
+            localSigner = identitySigner,
+            pinnedPeerPublicKey = pinnedKey,
+            listener = object : SessionRouterListener {
+                override fun sendRelayMessage(json: JSONObject) {
+                    val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+                    signalingClient?.sendRelay(dataB64)
+                }
+
+                override fun onCreateOffer(gen: Int, onOfferReady: (sdp: String) -> Unit) {
+                    runOnUiThread {
+                        callStateMachine.transitionTo(CallState.CONNECTING)
+                        webRtcEngine?.createOffer(object : SdpObserverAdapter() {
+                            override fun onCreateSuccess(desc: SessionDescription) {
+                                webRtcEngine?.setLocalDescription(desc, object : SdpObserverAdapter() {})
+                                onOfferReady(desc.description)
+                            }
+                        })
+                    }
+                }
+
+                override fun onOfferReceived(sdp: String, gen: Int, onAnswerReady: (sdp: String) -> Unit) {
+                    runOnUiThread {
+                        callStateMachine.transitionTo(CallState.CONNECTING)
+                        val engine = webRtcEngine ?: return@runOnUiThread
+                        val sessionDesc = SessionDescription(SessionDescription.Type.OFFER, sdp)
+                        engine.setRemoteDescription(sessionDesc, object : SdpObserverAdapter() {
+                            override fun onSetSuccess() {
+                                engine.createAnswer(object : SdpObserverAdapter() {
+                                    override fun onCreateSuccess(desc: SessionDescription) {
+                                        engine.setLocalDescription(desc, object : SdpObserverAdapter() {})
+                                        onAnswerReady(desc.description)
+                                    }
+                                })
+                            }
+                        })
+                    }
+                }
+
+                override fun onAnswerReceived(sdp: String, gen: Int) {
+                    runOnUiThread {
+                        val sessionDesc = SessionDescription(SessionDescription.Type.ANSWER, sdp)
+                        webRtcEngine?.setRemoteDescription(sessionDesc, object : SdpObserverAdapter() {})
+                    }
+                }
+
+                override fun onIceCandidateReceived(mid: String, mline: Int, cand: String) {
+                    runOnUiThread {
+                        webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, cand))
+                    }
+                }
+
+                override fun onEndOfCandidates() {}
+
+                override fun onSessionActivated(isOfferer: Boolean) {}
+
+                override fun onProtocolMismatch(error: String) {
+                    runOnUiThread {
+                        showErrorState(
+                            "Update Needed",
+                            "Protocol version mismatch. Please update both DirectVC apps to continue.",
+                            "Try Again"
+                        ) {
+                            startCallFlow()
+                        }
+                    }
+                }
+
+                override fun onHandshakeFailed(reason: String) {
+                    runOnUiThread {
+                        showErrorState("Handshake Failed", reason, "Try Again") {
+                            startCallFlow()
+                        }
+                    }
+                }
+
+                override fun onReconnectRequired(reason: String) {
+                    runOnUiThread {
+                        onConnectionLostTriggerReconnect()
+                    }
+                }
+            }
+        )
     }
 
     // CallStateListener implementation
@@ -364,7 +448,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onPeerPresent() {
         callStateMachine.transitionTo(CallState.HANDSHAKE)
-        val hm = handshakeManager ?: return
+        val router = sessionRouter ?: return
 
         // Launch WebRTC engine
         val engine = WebRtcEngine(
@@ -375,27 +459,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         )
         webRtcEngine = engine
         val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
-        engine.createPeerConnection(hm.isOfferer, startingBitrate)
+        engine.createPeerConnection(router.isOfferer, startingBitrate)
         dataChannelController.dataChannel = engine.dataChannel
 
-        // Send hello with 2-second periodic resend (Section 2.1)
-        val helloMsg = hm.startSession()
-        val dataB64 = CryptoUtils.toBase64Url(helloMsg.toString().toByteArray(Charsets.UTF_8))
-        signalingClient?.sendRelay(dataB64)
-
-        handshakeResender?.stop()
-        handshakeResender = com.directvc.session.HandshakeResender(
-            sendAction = { b64 -> signalingClient?.sendRelay(b64) },
-            intervalMs = 2000L,
-            handler = android.os.Handler(android.os.Looper.getMainLooper())
-        ).apply {
-            startResendingHello(dataB64)
-        }
+        router.startHandshake()
     }
 
     override fun onPeerLeft() {
-        handshakeResender?.stop()
         if (callStateMachine.currentState == CallState.HANDSHAKE) {
+            sessionRouter?.reset()
             callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left during handshake")
         } else if (callStateMachine.currentState == CallState.CONNECTED) {
             callStateMachine.transitionTo(CallState.RECONNECTING, "Peer disconnected from daemon")
@@ -443,8 +515,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 return
             }
 
-            // Call mode relay
-            handleCallRelay(json)
+            // Call mode relay routed through SessionRouter
+            sessionRouter?.onRelayMessageReceived(json)
         } catch (_: Exception) {}
     }
 
@@ -479,135 +551,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
-    private fun handleCallRelay(json: JSONObject) {
-        val hm = handshakeManager ?: return
-        val engine = webRtcEngine ?: return
-
-        when (json.optString("t")) {
-            "hello" -> {
-                handshakeResender?.onPeerHelloReceived()
-                val sigJson = try {
-                    hm.handlePeerHello(json)
-                } catch (e: ProtocolException) {
-                    runOnUiThread {
-                        showErrorState(
-                            "Update Needed",
-                            "Protocol version mismatch. Please update both DirectVC apps to continue.",
-                            "Try Again"
-                        ) {
-                            startCallFlow()
-                        }
-                    }
-                    return
-                }
-                val sigB64 = CryptoUtils.toBase64Url(sigJson.toString().toByteArray(Charsets.UTF_8))
-                signalingClient?.sendRelay(sigB64)
-
-                // If offerer, pipeline encrypted offer right after sig (Section 2.1 & 3.2)
-                if (hm.isOfferer) {
-                    callStateMachine.transitionTo(CallState.CONNECTING)
-                    engine.createOffer(object : SdpObserverAdapter() {
-                        override fun onCreateSuccess(desc: SessionDescription) {
-                            engine.setLocalDescription(desc, object : SdpObserverAdapter() {})
-                            val encOffer = hm.createEncryptedOffer(desc.description, iceGeneration)
-                            val offerB64 = CryptoUtils.toBase64Url(encOffer.toString().toByteArray(Charsets.UTF_8))
-                            signalingClient?.sendRelay(offerB64)
-                            handshakeResender?.startResendingSigAndOffer(sigB64, offerB64)
-                        }
-                    })
-                } else {
-                    handshakeResender?.startResendingSigAndOffer(sigB64, null)
-                }
-            }
-            "sig" -> {
-                handshakeResender?.onPeerSigReceived()
-                hm.handlePeerSig(json)
-                // If answerer, process held offer now that signature verified
-                if (!hm.isOfferer) {
-                    val offer = hm.processHeldOffer()
-                    if (offer != null) {
-                        applyOfferAndCreateAnswer(offer)
-                    }
-                }
-            }
-            "enc" -> {
-                val decrypted = if (!hm.isOfferer && !hm.peerSignatureVerified) {
-                    hm.receiveEncryptedOffer(json)
-                } else if (hm.isOfferer && json.optLong("ctr") == 1L) {
-                    hm.receiveEncryptedAnswer(json)
-                } else {
-                    hm.receiveEncryptedIceCandidate(json)
-                }
-
-                if (decrypted != null) {
-                    when (decrypted.optString("t")) {
-                        "offer" -> applyOfferAndCreateAnswer(decrypted)
-                        "answer" -> {
-                            handshakeResender?.onAnswerReceived()
-                            val sdpStr = decrypted.getString("sdp")
-                            val sdp = SessionDescription(SessionDescription.Type.ANSWER, sdpStr)
-                            engine.setRemoteDescription(sdp, object : SdpObserverAdapter() {})
-                        }
-                        "ice" -> {
-                            val mid = decrypted.getString("mid")
-                            val mline = decrypted.getInt("mline")
-                            val cand = decrypted.getString("cand")
-                            if (cand.isNotEmpty()) {
-                                engine.addRemoteIceCandidate(IceCandidate(mid, mline, cand))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun applyOfferAndCreateAnswer(offerJson: JSONObject) {
-        val hm = handshakeManager ?: return
-
-        // Section 7.3: A repeated offer gets the same answer again
-        val existingAnswer = hm.getAnswerForOffer(offerJson)
-        if (existingAnswer != null) {
-            val ansB64 = CryptoUtils.toBase64Url(existingAnswer.toString().toByteArray(Charsets.UTF_8))
-            signalingClient?.sendRelay(ansB64)
-            return
-        }
-
-        val engine = webRtcEngine ?: return
-        val sdpStr = offerJson.getString("sdp")
-        val sdp = SessionDescription(SessionDescription.Type.OFFER, sdpStr)
-
-        callStateMachine.transitionTo(CallState.CONNECTING)
-        engine.setRemoteDescription(sdp, object : SdpObserverAdapter() {
-            override fun onSetSuccess() {
-                engine.createAnswer(object : SdpObserverAdapter() {
-                    override fun onCreateSuccess(desc: SessionDescription) {
-                        engine.setLocalDescription(desc, object : SdpObserverAdapter() {})
-                        val encAnswer = hm.createEncryptedAnswer(desc.description, sdpStr, iceGeneration)
-                        val ansB64 = CryptoUtils.toBase64Url(encAnswer.toString().toByteArray(Charsets.UTF_8))
-                        signalingClient?.sendRelay(ansB64)
-                    }
-                })
-            }
-        })
-    }
-
     // WebRtcEventListener implementation
     override fun onLocalDescriptionCreated(sdp: SessionDescription) {}
 
     override fun onLocalIceCandidateGathered(candidate: IceCandidate) {
-        val hm = handshakeManager ?: return
-        val encIce = hm.createEncryptedIceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp, iceGeneration)
-        val dataB64 = CryptoUtils.toBase64Url(encIce.toString().toByteArray(Charsets.UTF_8))
-        signalingClient?.sendRelay(dataB64)
+        sessionRouter?.sendIceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp)
     }
 
     override fun onIceGatheringCompleted() {
-        val hm = handshakeManager ?: return
-        // Section 2.1: An ice message with an empty cand marks the end of candidates
-        val endIce = hm.createEncryptedIceCandidate("", 0, "", iceGeneration)
-        val dataB64 = CryptoUtils.toBase64Url(endIce.toString().toByteArray(Charsets.UTF_8))
-        signalingClient?.sendRelay(dataB64)
+        sessionRouter?.sendEndOfCandidates()
     }
 
     override fun onP2PMediaConnected() {
@@ -641,6 +593,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             callStateMachine.transitionTo(CallState.RECONNECTING)
             // Trigger ICE restart: send reconnect and reconnect to daemon
             dataChannelController.sendReconnect()
+            sessionRouter?.startIceRestart()
             signalingClient?.connect()
         }
     }
@@ -694,16 +647,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     override fun onEncryptedMessageReceived(encJson: JSONObject) {
-        val hm = handshakeManager ?: return
-        val decrypted = hm.decryptPayload(encJson) ?: return
-        if (decrypted.optString("t") == "ice") {
-            val mid = decrypted.optString("mid", "")
-            val mline = decrypted.optInt("mline", 0)
-            val cand = decrypted.optString("cand", "")
-            if (cand.isNotEmpty()) {
-                webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, cand))
-            }
-        }
+        sessionRouter?.onRelayMessageReceived(encJson)
     }
 
     override fun onKeyframeRequested() {
@@ -847,10 +791,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine = null
         signalingClient?.disconnect()
         signalingClient = null
-        handshakeResender?.stop()
-        handshakeResender = null
-        handshakeManager?.eraseSession()
-        handshakeManager = null
+        sessionRouter?.reset()
+        sessionRouter = null
 
         if (showEnded) {
             callStateMachine.transitionTo(CallState.CALL_ENDED)

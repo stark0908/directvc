@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -74,6 +75,22 @@ func TestHelperProcess(t *testing.T) {
 		if cmd == "systemctl" {
 			os.Exit(0)
 		}
+	case "service_stop_fail":
+		if cmd == "tailscale" {
+			os.Exit(0)
+		}
+		if cmd == "systemctl" {
+			for _, a := range args {
+				if a == "stop" {
+					fmt.Fprintln(os.Stderr, "failed to stop directvc.service: Permission denied")
+					os.Exit(1)
+				}
+				if a == "is-active" {
+					os.Exit(0)
+				}
+			}
+			os.Exit(0)
+		}
 	}
 }
 
@@ -109,8 +126,16 @@ func TestTailscaleStoppedExitsWithError(t *testing.T) {
 
 func TestRunUpFunnelFailureNamesStep(t *testing.T) {
 	origExec := execCommand
-	defer func() { execCommand = origExec }()
+	origListen := checkDaemonListening
+	origInhibit := checkSleepInhibitorHeld
+	defer func() {
+		execCommand = origExec
+		checkDaemonListening = origListen
+		checkSleepInhibitorHeld = origInhibit
+	}()
 	execCommand = mockExec("funnel_up_fail")
+	checkDaemonListening = func() error { return nil }
+	checkSleepInhibitorHeld = func() error { return nil }
 
 	tmpDir := t.TempDir()
 	storage, err := NewStorage(tmpDir, tmpDir)
@@ -181,5 +206,85 @@ func TestRunDownFunnelFailureNamesStep(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "step 'stop Tailscale Funnel'") {
 		t.Errorf("expected error to name failed step 'stop Tailscale Funnel', got: %v", err)
+	}
+}
+
+func TestRunUpDaemonListeningFailureNamesStep(t *testing.T) {
+	origExec := execCommand
+	origListen := checkDaemonListening
+	origInhibit := checkSleepInhibitorHeld
+	defer func() {
+		execCommand = origExec
+		checkDaemonListening = origListen
+		checkSleepInhibitorHeld = origInhibit
+	}()
+	execCommand = mockExec("all_success")
+	checkDaemonListening = func() error {
+		return errors.New("daemon port 8787 unreachable on 127.0.0.1")
+	}
+	checkSleepInhibitorHeld = func() error { return nil }
+
+	tmpDir := t.TempDir()
+	storage, err := NewStorage(tmpDir, tmpDir)
+	if err != nil {
+		t.Fatalf("NewStorage failed: %v", err)
+	}
+
+	err = runUp(storage)
+	if err == nil {
+		t.Fatalf("expected runUp to fail when daemon is not listening, got nil")
+	}
+	if !strings.Contains(err.Error(), "step 'confirm daemon listening'") {
+		t.Errorf("expected error to name failed step 'confirm daemon listening', got: %v", err)
+	}
+}
+
+func TestRunUpSleepInhibitorFailureNamesStep(t *testing.T) {
+	origExec := execCommand
+	origListen := checkDaemonListening
+	origInhibit := checkSleepInhibitorHeld
+	defer func() {
+		execCommand = origExec
+		checkDaemonListening = origListen
+		checkSleepInhibitorHeld = origInhibit
+	}()
+	execCommand = mockExec("all_success")
+	checkDaemonListening = func() error { return nil }
+	checkSleepInhibitorHeld = func() error {
+		return errors.New("sleep inhibitor not held by DirectVC (check systemd-inhibit permissions)")
+	}
+
+	tmpDir := t.TempDir()
+	storage, err := NewStorage(tmpDir, tmpDir)
+	if err != nil {
+		t.Fatalf("NewStorage failed: %v", err)
+	}
+
+	err = runUp(storage)
+	if err == nil {
+		t.Fatalf("expected runUp to fail when sleep inhibitor is not active, got nil")
+	}
+	if !strings.Contains(err.Error(), "step 'confirm sleep inhibitor active'") {
+		t.Errorf("expected error to name failed step 'confirm sleep inhibitor active', got: %v", err)
+	}
+}
+
+func TestRunDownServiceStopFailureNamesStep(t *testing.T) {
+	origExec := execCommand
+	defer func() { execCommand = origExec }()
+	execCommand = mockExec("service_stop_fail")
+
+	tmpDir := t.TempDir()
+	storage, err := NewStorage(tmpDir, tmpDir)
+	if err != nil {
+		t.Fatalf("NewStorage failed: %v", err)
+	}
+
+	err = runDown(storage)
+	if err == nil {
+		t.Fatalf("expected runDown to fail when service stop fails, got nil")
+	}
+	if !strings.Contains(err.Error(), "step 'stop systemd service directvc.service'") {
+		t.Errorf("expected error to name failed step 'stop systemd service directvc.service', got: %v", err)
 	}
 }

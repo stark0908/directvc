@@ -152,6 +152,7 @@ class CallEngineTest {
             override fun onVideoPausedStateChanged(isVideoPaused: Boolean) { videoPausedState = isVideoPaused }
             override fun onReconnectRequested() { reconnectReceived = true }
             override fun onEncryptedMessageReceived(encJson: JSONObject) {}
+            override fun onKeyframeRequested() {}
         }
 
         // Verify JSON message schema
