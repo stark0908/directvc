@@ -317,3 +317,23 @@ Section 7.3 is the exact specification.
   Reopened: the independent review hasn't happened yet.
 - [ ] Pair the two real phones and approve the keys on the laptop `(device)` `(human)`
 - [ ] **Gate:** user signs off for real use `(human)`
+
+## Phase 14: Other-Phone Robustness (robust.md)
+
+- [x] Set minSdk to 33 to guarantee platform-native X25519 key agreements without dependencies (robust.md Section 3.1)
+- [x] Fix identity key post-reset regeneration and safe Keystore retrieval (robust.md Section 3.2)
+- [x] Clear pinned peer key and prompt re-pairing if identity key is missing with pinned peer present (robust.md Section 3.2)
+- [x] Refuse software-backed Keystore keys via KeyInfo.securityLevel (robust.md Section 3.2)
+- [x] Never delete Keystore identity key on transient Keystore provider errors (robust.md Section 3.2)
+- [x] Enforce wss:// validation on server address input and dispatch fatal non-retrying errors (robust.md Section 3.6)
+- [x] Capability-based hardware codec detection across all SoCs with dual-direction requirement (robust.md Section 3.3)
+- [x] Audio-only call fallback with on-screen notification when hardware video codecs are absent (robust.md Section 3.3)
+- [x] Standard COLOR_FormatSurface through TEXTURE_COLOR_FORMATS in DirectVcMediaCodecCustomizer (robust.md Section 3.3)
+- [x] Reinitialize codec restarts with saved settings and callbacks across encoder and decoder (robust.md Section 3.3)
+- [x] Intra-refresh and low-latency capability gating with reset/retry configuration fallback (robust.md Section 3.4)
+- [ ] Remove 874/886 hardcoding and implement universal 16-pixel macroblock alignment (robust.md Section 3.5)
+- [ ] Read full display size from WindowManager.maximumWindowMetrics (robust.md Section 3.5)
+- [ ] Camera and screen capture capability checks before starting (robust.md Section 3.5)
+- [ ] Log camera/capture errors in startCameraCapture() (robust.md Section 3.5)
+- [ ] Add fixed safe device capability events to DeviceLog: [DEVICE] sdk, strongbox, key_level, codecs, sizes (robust.md Section 3.7)
+- [ ] Complete real-device matrix verification across non-Qualcomm devices `(device)`

@@ -11,6 +11,7 @@ interface AppStorage {
     fun setPairingLocked(locked: Boolean)
     fun getServerUrl(): String
     fun setServerUrl(url: String)
+    fun clearPinnedPeer()
     fun clearAll()
 }
 
@@ -59,6 +60,13 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         prefs.edit().putString(KEY_SERVER_URL, url).apply()
     }
 
+    override fun clearPinnedPeer() {
+        prefs.edit()
+            .remove(KEY_PINNED_PEER)
+            .putBoolean(KEY_PAIRING_LOCKED, false)
+            .apply()
+    }
+
     override fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -79,6 +87,10 @@ class InMemoryAppStorage(
     override fun setPairingLocked(locked: Boolean) { this.locked = locked }
     override fun getServerUrl(): String = serverUrl
     override fun setServerUrl(url: String) { serverUrl = url }
+    override fun clearPinnedPeer() {
+        pinnedKey = null
+        locked = false
+    }
     override fun clearAll() {
         pinnedKey = null
         locked = false

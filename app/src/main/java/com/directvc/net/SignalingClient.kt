@@ -24,6 +24,7 @@ interface SignalingListener {
     fun onPairDone()
     fun onPairFailed(reason: String)
     fun onRelayMessageReceived(dataBase64: String)
+    fun onInvalidServerAddress(error: String) {}
 }
 
 class SignalingClient(
@@ -109,9 +110,19 @@ class SignalingClient(
         }
         isClosed = false
         cancelRetry()
+        if (!ServerAddress.isValid(serverUrl)) {
+            socketState = SocketState.DISCONNECTED
+            postToListener { listener.onInvalidServerAddress("Invalid server address. Must be a valid wss:// URL.") }
+            return
+        }
         socketState = SocketState.CONNECTING
-        val request = Request.Builder().url(serverUrl).build()
-        webSocket = webSocketFactory?.invoke(request, wsListener) ?: httpClient.newWebSocket(request, wsListener)
+        try {
+            val request = Request.Builder().url(serverUrl).build()
+            webSocket = webSocketFactory?.invoke(request, wsListener) ?: httpClient.newWebSocket(request, wsListener)
+        } catch (t: Throwable) {
+            socketState = SocketState.DISCONNECTED
+            postToListener { listener.onInvalidServerAddress("Invalid server address: ${t.javaClass.simpleName}") }
+        }
     }
 
     fun disconnect() {

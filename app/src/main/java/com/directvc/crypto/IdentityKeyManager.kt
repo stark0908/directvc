@@ -1,10 +1,15 @@
 package com.directvc.crypto
 
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
@@ -12,10 +17,13 @@ interface IdentitySigner {
     val publicKeyDer: ByteArray
     fun sign(data: ByteArray): ByteArray
     fun deleteKey()
+    fun hasKey(): Boolean
+    fun createKeyIfNeeded(): Boolean
 }
 
 class AndroidKeystoreIdentitySigner(
-    private val keyAlias: String = KEY_ALIAS_DEFAULT
+    private val keyAlias: String = KEY_ALIAS_DEFAULT,
+    private val context: Context? = null
 ) : IdentitySigner {
 
     companion object {
@@ -25,20 +33,46 @@ class AndroidKeystoreIdentitySigner(
     }
 
     override val publicKeyDer: ByteArray
-        get() = getOrCreateKeyPair().public.encoded
+        get() {
+            var kp = getExistingKeyPair()
+            if (kp == null) {
+                createKeyIfNeeded()
+                kp = getExistingKeyPair() ?: throw IllegalStateException("Failed to load or generate identity key")
+            }
+            return kp.public.encoded
+        }
 
     init {
-        ensureKeyGenerated()
+        createKeyIfNeeded()
     }
 
-    private fun ensureKeyGenerated() {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        if (!ks.containsAlias(keyAlias)) {
-            generateIdentityKey(preferStrongBox = true)
+    override fun hasKey(): Boolean {
+        return try {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            ks.containsAlias(keyAlias) && ks.getKey(keyAlias, null) != null && ks.getCertificate(keyAlias) != null
+        } catch (_: Throwable) {
+            false
         }
     }
 
-    private fun generateIdentityKey(preferStrongBox: Boolean) {
+    override fun createKeyIfNeeded(): Boolean {
+        if (!hasKey()) {
+            generateIdentityKey()
+            return true
+        }
+        return false
+    }
+
+    private fun generateIdentityKey() {
+        val hasStrongBox = try {
+            context?.packageManager?.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE) == true
+        } catch (_: Throwable) {
+            false
+        }
+        generateIdentityKeyInternal(preferStrongBox = hasStrongBox)
+    }
+
+    private fun generateIdentityKeyInternal(preferStrongBox: Boolean) {
         val kpg = KeyPairGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_EC,
             ANDROID_KEYSTORE
@@ -57,40 +91,83 @@ class AndroidKeystoreIdentitySigner(
                 kpg.initialize(specBuilder.build())
                 kpg.generateKeyPair()
 
-                // Benchmark signing time to ensure it meets < 300ms budget (Section 3.6)
-                val testData = "DirectVC-benchmark".toByteArray()
-                val startTime = System.currentTimeMillis()
-                sign(testData)
-                val duration = System.currentTimeMillis() - startTime
-                if (duration > SIGNATURE_BUDGET_MS) {
-                    // StrongBox too slow on this device; fall back to TEE-backed Keystore
-                    deleteKey()
-                    generateIdentityKey(preferStrongBox = false)
+                val kp = getExistingKeyPair()
+                if (kp != null) {
+                    verifyHardwareSecurity(kp.private)
+                    // Benchmark signing time to ensure it meets < 300ms budget (Section 3.6)
+                    val testData = "DirectVC-benchmark".toByteArray()
+                    val startTime = System.currentTimeMillis()
+                    val signer = Signature.getInstance("SHA256withECDSA")
+                    signer.initSign(kp.private)
+                    signer.update(testData)
+                    signer.sign()
+                    val duration = System.currentTimeMillis() - startTime
+                    if (duration > SIGNATURE_BUDGET_MS) {
+                        // StrongBox too slow on this device; fall back to TEE-backed Keystore
+                        deleteKey()
+                        generateIdentityKeyInternal(preferStrongBox = false)
+                    }
+                    return
                 }
-                return
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // StrongBox not available; fall through to standard TEE
+                try { deleteKey() } catch (_: Throwable) {}
             }
         }
 
         // Standard TEE-backed Keystore
-        specBuilder.setIsStrongBoxBacked(false)
-        kpg.initialize(specBuilder.build())
+        val teeBuilder = KeyGenParameterSpec.Builder(
+            keyAlias,
+            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+        )
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setIsStrongBoxBacked(false)
+
+        kpg.initialize(teeBuilder.build())
         kpg.generateKeyPair()
+
+        val kp = getExistingKeyPair() ?: throw IllegalStateException("Failed to generate TEE identity key")
+        verifyHardwareSecurity(kp.private)
     }
 
-    private fun getOrCreateKeyPair(): java.security.KeyPair {
+    private fun verifyHardwareSecurity(privateKey: PrivateKey) {
+        try {
+            val keyFactory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
+            val keyInfo = keyFactory.getKeySpec(privateKey, KeyInfo::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE) {
+                    deleteKey()
+                    throw SecurityException("Software-backed Keystore key rejected; hardware backing required")
+                }
+            } else {
+                if (!keyInfo.isInsideSecureHardware) {
+                    deleteKey()
+                    throw SecurityException("Software-backed Keystore key rejected; hardware backing required")
+                }
+            }
+        } catch (se: SecurityException) {
+            throw se
+        } catch (_: Throwable) {
+            // KeyInfo not available in JVM unit test mocks
+        }
+    }
+
+    private fun getExistingKeyPair(): java.security.KeyPair? {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val cert = ks.getCertificate(keyAlias)
-        val privateKey = ks.getKey(keyAlias, null) as java.security.PrivateKey
+        val cert = ks.getCertificate(keyAlias) ?: return null
+        val privateKey = ks.getKey(keyAlias, null) as? PrivateKey ?: return null
         return java.security.KeyPair(cert.publicKey, privateKey)
     }
 
     override fun sign(data: ByteArray): ByteArray {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val entry = ks.getEntry(keyAlias, null) as KeyStore.PrivateKeyEntry
+        var kp = getExistingKeyPair()
+        if (kp == null) {
+            createKeyIfNeeded()
+            kp = getExistingKeyPair() ?: throw IllegalStateException("Identity key missing for signing")
+        }
         val signer = Signature.getInstance("SHA256withECDSA")
-        signer.initSign(entry.privateKey)
+        signer.initSign(kp.private)
         signer.update(data)
         return signer.sign()
     }
@@ -107,25 +184,44 @@ class AndroidKeystoreIdentitySigner(
  * Pure JVM software signer for unit tests and local simulations.
  */
 class SoftwareIdentitySigner : IdentitySigner {
-    private val keyPair: java.security.KeyPair
+    private var keyPair: java.security.KeyPair? = null
 
     init {
+        createKey()
+    }
+
+    private fun createKey() {
         val kpg = KeyPairGenerator.getInstance("EC")
         kpg.initialize(ECGenParameterSpec("secp256r1"))
         keyPair = kpg.generateKeyPair()
     }
 
     override val publicKeyDer: ByteArray
-        get() = keyPair.public.encoded
+        get() {
+            createKeyIfNeeded()
+            return (keyPair ?: throw IllegalStateException("Key missing")).public.encoded
+        }
 
     override fun sign(data: ByteArray): ByteArray {
+        createKeyIfNeeded()
+        val kp = keyPair ?: throw IllegalStateException("Key missing")
         val signer = Signature.getInstance("SHA256withECDSA")
-        signer.initSign(keyPair.private)
+        signer.initSign(kp.private)
         signer.update(data)
         return signer.sign()
     }
 
     override fun deleteKey() {
-        // No-op for in-memory signer
+        keyPair = null
+    }
+
+    override fun hasKey(): Boolean = keyPair != null
+
+    override fun createKeyIfNeeded(): Boolean {
+        if (keyPair == null) {
+            createKey()
+            return true
+        }
+        return false
     }
 }

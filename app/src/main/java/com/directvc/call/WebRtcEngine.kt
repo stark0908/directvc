@@ -50,6 +50,8 @@ interface WebRtcEventListener {
 
 interface IWebRtcEngine {
     val isClosed: Boolean
+    val isVideoSupported: Boolean
+        get() = true
     val dataChannel: DataChannel?
     fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
     fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean = false)
@@ -110,6 +112,15 @@ class WebRtcEngine(
     var isDisconnectedFromDaemon = false
         private set
 
+    val encoderFactory: CustomHardwareVideoEncoderFactory by lazy {
+        CustomHardwareVideoEncoderFactory(eglBase.eglBaseContext, codecErrorHandler)
+    }
+    val decoderFactory: CustomHardwareVideoDecoderFactory by lazy {
+        CustomHardwareVideoDecoderFactory(eglBase.eglBaseContext, codecErrorHandler)
+    }
+    override val isVideoSupported: Boolean
+        get() = encoderFactory.supportedCodecs.isNotEmpty()
+
     init {
         initializePeerConnectionFactory()
     }
@@ -119,15 +130,6 @@ class WebRtcEngine(
             .setEnableInternalTracer(false)
             .createInitializationOptions()
         PeerConnectionFactory.initialize(options)
-
-        val encoderFactory = CustomHardwareVideoEncoderFactory(
-            eglBase.eglBaseContext,
-            codecErrorHandler
-        )
-        val decoderFactory = CustomHardwareVideoDecoderFactory(
-            eglBase.eglBaseContext,
-            codecErrorHandler
-        )
 
         val pcfOptions = PeerConnectionFactory.Options().apply {
             disableNetworkMonitor = false
@@ -289,21 +291,24 @@ class WebRtcEngine(
         localAudioTrack = audioTrack
         pc.addTrack(audioTrack, listOf("directvc_stream"))
 
-        // Video setup: Camera feed (1080p at 24-30 fps, Section 4.3)
-        videoSource = f.createVideoSource(false)
-        val videoTrack = f.createVideoTrack("directvc_video", videoSource)
-        videoTrack.setEnabled(true)
-        localVideoTrack = videoTrack
-        pc.addTrack(videoTrack, listOf("directvc_stream"))
+        // Section 3.3: If hardware video is available, set up camera track; otherwise stay audio only
+        if (isVideoSupported) {
+            // Video setup: Camera feed (1080p at 24-30 fps, Section 4.3)
+            videoSource = f.createVideoSource(false)
+            val videoTrack = f.createVideoTrack("directvc_video", videoSource)
+            videoTrack.setEnabled(true)
+            localVideoTrack = videoTrack
+            pc.addTrack(videoTrack, listOf("directvc_stream"))
+
+            // Apply video bitrate bounds, starting bitrate, and degradation preference (Section 4.3)
+            configureVideoSenderParameters(pc, startingBitrateBps)
+
+            // Start camera capture using zero-copy SurfaceTexture
+            startCameraCapture()
+        }
 
         // Apply Opus audio bitrate (32 kbps CBR) and priority protection
         configureAudioSenderParameters(pc)
-
-        // Apply video bitrate bounds, starting bitrate, and degradation preference (Section 4.3)
-        configureVideoSenderParameters(pc, startingBitrateBps)
-
-        // Start camera capture using zero-copy SurfaceTexture
-        startCameraCapture()
     }
 
     private fun configureAudioSenderParameters(pc: PeerConnection) {

@@ -92,16 +92,16 @@ systemd-inhibit --list | grep -i directvc
 ## Step 4: Check the HEVC Hardware
 
 ```bash
-adb shell dumpsys media.player | grep -iE "c2\.qti\.(hevc|avc)"
+adb shell dumpsys media.player | grep -iE "c2\.[a-z0-9]+\.(hevc|avc)|omx\.[a-z0-9]+\.video\.(encoder|decoder)\.(hevc|avc)"
 ```
 
 If that shows nothing, run:
 
 ```bash
-adb shell cat /vendor/etc/media_codecs*.xml | grep -i "c2.qti.hevc"
+adb shell cat /vendor/etc/media_codecs*.xml | grep -iE "(c2|omx)\.[a-z0-9]+\.(video\.)?(encoder|decoder)?\.?hevc"
 ```
 
-**Pass:** you see `c2.qti.hevc.encoder` and `c2.qti.hevc.decoder`.
+**Pass:** you see a hardware HEVC encoder and decoder (e.g. `c2.qti.hevc.encoder` on Qualcomm, `c2.sec.hevc.encoder` on Exynos, or `c2.google.hevc.encoder` on Tensor).
 
 This only proves the phone has the hardware. It doesn't prove WebRTC can use it.
 

@@ -143,3 +143,28 @@ This document records technical and design decisions made during the implementat
 ### 27. Local Device Log
 * **Decision:** Debug and release builds keep a local diagnostic log: two rotating 1 MB files, 7-day retention, fixed safe events only, and sharing only through a user action. Debug builds also use `adb logcat` and an on-screen status line.
 * **Rationale:** The app previously logged nothing, so failures on either phone could not be diagnosed. The owner chose to keep the log in release builds. It stays local, and the size and age limits stop it becoming call history.
+
+### 28. Platform Native X25519 Support and minSdk 33
+* **Decision:** Set `minSdk` to 33 in `app/build.gradle`.
+* **Rationale:** `SessionCrypto` uses platform-provided `X25519` key agreement (`KeyAgreement.getInstance("XDH")`). Android officially added native platform provider support for X25519 in API 33 (Android 13). Rather than bundling heavy third-party crypto dependencies (like BouncyCastle), raising `minSdk` to 33 preserves the zero-bloat rule while guaranteeing platform crypto availability across all supported devices.
+
+### 29. Hardware-Backed Identity Key Lifecycle and Post-Reset Recovery
+* **Decision:** Resolved Keystore identity key lifecycle, StrongBox fallback, and post-reset regeneration:
+  1. **Post-Reset Key Availability:** `executeReset()` and `IdentitySigner.publicKeyDer` lazily regenerate an identity key if missing, fixing the crash when attempting to pair again without restarting the app.
+  2. **Safe Key Retrieval:** Replaced `ks.getEntry()` forced casts with `ks.getKey()` and `ks.getCertificate()`.
+  3. **Missing Key Handling:** If an identity key is missing while a pinned peer exists, storage clears the pin and prompts "Pair again". If no pinned peer exists, a new key is generated.
+  4. **Keystore Error Preservation:** Transient Keystore provider errors display an error message and allow retry; the key is never deleted on error.
+  5. **Hardware Security Enforcement:** Keys must be hardware-backed; software-backed keys (`KeyInfo.securityLevel == SECURITY_LEVEL_SOFTWARE`) are strictly rejected.
+* **Rationale:** Adheres to Section 3.1 and 3.6 for immutable hardware key pinning while preventing lifecycle crashes across varied OEM Keystore implementations.
+
+### 30. Strict wss:// Address Validation and Fatal Error Dispatch
+* **Decision:** Enforced `wss://` scheme validation across `startPairingFlow()`, `startCallFlow()`, and `SignalingClient.connect()`.
+* **Rationale:** DirectVC disables cleartext traffic (`usesCleartextTraffic="false"`). Allowing `ws://` was misleading. Malformed or invalid URLs dispatch `onInvalidServerAddress()` to immediately show an error dialog without invoking `handleConnectionFailed()` or triggering infinite reconnection loops.
+
+### 31. Vendor-Agnostic Capability-Driven Codec Selection and Safe Re-Initialization
+* **Decision:** Replaced vendor-specific string filtering (`qti`/`qcom`) with Android `isHardwareAccelerated` capability queries:
+  1. **Dual-Direction Codec Rule:** H.265 and H.264 are offered if and only if the phone possesses both a hardware encoder and a hardware decoder for that codec. If neither is available, the call operates in audio-only mode.
+  2. **Standard Surface Color Format:** Used `MediaCodecUtils.selectColorFormat(TEXTURE_COLOR_FORMATS)` (selecting `COLOR_FormatSurface`) instead of Qualcomm proprietary constants.
+  3. **Safe Feature Checking & Reset Retry:** `FEATURE_IntraRefresh` and `FEATURE_LowLatency` are set only if supported by the VPU. If `codec.configure()` fails, the codec is reset and retried without optional parameters.
+  4. **Encoder/Decoder Restart Re-initialization:** When an encoder or decoder crashes, it restarts through the custom factory and immediately calls `initEncode`/`initDecode` with saved settings and callbacks.
+* **Rationale:** Satisfies Section 4.2 and robust.md Phase 2 requirements, ensuring reliable operation across Qualcomm, Samsung Exynos, Google Tensor, and MediaTek SoCs while preventing black screens and software fallback.

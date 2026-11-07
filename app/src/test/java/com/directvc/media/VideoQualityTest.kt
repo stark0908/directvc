@@ -55,7 +55,9 @@ class VideoQualityTest {
 
     @Test
     fun testHardwareCodecPrioritizationAndSoftwareExclusion() {
-        val encoderFactory = CustomHardwareVideoEncoderFactory(null, null)
+        val encoderFactory = CustomHardwareVideoEncoderFactory(null, null) {
+            CodecUtils.SupportedHardwareCodecs(true, true, "c2.qti.hevc.encoder", "c2.qti.hevc.decoder", "c2.qti.avc.encoder", "c2.qti.avc.decoder")
+        }
         val supportedCodecs = encoderFactory.supportedCodecs
 
         // H.265 must be first

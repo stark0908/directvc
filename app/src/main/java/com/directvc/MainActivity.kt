@@ -176,7 +176,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         setContentView(R.layout.activity_main)
 
         storage = SharedPreferencesAppStorage(this)
-        identitySigner = AndroidKeystoreIdentitySigner()
+        identitySigner = AndroidKeystoreIdentitySigner(context = this)
         pairingManager = PairingManager(identitySigner, storage)
         callStateMachine = CallStateMachine(this)
         audioRouter = AudioRouter(this, this)
@@ -298,15 +298,70 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         etServerUrl.setText(storage.getServerUrl())
     }
 
-    private fun startPairingFlow() {
-        val serverUrl = etServerUrl.text.toString().trim()
-        if (serverUrl.isNotEmpty()) {
-            storage.setServerUrl(serverUrl)
+    private fun ensureIdentityKeyOrHandleMissing(): Boolean {
+        val hasPinnedPeer = storage.getPinnedPeerKey() != null
+        val hasKey = try {
+            identitySigner.hasKey()
+        } catch (t: Throwable) {
+            showErrorState(
+                "Keystore Error",
+                "Secure hardware Keystore reported an error. Please retry.",
+                "Retry"
+            ) {
+                ensureIdentityKeyOrHandleMissing()
+            }
+            return false
         }
+
+        if (!hasKey) {
+            if (hasPinnedPeer) {
+                // Key missing but pinned peer exists: clear the pin and show "Pair again"
+                storage.clearPinnedPeer()
+                showErrorState(
+                    "Identity Key Missing",
+                    "Device identity key is missing from secure hardware. Pinned pairing has been cleared. Please pair again.",
+                    "Pair Again"
+                ) {
+                    showPairingUi()
+                }
+                return false
+            } else {
+                // Key missing and no pinned peer: create a key
+                try {
+                    identitySigner.createKeyIfNeeded()
+                } catch (se: SecurityException) {
+                    showErrorState("Security Rejection", se.message ?: "Software keys rejected", "Close") { finish() }
+                    return false
+                } catch (t: Throwable) {
+                    showErrorState("Keystore Error", "Failed to generate identity key: ${t.javaClass.simpleName}", "Retry") {
+                        ensureIdentityKeyOrHandleMissing()
+                    }
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun startPairingFlow() {
+        if (!ensureIdentityKeyOrHandleMissing()) return
+        val inputUrl = etServerUrl.text.toString().trim()
+        val effectiveUrl = if (inputUrl.isNotEmpty()) inputUrl else storage.getServerUrl()
+        if (!com.directvc.net.ServerAddress.isValid(effectiveUrl)) {
+            showErrorState(
+                "Invalid Address",
+                "Enter a wss:// server address (e.g. wss://<laptop>.ts.net/ws).",
+                "Back"
+            ) {
+                showPairingUi()
+            }
+            return
+        }
+        storage.setServerUrl(effectiveUrl)
 
         signalingClient?.disconnect()
         signalingClient = SignalingClient(
-            storage.getServerUrl(),
+            effectiveUrl,
             identitySigner,
             mode = "pair",
             listener = this
@@ -362,6 +417,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     fun executeReset() {
         com.directvc.log.DeviceLog.reset()
         pairingManager.resetIdentityAndPairing()
+        // Create fresh identity key for the next pairing session (fixes reset crash)
+        identitySigner.createKeyIfNeeded()
         showPairingUi()
     }
 
@@ -370,13 +427,25 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (::recoveryCoordinator.isInitialized) {
             recoveryCoordinator.pendingRecoveryPayloads.clear()
         }
+        if (!ensureIdentityKeyOrHandleMissing()) return
         val serverUrl = storage.getServerUrl()
-        if (serverUrl.isEmpty()) {
+        if (!com.directvc.net.ServerAddress.isValid(serverUrl)) {
+            showPairingUi()
+            showErrorState(
+                "Invalid Address",
+                "Enter a wss:// server address.",
+                "Back"
+            ) {
+                showPairingUi()
+            }
+            return
+        }
+        val pinnedKey = storage.getPinnedPeerKey()
+        if (pinnedKey == null) {
             showPairingUi()
             return
         }
         callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER)
-        val pinnedKey = storage.getPinnedPeerKey() ?: return
 
         setupSessionRouter(pinnedKey)
         signalingClient?.disconnect()
@@ -592,6 +661,18 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onServerUnreachable(error: String) {
         if (callStateMachine.currentState != CallState.CONNECTED) {
             callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER, error)
+        }
+    }
+
+    override fun onInvalidServerAddress(error: String) {
+        runOnUiThread {
+            showErrorState(
+                "Invalid Address",
+                error,
+                "Back"
+            ) {
+                showPairingUi()
+            }
         }
     }
 
@@ -998,10 +1079,30 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun showActiveCall() {
-        waitingLayout.visibility = View.GONE
-        controlsLayout.visibility = View.VISIBLE
-        remoteVideoView.visibility = View.VISIBLE
-        localVideoView.visibility = View.VISIBLE
+        val isVideo = webRtcEngine?.isVideoSupported != false
+        if (isVideo) {
+            waitingLayout.visibility = View.GONE
+            controlsLayout.visibility = View.VISIBLE
+            remoteVideoView.visibility = View.VISIBLE
+            localVideoView.visibility = View.VISIBLE
+            btnCamera.visibility = View.VISIBLE
+            btnSwitchCamera.visibility = View.VISIBLE
+            btnScreenShare.visibility = View.VISIBLE
+        } else {
+            remoteVideoView.visibility = View.GONE
+            localVideoView.visibility = View.GONE
+            btnCamera.visibility = View.GONE
+            btnSwitchCamera.visibility = View.GONE
+            btnScreenShare.visibility = View.GONE
+            controlsLayout.visibility = View.VISIBLE
+            waitingLayout.visibility = View.VISIBLE
+            pairingContainer.visibility = View.GONE
+            btnAction.visibility = View.GONE
+            tvStatus.text = "Connected (Audio Only)"
+            tvSubstatus.text = "Video isn't supported on this phone"
+            tvSubstatus.visibility = View.VISIBLE
+            com.directvc.log.DeviceLog.logStateChange("CONNECTED", "AUDIO_ONLY", "Video isn't supported on this phone")
+        }
         btnShareLogs.visibility = View.GONE
     }
 

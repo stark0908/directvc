@@ -15,8 +15,10 @@ import java.util.Map;
  * DirectVC MediaCodec Customizer.
  * Provides custom MediaCodecWrapper configuring:
  * - KEY_PRIORITY = 0 (Realtime) on encoder (Section 4.3)
- * - KEY_INTRA_REFRESH_PERIOD where supported (Section 4.3)
- * - KEY_PRIORITY = 0 and KEY_LOW_LATENCY = 1 on decoder (Section 4.3)
+ * - KEY_INTRA_REFRESH_PERIOD only where supported (Section 3.4)
+ * - KEY_PRIORITY = 0 and KEY_LOW_LATENCY = 1 only where supported on decoder (Section 3.4)
+ * - Reset and retry on configure rejection without optional keys (Section 3.4)
+ * - TEXTURE_COLOR_FORMATS surface format selection (Section 3.3)
  */
 public class DirectVcMediaCodecCustomizer {
 
@@ -45,29 +47,63 @@ public class DirectVcMediaCodecCustomizer {
 
         @Override
         public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
-            if (isEncoder) {
-                // Section 4.3: KEY_PRIORITY = 0 (Realtime)
-                try {
-                    format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-                } catch (Throwable ignored) {}
+            MediaCodecInfo codecInfo = null;
+            try {
+                codecInfo = codec.getCodecInfo();
+            } catch (Throwable ignored) {}
 
-                // Section 4.3: Intra-refresh where supported, avoiding periodic pulsing
+            String mime = format.getString(MediaFormat.KEY_MIME);
+            MediaCodecInfo.CodecCapabilities caps = null;
+            if (codecInfo != null && mime != null) {
+                try {
+                    caps = codecInfo.getCapabilitiesForType(mime);
+                } catch (Throwable ignored) {}
+            }
+
+            boolean canIntraRefresh = isEncoder && caps != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_IntraRefresh);
+
+            boolean canLowLatency = !isEncoder && caps != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency);
+
+            // Baseline priority
+            try {
+                format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            } catch (Throwable ignored) {}
+
+            if (canIntraRefresh) {
                 try {
                     format.setInteger(MediaFormat.KEY_INTRA_REFRESH_PERIOD, 30);
                 } catch (Throwable ignored) {}
-            } else {
-                // Section 4.3: KEY_PRIORITY = 0 and KEY_LOW_LATENCY = 1 on decoder
-                try {
-                    format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-                } catch (Throwable ignored) {}
+            }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    try {
-                        format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
-                    } catch (Throwable ignored) {}
+            if (canLowLatency) {
+                try {
+                    format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                } catch (Throwable ignored) {}
+            }
+
+            try {
+                codec.configure(format, surface, crypto, flags);
+            } catch (Throwable configureError) {
+                // Section 3.4: Reset codec, remove optional settings, and retry configuration once
+                try {
+                    codec.reset();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        format.removeKey(MediaFormat.KEY_INTRA_REFRESH_PERIOD);
+                        format.removeKey(MediaFormat.KEY_LOW_LATENCY);
+                        format.removeKey(MediaFormat.KEY_PRIORITY);
+                    }
+                    codec.configure(format, surface, crypto, flags);
+                } catch (Throwable retryError) {
+                    if (configureError instanceof RuntimeException) {
+                        throw (RuntimeException) configureError;
+                    }
+                    throw new RuntimeException("MediaCodec configure failed", configureError);
                 }
             }
-            codec.configure(format, surface, crypto, flags);
         }
 
         @Override
@@ -116,9 +152,24 @@ public class DirectVcMediaCodecCustomizer {
     ) {
         VideoCodecMimeType mimeType = VideoCodecMimeType.valueOf(mimeTypeName);
         MediaCodecWrapperFactory wrapperFactory = new DirectVcMediaCodecWrapperFactory(true);
-        Integer surfaceColorFormat = MediaCodecUtils.COLOR_QCOM_FORMATYUV420PackedSemiPlanar32m;
-        Integer yuvColorFormat = 21; // COLOR_FormatYUV420SemiPlanar
-        int keyFrameIntervalSec = 3600; // Periodic key frames disabled in favor of intra-refresh
+
+        MediaCodecInfo codecInfo = findCodecInfo(codecName);
+        MediaCodecInfo.CodecCapabilities capabilities = null;
+        if (codecInfo != null) {
+            try {
+                capabilities = codecInfo.getCapabilitiesForType(mimeType.mimeType());
+            } catch (Throwable ignored) {}
+        }
+
+        // Section 3.3: Use COLOR_FormatSurface through TEXTURE_COLOR_FORMATS
+        Integer surfaceColorFormat = capabilities != null
+            ? MediaCodecUtils.selectColorFormat(MediaCodecUtils.TEXTURE_COLOR_FORMATS, capabilities)
+            : null;
+        Integer yuvColorFormat = capabilities != null
+            ? MediaCodecUtils.selectColorFormat(MediaCodecUtils.ENCODER_COLOR_FORMATS, capabilities)
+            : 21; // COLOR_FormatYUV420SemiPlanar
+
+        int keyFrameIntervalSec = 3600; // Periodic key frames disabled in favor of on-demand recovery
         int forcedKeyFrameIntervalMs = 0;
         BitrateAdjuster bitrateAdjuster = new BaseBitrateAdjuster();
         EglBase14.Context egl14Context = (sharedContext instanceof EglBase14.Context) ? (EglBase14.Context) sharedContext : null;
@@ -152,5 +203,19 @@ public class DirectVcMediaCodecCustomizer {
             colorFormat,
             sharedContext
         );
+    }
+
+    private static MediaCodecInfo findCodecInfo(String name) {
+        if (name == null) return null;
+        try {
+            int numCodecs = android.media.MediaCodecList.getCodecCount();
+            for (int i = 0; i < numCodecs; i++) {
+                MediaCodecInfo info = android.media.MediaCodecList.getCodecInfoAt(i);
+                if (info != null && name.equalsIgnoreCase(info.getName())) {
+                    return info;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 }

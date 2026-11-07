@@ -1,70 +1,80 @@
 package com.directvc.media
 
 import org.webrtc.EglBase
-import org.webrtc.HardwareVideoDecoderFactory
+import org.webrtc.EncodedImage
 import org.webrtc.VideoCodecInfo
 import org.webrtc.VideoCodecStatus
 import org.webrtc.VideoDecoder
 import org.webrtc.VideoDecoderFactory
-import org.webrtc.EncodedImage
 
-class CustomHardwareVideoDecoderFactory(
+open class CustomHardwareVideoDecoderFactory(
     private val eglContext: EglBase.Context?,
-    private val codecErrorHandler: CodecErrorHandler? = null
+    private val codecErrorHandler: CodecErrorHandler? = null,
+    private val supportedCodecsSupplier: () -> CodecUtils.SupportedHardwareCodecs = { CodecUtils.getDeviceSupportedCodecs() }
 ) : VideoDecoderFactory {
 
-    private val hardwareDelegate = HardwareVideoDecoderFactory(eglContext)
+    val supportedHardware = supportedCodecsSupplier()
 
     override fun getSupportedCodecs(): Array<VideoCodecInfo> {
-        // Section 4.2 & 4.3: H.265 prioritized. Software video codecs strictly excluded.
-        return arrayOf(
-            VideoCodecInfo(0, CodecConstants.CODEC_NAME_H265, emptyMap()),
-            VideoCodecInfo(
-                0,
-                CodecConstants.CODEC_NAME_H264,
-                mapOf(
-                    "profile-level-id" to "42e01f",
-                    "level-asymmetry-allowed" to "1",
-                    "packetization-mode" to "1"
-                )
-            )
-        )
-    }
+        val supported = mutableListOf<VideoCodecInfo>()
 
-    override fun createDecoder(info: VideoCodecInfo): VideoDecoder? {
-        val name = info.name.uppercase()
-        // Prohibit software decoders
-        if (name != CodecConstants.CODEC_NAME_H265 &&
-            name != CodecConstants.CODEC_NAME_HEVC &&
-            name != CodecConstants.CODEC_NAME_H264) {
-            return null
+        // H.265 / HEVC hardware prioritized only if both encoder and decoder exist
+        if (supportedHardware.hasH265) {
+            supported.add(VideoCodecInfo(0, CodecConstants.CODEC_NAME_H265, emptyMap()))
         }
 
-        // Delegate to hardware decoder with custom DirectVC MediaCodec configuration
-        // (KEY_PRIORITY = 0, KEY_LOW_LATENCY = 1)
-        val mimeTypeName = if (name.contains("H265") || name.contains("HEVC")) "H265" else "H264"
-        val customDecoder = try {
-            val codecName = if (mimeTypeName == "H265") CodecConstants.QTI_HEVC_DECODER else CodecConstants.QTI_AVC_DECODER
-            org.webrtc.DirectVcMediaCodecCustomizer.createDecoder(codecName, mimeTypeName, 21, eglContext)
+        // Hardware H.264 fallback only if both encoder and decoder exist
+        if (supportedHardware.hasH264) {
+            val h264Params = mapOf(
+                "profile-level-id" to "42e01f",
+                "level-asymmetry-allowed" to "1",
+                "packetization-mode" to "1"
+            )
+            supported.add(VideoCodecInfo(0, CodecConstants.CODEC_NAME_H264, h264Params))
+        }
+
+        return supported.toTypedArray()
+    }
+
+    open fun createCustomDecoder(info: VideoCodecInfo): VideoDecoder? {
+        val name = info.name.uppercase()
+        val isH265 = name == CodecConstants.CODEC_NAME_H265 || name == CodecConstants.CODEC_NAME_HEVC
+        val isH264 = name == CodecConstants.CODEC_NAME_H264
+
+        // Strictly reject software decoders
+        if (!isH265 && !isH264) return null
+
+        val mimeTypeName = if (isH265) "H265" else "H264"
+        val realCodecName = (if (isH265) supportedHardware.h265DecoderName else supportedHardware.h264DecoderName)
+            ?: return null
+
+        return try {
+            org.webrtc.DirectVcMediaCodecCustomizer.createDecoder(realCodecName, mimeTypeName, 21, eglContext)
         } catch (t: Throwable) {
             com.directvc.log.DeviceLog.logError("VideoDecoderFactory", t.javaClass.simpleName)
             null
         }
-
-        val decoder = customDecoder ?: hardwareDelegate.createDecoder(info) ?: return null
-        return ResilientVideoDecoder(decoder, info, this, codecErrorHandler)
     }
 
-    private class ResilientVideoDecoder(
-        private var delegate: VideoDecoder,
+    override fun createDecoder(info: VideoCodecInfo): VideoDecoder? {
+        val customDecoder = createCustomDecoder(info) ?: return null
+        return ResilientVideoDecoder(customDecoder, info, this, codecErrorHandler)
+    }
+
+    internal class ResilientVideoDecoder(
+        internal var delegate: VideoDecoder,
         private val info: VideoCodecInfo,
         private val factory: CustomHardwareVideoDecoderFactory,
         private val errorHandler: CodecErrorHandler?
     ) : VideoDecoder {
 
-        private var hasReinitialized = false
+        internal var hasReinitialized = false
+        internal var lastSettings: VideoDecoder.Settings? = null
+        internal var lastCallback: VideoDecoder.Callback? = null
 
         override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus {
+            lastSettings = settings
+            lastCallback = callback
             return delegate.initDecode(settings, callback)
         }
 
@@ -77,12 +87,17 @@ class CustomHardwareVideoDecoderFactory(
             if (status != VideoCodecStatus.OK && status != VideoCodecStatus.NO_OUTPUT) {
                 if (!hasReinitialized) {
                     hasReinitialized = true
-                    // Section 4.2 & 2.3: Reinitialize a failed hardware codec once
+                    // Section 3.3: Reinitialize through the same customized path with saved settings and callback
                     delegate.release()
-                    val newDecoder = factory.hardwareDelegate.createDecoder(info)
-                    if (newDecoder != null) {
-                        delegate = newDecoder
-                        return VideoCodecStatus.OK
+                    val newDecoder = factory.createCustomDecoder(info)
+                    val settings = lastSettings
+                    val callback = lastCallback
+                    if (newDecoder != null && settings != null && callback != null) {
+                        val initStatus = newDecoder.initDecode(settings, callback)
+                        if (initStatus == VideoCodecStatus.OK) {
+                            delegate = newDecoder
+                            return VideoCodecStatus.OK
+                        }
                     }
                 }
                 errorHandler?.onVideoDecoderFatalError(status)

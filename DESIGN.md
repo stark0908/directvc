@@ -285,13 +285,13 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 ```
 
 ### 4.2 WebRTC Custom Build & Codec Enforcement
-* **Target Architecture:** `arm64-v8a` only. 32-bit ARM, x86, and software video codecs (libvpx VP8/VP9, openh264, AV1 software) are stripped from the compilation build where practical. Removing libvpx may need patches; if so, it stays linked but unused.
+* **Target Architecture:** `arm64-v8a` only. Android 13+ (`minSdk 33`) to ensure platform-native `X25519` key agreement support without external dependencies. 32-bit ARM, x86, and software video codecs (libvpx VP8/VP9, openh264, AV1 software) are stripped from the compilation build where practical. Removing libvpx may need patches; if so, it stays linked but unused.
 * **Custom Build Only:** Production uses the custom WebRTC build, not a prebuilt library such as `stream-webrtc-android`.
 * **Repeatable Build:** The build script pins an exact WebRTC revision, works from a clean checkout, and stops if any patch fails to apply.
 * **H.265 Enablement:** H.265 support is explicitly enabled in the WebRTC build, and RTP packetization is verified on both phones before other work starts.
-* **Hardware Enforcement:** Implement a custom `CustomHardwareVideoEncoderFactory` verifying that `c2.qti.hevc.encoder` is explicitly prioritized and selected over any generic or software encoders.
-* **Fallback Strategy:** Hardware H.264 (`c2.qti.avc.encoder`) is retained solely as a fallback if H.265 initial end-to-end device testing fails. Software fallback is disabled.
-* **Codec Failure:** If the hardware codec fails during a call, the app reinitializes it once. If that fails, audio continues and the app shows a clear video error.
+* **Hardware Enforcement:** Implement a custom `CustomHardwareVideoEncoderFactory` and `CustomHardwareVideoDecoderFactory` querying `MediaCodecInfo.isHardwareAccelerated`. H.265 or H.264 is offered only if the device has both a hardware encoder and a hardware decoder for that codec. Software codecs are strictly excluded.
+* **Fallback Strategy:** If H.265 is supported on both devices, H.265 is used. If one device only supports hardware H.264, both fall back to hardware H.264. If a phone lacks hardware video codecs, the call operates in audio-only mode.
+* **Codec Failure & Restart:** If a hardware codec fails during a call, the app reinitializes it once through the customized path, calling `initEncode` or `initDecode` with saved settings and callbacks. If that fails, audio continues and the app shows a clear video error.
 
 ### 4.3 Resolution, Bitrate, and Framing
 

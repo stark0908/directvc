@@ -50,6 +50,7 @@ class TestSignalingListener : SignalingListener {
     var authFailedReason: String? = null
     var connectionReplacedCount = 0
     var serverUnreachableCount = 0
+    var invalidAddressError: String? = null
 
     override fun onConnectedToServer() { connectedCount++ }
     override fun onServerUnreachable(error: String) { serverUnreachableCount++ }
@@ -65,6 +66,7 @@ class TestSignalingListener : SignalingListener {
     override fun onPairDone() {}
     override fun onPairFailed(reason: String) {}
     override fun onRelayMessageReceived(dataBase64: String) {}
+    override fun onInvalidServerAddress(error: String) { invalidAddressError = error }
 }
 
 class SignalingClientTest {
@@ -181,5 +183,48 @@ class SignalingClientTest {
         // 4409 must trigger onConnectionReplaced and NEVER onAuthFailed ("Pair Again")
         assertEquals(1, listener.connectionReplacedCount)
         assertEquals("4409 must never trigger onAuthFailed", null, listener.authFailedCode)
+    }
+
+    @Test
+    fun testServerAddressValidationRejectsInvalidUrlsWithoutCrashOrRetry() {
+        val identity = SoftwareIdentitySigner()
+        val invalidUrls = listOf(
+            "",
+            "   ",
+            "plain-text-address",
+            "http://tesla.taild25de0.ts.net/ws",
+            "ws://tesla.taild25de0.ts.net/ws",
+            "wss://",
+            "wss://   ",
+            "wss:///ws"
+        )
+
+        for (invalid in invalidUrls) {
+            val listener = TestSignalingListener()
+            val client = SignalingClient(invalid, identity, "call", listener, postRunner = { it.run() })
+            client.webSocketFactory = { _, _ ->
+                org.junit.Assert.fail("WebSocket must not be created for invalid address: '$invalid'")
+                MockWebSocket()
+            }
+
+            // Must not throw exception
+            try {
+                client.connect()
+            } catch (t: Throwable) {
+                org.junit.Assert.fail("client.connect() threw an uncaught exception for '$invalid': ${t.message}")
+            }
+
+            assertEquals("Must stay DISCONNECTED", SignalingClient.SocketState.DISCONNECTED, client.socketState)
+            assertEquals("Must NOT call handleConnectionFailed/onServerUnreachable", 0, listener.serverUnreachableCount)
+            org.junit.Assert.assertNotNull("Must report invalid server address callback for '$invalid'", listener.invalidAddressError)
+        }
+
+        // Test valid wss address succeeds
+        val validListener = TestSignalingListener()
+        val validClient = SignalingClient("wss://tesla.taild25de0.ts.net/ws", identity, "call", validListener, postRunner = { it.run() })
+        validClient.webSocketFactory = { _, _ -> MockWebSocket() }
+        validClient.connect()
+        assertEquals(SignalingClient.SocketState.CONNECTING, validClient.socketState)
+        org.junit.Assert.assertNull(validListener.invalidAddressError)
     }
 }
