@@ -248,6 +248,19 @@ Security must not visibly slow the call:
 * **Media:** SRTP uses AES-256-GCM, which is hardware-accelerated on both chips.
 * **Review:** The pairing and handshake protocol must have an independent cryptographic review before production. Use vetted libraries and do not implement primitives.
 
+### 3.7 Device Log
+Debug and release builds keep a small local log, so problems on either phone can be diagnosed later. It is a diagnostic log, not call history or telemetry.
+
+* **Size:** Two rotating 1 MB files in app-private storage, so the total never exceeds 2 MB.
+* **Age:** Entries older than 7 days are deleted.
+* **Allowed Content:** Time, app version, call state changes and failure reasons, handshake step, connection and ICE state, negotiated cipher names, codec and `encoderImplementation`, a bitrate and frame-rate summary every 10 seconds during a call, and app crashes.
+* **Never Logged:** Keys, nonces, signatures, session data, SDP, ICE candidates, IP addresses, the server address, the pairing code, or any message contents.
+* **Fixed Events:** Log entries use fixed event names and checked values. Raw exception messages, SDP, and server data are never written directly.
+* **Performance:** Writing happens on a background thread and can never block or end a call. If the log cannot be written, the app continues.
+* **Sharing:** Nothing leaves the phone automatically. A Share Logs action on the Waiting and error screens uses Android's share menu, so it needs a user action.
+* **Protection:** The log is excluded from backups and deleted by Reset.
+* **Debug Builds:** These also write to `adb logcat` and show a short on-screen status line.
+
 ---
 
 ## 4. Hardware-Accelerated Video Pipeline

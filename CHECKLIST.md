@@ -275,6 +275,24 @@ Section 7.3 is the exact specification.
 - [ ] Tune the jitter buffer
 - [ ] Add Baseline Profiles
 
+## Device Log (Section 3.7)
+
+- [ ] Add one small logger, used by debug and release builds, with no new dependency
+- [ ] Rotate two 1 MB files in app-private storage, and test that the total never exceeds 2 MB
+- [ ] Delete entries older than 7 days
+- [ ] Write on a background thread, and test that a write failure can't affect a call
+- [ ] Log state changes, failure reasons, handshake steps, connection and ICE state, and app crashes
+- [ ] Log negotiated cipher names, and show a clear reason before ending a call for a rejected cipher
+- [ ] Read `encoderImplementation` and `decoderImplementation` from WebRTC stats, and log them with the codec
+- [ ] Log a bitrate and frame-rate summary every 10 seconds during a call
+- [ ] Log the error type in catch blocks that currently hide failures, where it helps diagnosis
+- [ ] Add a test that fails if forbidden data reaches the log: keys, nonces, signatures, SDP, ICE candidates, IP addresses, the server address or the pairing code
+- [ ] Add Share Logs on the Waiting and error screens, through Android's share menu
+- [ ] Exclude the log from backups, and delete it on Reset
+- [ ] Write to `adb logcat` and show an on-screen status line in debug builds only
+- [ ] Confirm a release build still writes the device log, with no `adb logcat` output from the app
+- [ ] Test Share Logs on both phones `(device)`
+
 ## Phase 12: Final Verification (Section 8)
 
 - [ ] Call setup under 2 seconds `(device)`
