@@ -610,7 +610,9 @@ class WebRtcEngine(
     private var lastStatsBytesReceived: Long = 0L
     private var lastStatsFramesSent: Long = 0L
     private var lastStatsFramesReceived: Long = 0L
-    private var hasLoggedCodecInfo = false
+    private var lastLoggedCodec: String? = null
+    private var lastLoggedEncoder: String? = null
+    private var lastLoggedDecoder: String? = null
 
     override fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)?) {
         peerConnection?.getStats { report ->
@@ -621,6 +623,8 @@ class WebRtcEngine(
             var bytesRecv = 0L
             var framesSent = 0L
             var framesRecv = 0L
+            var activeOutboundCodecId: String? = null
+            var activeInboundCodecId: String? = null
 
             for (stat in report.statsMap.values) {
                 if (stat.type == "outbound-rtp") {
@@ -628,6 +632,7 @@ class WebRtcEngine(
                     if (kind == "video") {
                         (stat.members["encoderImplementation"] as? String)?.let { encImpl = it }
                         (stat.members["framesEncoded"] as? Number)?.let { framesSent = it.toLong() }
+                        (stat.members["codecId"] as? String)?.let { activeOutboundCodecId = it }
                     }
                     (stat.members["bytesSent"] as? Number)?.let { bytesSent += it.toLong() }
                 } else if (stat.type == "inbound-rtp") {
@@ -635,23 +640,40 @@ class WebRtcEngine(
                     if (kind == "video") {
                         (stat.members["decoderImplementation"] as? String)?.let { decImpl = it }
                         (stat.members["framesDecoded"] as? Number)?.let { framesRecv = it.toLong() }
+                        (stat.members["codecId"] as? String)?.let { activeInboundCodecId = it }
                     }
                     (stat.members["bytesReceived"] as? Number)?.let { bytesRecv += it.toLong() }
-                } else if (stat.type == "codec") {
-                    val mime = stat.members["mimeType"] as? String
-                    if (mime != null && mime.contains("video", ignoreCase = true)) {
-                        codecName = mime
-                    }
                 }
             }
 
-            if (!hasLoggedCodecInfo && (encImpl != null || decImpl != null || codecName != null)) {
-                hasLoggedCodecInfo = true
-                com.directvc.log.DeviceLog.logCodecInfo(
-                    codec = codecName ?: "video/H265",
-                    encoder = encImpl,
-                    decoder = decImpl
-                )
+            // Requirement 2: Use codecId of active video outbound-rtp and inbound-rtp stats to find real codec.
+            // Remove "video/H265" fallback so unknown stays unknown.
+            val targetCodecId = activeOutboundCodecId ?: activeInboundCodecId
+            if (targetCodecId != null) {
+                val codecStat = report.statsMap[targetCodecId]
+                    ?: report.statsMap.values.find { it.id == targetCodecId && it.type == "codec" }
+                val mime = codecStat?.members?.get("mimeType") as? String
+                if (!mime.isNullOrBlank()) {
+                    codecName = mime
+                }
+            }
+
+            val currentCodec = codecName ?: "unknown"
+            val currentEnc = encImpl ?: "unknown"
+            val currentDec = decImpl ?: "unknown"
+
+            // Requirement 2: Log CODEC_INFO when a value first becomes available and whenever it changes, not only once.
+            if (currentCodec != "unknown" || currentEnc != "unknown" || currentDec != "unknown") {
+                if (currentCodec != lastLoggedCodec || currentEnc != lastLoggedEncoder || currentDec != lastLoggedDecoder) {
+                    lastLoggedCodec = currentCodec
+                    lastLoggedEncoder = currentEnc
+                    lastLoggedDecoder = currentDec
+                    com.directvc.log.DeviceLog.logCodecInfo(
+                        codec = currentCodec,
+                        encoder = currentEnc,
+                        decoder = currentDec
+                    )
+                }
             }
 
             val deltaBytesSent = if (lastStatsBytesSent > 0 && bytesSent >= lastStatsBytesSent) bytesSent - lastStatsBytesSent else 0L

@@ -40,6 +40,7 @@ object DeviceLog {
     const val EXPORT_DIAGNOSTICS_FILE = "directvc-diagnostics.txt"
 
     var logDir: File? = null
+    var appContext: Context? = null
     var isDebugBuild: Boolean = BuildConfig.DEBUG
     var onDebugStatusListener: ((String) -> Unit)? = null
 
@@ -66,10 +67,12 @@ object DeviceLog {
     private val LONG_HEX_OR_B64_PATTERN = Pattern.compile("\\b[A-Za-z0-9_-]{43,}\\b")
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         val dir = File(context.filesDir, "logs")
         if (!dir.exists()) {
             dir.mkdirs()
         }
+        deleteExportedDiagnostics(context)
         init(dir)
     }
 
@@ -82,6 +85,19 @@ object DeviceLog {
         executor.execute {
             try {
                 pruneOldEntries(System.currentTimeMillis() - MAX_AGE_MS)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Requirement 3: Deletes directvc-diagnostics.txt on Reset, when app starts, or when share finishes.
+     */
+    fun deleteExportedDiagnostics(context: Context? = null) {
+        val targetContext = context ?: appContext
+        val cacheLogsDir = targetContext?.let { File(it.cacheDir, "logs") }
+        if (cacheLogsDir != null) {
+            try {
+                File(cacheLogsDir, EXPORT_DIAGNOSTICS_FILE).delete()
             } catch (_: Throwable) {}
         }
     }
@@ -170,6 +186,15 @@ object DeviceLog {
 
         pruneFile(backupFile, cutoffMs)
         pruneFile(activeFile, cutoffMs)
+
+        // Requirement 3: Make sure exported diagnostics cannot outlive 7 days
+        val ctx = appContext
+        if (ctx != null) {
+            val exportFile = File(File(ctx.cacheDir, "logs"), EXPORT_DIAGNOSTICS_FILE)
+            if (exportFile.exists() && exportFile.lastModified() < cutoffMs) {
+                exportFile.delete()
+            }
+        }
     }
 
     private fun pruneFile(file: File, cutoffMs: Long) {
@@ -226,8 +251,27 @@ object DeviceLog {
         logEntry("APP_START", "version=$versionName code=$versionCode")
     }
 
-    fun logAppCrash(errorType: String) {
-        logEntry("APP_CRASH", "type=$errorType")
+    /**
+     * Requirement 5: Log error type plus top com.directvc class, method and line.
+     * Never log the exception message.
+     */
+    fun logAppCrash(throwable: Throwable) {
+        val errorType = throwable.javaClass.simpleName
+        val directVcElement = throwable.stackTrace.firstOrNull { element ->
+            element.className.startsWith("com.directvc")
+        } ?: throwable.stackTrace.firstOrNull()
+
+        val location = if (directVcElement != null) {
+            "class=${directVcElement.className} method=${directVcElement.methodName} line=${directVcElement.lineNumber}"
+        } else {
+            "class=unknown method=unknown line=0"
+        }
+
+        logEntry("APP_CRASH", "type=$errorType $location")
+    }
+
+    fun logAppCrash(errorType: String, className: String, methodName: String, line: Int) {
+        logEntry("APP_CRASH", "type=$errorType class=$className method=$methodName line=$line")
     }
 
     fun logStateChange(fromState: String, toState: String, reason: String?) {
@@ -264,9 +308,10 @@ object DeviceLog {
     }
 
     fun logCodecInfo(codec: String, encoder: String?, decoder: String?) {
-        val enc = encoder ?: "unknown"
-        val dec = decoder ?: "unknown"
-        logEntry("CODEC_INFO", "codec=$codec encoder=$enc decoder=$dec")
+        val c = if (codec.isNotBlank()) codec else "unknown"
+        val enc = if (!encoder.isNullOrBlank()) encoder else "unknown"
+        val dec = if (!decoder.isNullOrBlank()) decoder else "unknown"
+        logEntry("CODEC_INFO", "codec=$c encoder=$enc decoder=$dec")
     }
 
     fun logStatsSummary(txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) {
@@ -322,6 +367,7 @@ object DeviceLog {
     @Synchronized
     fun reset() {
         flush()
+        deleteExportedDiagnostics()
         val dir = logDir ?: return
         try {
             File(dir, ACTIVE_LOG_FILE).delete()

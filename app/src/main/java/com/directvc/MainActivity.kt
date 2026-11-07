@@ -2,6 +2,7 @@ package com.directvc
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -133,6 +134,20 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
+    private val resetLockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            executeReset()
+        }
+    }
+
+    private val shareLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
+    }
+
     companion object {
         private const val PERMISSION_REQUEST_CODE = 2001
     }
@@ -143,7 +158,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         com.directvc.log.DeviceLog.init(this)
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            com.directvc.log.DeviceLog.logAppCrash(throwable.javaClass.simpleName)
+            com.directvc.log.DeviceLog.logAppCrash(throwable)
             com.directvc.log.DeviceLog.flush()
             defaultHandler?.uncaughtException(thread, throwable)
         }
@@ -207,7 +222,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnScreenShare.setOnClickListener { toggleScreenShare() }
         btnPair.setOnClickListener { startPairingFlow() }
         btnMatch.setOnClickListener { onMatchClicked() }
-        btnResetPairing.setOnClickListener { resetDevicePairing() }
+        btnResetPairing.setOnClickListener { requestResetWithScreenLock() }
 
         btnShareLogs.setOnClickListener {
             val exportFile = com.directvc.log.DeviceLog.exportLogsForSharing(this) ?: return@setOnClickListener
@@ -217,7 +232,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(shareIntent, "Share Logs"))
+            shareLauncher.launch(Intent.createChooser(shareIntent, "Share Logs"))
         }
 
         if (BuildConfig.DEBUG) {
@@ -312,7 +327,39 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnMatch.visibility = View.GONE
     }
 
-    private fun resetDevicePairing() {
+    private fun requestResetWithScreenLock() {
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isSecure = keyguardManager?.isDeviceSecure ?: false
+        if (!isSecure) {
+            showErrorState(
+                "Screen Lock Required",
+                "DirectVC requires a device screen lock (PIN, pattern, or password) to reset identity keys. Set a screen lock in Android Settings before resetting.",
+                "Back"
+            ) {
+                showPairingUi()
+            }
+            return
+        }
+
+        val confirmIntent = keyguardManager?.createConfirmDeviceCredentialIntent(
+            "Reset Identity & Pairing",
+            "Confirm your screen lock to delete your identity key and reset pairing."
+        )
+
+        if (confirmIntent != null) {
+            resetLockLauncher.launch(confirmIntent)
+        } else {
+            showErrorState(
+                "Screen Lock Unavailable",
+                "Unable to authenticate device screen lock.",
+                "Back"
+            ) {
+                showPairingUi()
+            }
+        }
+    }
+
+    fun executeReset() {
         com.directvc.log.DeviceLog.reset()
         pairingManager.resetIdentityAndPairing()
         showPairingUi()
@@ -729,12 +776,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onCipherNegotiationRejected(reason: String) {
         runOnUiThread {
+            terminateCallLocally(showEnded = false)
             showErrorState(
                 "Security Rejection",
                 reason,
                 "Close"
             ) {
-                terminateCallAndExit()
+                finish()
             }
         }
     }
@@ -985,6 +1033,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onResume() {
         super.onResume()
+        com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
         if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
             webRtcEngine?.setAudioEnabled(!isMicMuted)
             webRtcEngine?.setVideoEnabled(!isCameraOff)

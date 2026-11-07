@@ -205,4 +205,81 @@ class DeviceLogTest {
         val backupFile = File(tempDir, DeviceLog.ROTATED_LOG_FILE)
         assertFalse("Rotated log file must be deleted on Reset", backupFile.exists())
     }
+
+    @Test
+    fun testCrashReportLocationScrubbed() {
+        val sensitiveMessage = "DO_NOT_LOG_THIS_RAW_MESSAGE_OR_KEY"
+        val crash = RuntimeException(sensitiveMessage)
+        DeviceLog.logAppCrash(crash)
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        assertTrue("Active log file must exist", activeFile.exists())
+        val content = activeFile.readText()
+
+        assertTrue("Must log APP_CRASH event", content.contains("[APP_CRASH]"))
+        assertTrue("Must log error type", content.contains("type=RuntimeException"))
+        assertTrue("Must log com.directvc class", content.contains("class=com.directvc."))
+        assertTrue("Must log method name", content.contains("method=testCrashReportLocationScrubbed"))
+        assertTrue("Must log line number", content.contains("line="))
+        assertFalse("Must never log the exception message", content.contains(sensitiveMessage))
+    }
+
+    @Test
+    fun testCodecInfoTruthfulAndRepeatedOnChange() {
+        // Unknown must stay unknown, no video/H265 fallback
+        DeviceLog.logCodecInfo("", null, null)
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        var content = activeFile.readText()
+        assertTrue(content.contains("[CODEC_INFO] codec=unknown encoder=unknown decoder=unknown"))
+        assertFalse("Must not fallback to H265", content.contains("video/H265"))
+
+        // Update with known encoder
+        DeviceLog.logCodecInfo("video/H265", "c2.qti.hevc.encoder", null)
+        DeviceLog.flush()
+        content = activeFile.readText()
+        assertTrue(content.contains("[CODEC_INFO] codec=video/H265 encoder=c2.qti.hevc.encoder decoder=unknown"))
+
+        // Update with known decoder
+        DeviceLog.logCodecInfo("video/H265", "c2.qti.hevc.encoder", "c2.qti.hevc.decoder")
+        DeviceLog.flush()
+        content = activeFile.readText()
+        assertTrue(content.contains("[CODEC_INFO] codec=video/H265 encoder=c2.qti.hevc.encoder decoder=c2.qti.hevc.decoder"))
+    }
+
+    @Test
+    fun testDiagnosticsFileDeletionAndRetentionPruning() {
+        val cacheLogsDir = File(tempDir, "logs")
+        cacheLogsDir.mkdirs()
+        val diagFile = File(cacheLogsDir, DeviceLog.EXPORT_DIAGNOSTICS_FILE)
+        diagFile.writeText("exported diagnostics trace")
+        assertTrue(diagFile.exists())
+
+        val dummyContext = object : android.content.ContextWrapper(null) {
+            override fun getCacheDir(): File = tempDir
+            override fun getApplicationContext(): android.content.Context = this
+        }
+
+        // 1. Delete on reset
+        DeviceLog.appContext = dummyContext
+        DeviceLog.reset()
+        assertFalse("Reset must delete directvc-diagnostics.txt", diagFile.exists())
+
+        // 2. Re-create and test explicit delete (app start / share finish)
+        diagFile.writeText("exported diagnostics trace 2")
+        assertTrue(diagFile.exists())
+        DeviceLog.deleteExportedDiagnostics(dummyContext)
+        assertFalse("deleteExportedDiagnostics must delete directvc-diagnostics.txt", diagFile.exists())
+
+        // 3. Test 7-day pruning does not delete fresh file, but deletes >7-day-old file
+        val now = System.currentTimeMillis()
+        val eightDaysAgo = now - 8 * 24 * 60 * 60 * 1000L
+        diagFile.writeText("exported diagnostics trace 3")
+        diagFile.setLastModified(eightDaysAgo)
+
+        DeviceLog.pruneOldEntries(now - DeviceLog.MAX_AGE_MS)
+        assertFalse("Pruning must delete directvc-diagnostics.txt older than 7 days", diagFile.exists())
+    }
 }

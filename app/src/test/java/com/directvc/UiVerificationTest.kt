@@ -48,4 +48,66 @@ class UiVerificationTest {
         assertFalse("No boot receiver", manifest.contains("RECEIVE_BOOT_COMPLETED"))
         assertFalse("No ringtone or telecom incoming call ringing", manifest.contains("ACTION_INCOMING_CALL"))
     }
+
+    @Test
+    fun testCipherRejectionTeardownAndExitPolicy() {
+        val mainActivityFile = listOf(
+            File("src/main/java/com/directvc/MainActivity.kt"),
+            File("app/src/main/java/com/directvc/MainActivity.kt")
+        ).firstOrNull { it.exists() }
+        assertTrue("MainActivity.kt must exist", mainActivityFile != null && mainActivityFile.exists())
+        val code = mainActivityFile!!.readText()
+
+        // Verify cipher rejection immediately ends call, stops camera/mic/peerconnection, shows reason, and Close exits
+        val rejectBlock = code.substringAfter("override fun onCipherNegotiationRejected(reason: String) {")
+            .substringBefore("override fun onCodecFailed")
+
+        assertTrue("Must terminate call locally before showing error", rejectBlock.contains("terminateCallLocally(showEnded = false)"))
+        assertTrue("Must display Security Rejection", rejectBlock.contains("\"Security Rejection\""))
+        assertTrue("Must display reason", rejectBlock.contains("reason"))
+        assertTrue("Action button must be Close", rejectBlock.contains("\"Close\""))
+        assertTrue("Close action must call finish()", rejectBlock.contains("finish()"))
+    }
+
+    @Test
+    fun testScreenLockProtectionForReset() {
+        val mainActivityFile = listOf(
+            File("src/main/java/com/directvc/MainActivity.kt"),
+            File("app/src/main/java/com/directvc/MainActivity.kt")
+        ).firstOrNull { it.exists() }
+        assertTrue("MainActivity.kt must exist", mainActivityFile != null && mainActivityFile.exists())
+        val code = mainActivityFile!!.readText()
+
+        // Button click must invoke requestResetWithScreenLock
+        assertTrue(code.contains("btnResetPairing.setOnClickListener { requestResetWithScreenLock() }"))
+
+        val resetBlock = code.substringAfter("private fun requestResetWithScreenLock() {")
+            .substringBefore("fun executeReset()")
+
+        assertTrue("Must query isDeviceSecure", resetBlock.contains("keyguardManager?.isDeviceSecure"))
+        assertTrue("Must reject insecure devices without screen lock", resetBlock.contains("\"Screen Lock Required\""))
+        assertTrue("Must create confirm credential intent", resetBlock.contains("createConfirmDeviceCredentialIntent"))
+        assertTrue("Must launch confirm intent", resetBlock.contains("resetLockLauncher.launch(confirmIntent)"))
+    }
+
+    @Test
+    fun testCodecLogUsesStatsIdWithoutHardcodedFallback() {
+        val webrtcFile = listOf(
+            File("src/main/java/com/directvc/call/WebRtcEngine.kt"),
+            File("app/src/main/java/com/directvc/call/WebRtcEngine.kt")
+        ).firstOrNull { it.exists() }
+        assertTrue("WebRtcEngine.kt must exist", webrtcFile != null && webrtcFile.exists())
+        val code = webrtcFile!!.readText()
+
+        val statsBlock = code.substringAfter("peerConnection?.getStats")
+            .substringBefore("val deltaBytesSent")
+
+        // Must look up codecId directly from statsMap
+        assertTrue(statsBlock.contains("activeOutboundCodecId"))
+        assertTrue(statsBlock.contains("report.statsMap[targetCodecId]"))
+        assertTrue(statsBlock.contains("\"mimeType\""))
+        // Must NOT have hardcoded video/H265 fallback
+        assertFalse(statsBlock.contains("?: \"video/H265\""))
+        assertFalse(statsBlock.contains("?: \"H265\""))
+    }
 }
