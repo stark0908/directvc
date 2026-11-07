@@ -48,7 +48,7 @@ Everything else depends on this, so it comes first. Without phones, the agent bu
 If the custom build can't be completed here, mark it `[!]`, use prebuilt `stream-webrtc-android` for development only, and continue. Production still needs the custom build.
 
 - [!] Create a repeatable custom WebRTC build for `arm64-v8a`
-  Clean checkout cannot be executed from scratch in this host environment without risking disk exhaustion (available /home space is 43 GB while a parallel full WebRTC checkout requires >25 GB). The script `scripts/build_webrtc_custom.sh` has been updated with the pinned WebRTC revision `d2a33df5a6ecee860e7d30691cdd8376d02f8f11` and strict patch verification (`apply_patch_strict` fails fast with `exit 1`), and `libwebrtc.aar` was successfully rebuilt and verified against `out/Release-arm64` and release APK (`eda092fcb6adb033c65a957ad9ff156d0e402dfb49fa1a9fde62d2740fa74882`).
+  Blocked: a clean checkout has not been run. Add `gclient runhooks`, because `--nohooks` leaves out required build tools. Disk space alone is not the blocker: about 25 GB is needed.
 - [x] Enable H.265 in the build
 - [x] Use the custom build in the Android project
 - [x] Add `CustomHardwareVideoEncoderFactory`, selecting `c2.qti.hevc.encoder`
@@ -102,8 +102,10 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 - [x] Verify the signature against the pinned key
 - [x] Derive one AES-256-GCM key per direction with HKDF
 - [x] Encrypt all SDP, DTLS fingerprints and ICE candidates end to end
-- [x] Use per-direction counter nonces, and handle received `enc` messages exactly as section 7.3 specifies
-- [x] Add ICE generation numbers and the offer hash to answers
+- [ ] Use per-direction counter nonces, and handle received `enc` messages exactly as section 7.3 specifies
+  Reopened: `sendCounter++` is not thread-safe and runs on both the WebRTC and main threads, which could reuse an AES-GCM nonce. Pending handshakes also capture valid `enc` messages meant for the active session.
+- [ ] Add ICE generation numbers and the offer hash to answers
+  Reopened: `offer_hash` and `gen` are not checked on answers after the session is active.
 - [x] Verify signatures and tags before any SDP or ICE string reaches WebRTC
 - [x] Erase session keys when the call ends
 - [x] Choose the offerer by public key byte order
@@ -112,7 +114,9 @@ If a person's test of this gate fails, moving to the hardware H.264 fallback nee
 - [x] Test that invalid messages leave counter state unchanged
 - [x] Test the real handshake flow end to end with dropped, repeated and forged messages, not only isolated functions
 - [x] Test that a forged `hello` can't change an active session's keys
-- [x] **Gate:** all rejection tests pass
+- [ ] Test that a forged `hello` during a session causes no new offer or WebRTC change, and that valid `enc` messages still reach the active session
+- [ ] Test that concurrent sends never reuse a counter
+- [ ] **Gate:** all rejection tests pass
 
 ## Phase 5: Laptop Daemon (Section 7.1)
 
@@ -170,10 +174,16 @@ Section 7.3 is the exact specification.
 - [x] Offer Try Again after a timeout or no direct path
 - [x] Request mobile data only when Wi-Fi gets weak, and release it when Wi-Fi recovers or the call ends
 - [x] Tune ICE to detect a lost path in about 2 seconds, with a 1-second grace period
-- [x] Reconnect from each phone independently, and send `reconnect` over any working path
-- [x] Run ICE restart with existing session keys and no new signature, over the data channel if possible, otherwise the daemon
-- [x] End the call if recovery fails within 60 seconds
-- [x] Add the encrypted data channel for End Call, camera state and recovery
+- [ ] Reconnect from each phone independently, and send `reconnect` over any working path
+  Reopened: phones answer `reconnect` with `reconnect`, so they can loop.
+- [ ] Run ICE restart with existing session keys and no new signature, over the data channel if possible, otherwise the daemon
+  Reopened: the app never sets `IceRestart` or calls `restartIce()`, `sendEncryptedPayload` has no callers, and the first offer is sent before the daemon reconnects.
+- [ ] End the call if recovery fails within 60 seconds
+  Reopened: a restart offer moves the phone to Connecting, so it shows No Direct Path after 20 seconds.
+- [ ] Add the encrypted data channel for End Call, camera state and recovery
+  Reopened: recovery `enc` messages are received but never sent on it.
+- [ ] Keep one peer connection: `peer_present` during recovery must not create another, and every replacement must close the old engine first
+  Reopened: `onPeerPresent` always creates a new `WebRtcEngine` without closing the old one.
 - [x] Stop the camera and mic immediately when the call ends
 - [ ] Confirm media continues when the laptop goes offline during a stable call `(device)`
 - [ ] Test Wi-Fi to mobile data `(device)`
@@ -194,7 +204,8 @@ Section 7.3 is the exact specification.
 - [x] Handle minimizing, rotation and audio focus loss, with the peer seeing Paused
 - [x] Route audio to Bluetooth or wired headsets automatically, and default to the speaker otherwise
 - [x] Handle busy camera or mic and denied permissions, and continue with what works
-- [x] Rejoin after a crash with a new `hello` and no pairing
+- [ ] Rejoin after a crash with a new `hello` and no pairing
+  Reopened: the surviving phone must replace its peer connection only after the new signature verifies.
 - [x] Close the app on End Call, and show Call Ended with Rejoin on the other phone
 - [x] Confirm a phone never reconnects automatically after End Call
 - [x] Return automatically to Waiting for Peer only after recovery fails

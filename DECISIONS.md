@@ -16,7 +16,7 @@ This document records technical and design decisions made during the implementat
 
 ### 3. Custom WebRTC Native Build and H.265 Production Engine
 * **Decision:** Compiled custom WebRTC native library for `arm64-v8a` (`libjingle_peerconnection_so.so` and `libwebrtc.jar`) from Chromium WebRTC source with `rtc_use_h265 = true`, `rtc_use_h264 = true`, and Java 17 release bytecode compatibility. Packaged into `app/libs/libwebrtc.aar` and integrated directly into `app/build.gradle` (`implementation files('libs/libwebrtc.aar')`), replacing prebuilt development dependencies. The build is arm64 only.
-* **Status:** Java 17 bytecode compatibility and AES-256-GCM enforcement come from the patches in `patches/`, applied by `scripts/build_webrtc_custom.sh`. The script is not yet fully repeatable, because the WebRTC revision is not pinned, a clean checkout is unproven, and a failed patch does not stop it. VP8 and some openh264 code remain in the library. The app's codec factories do not offer or use them, which Section 4.2 allows.
+* **Status:** Java 17 bytecode compatibility and AES-256-GCM enforcement come from the patches in `patches/`. `scripts/build_webrtc_custom.sh` pins the WebRTC revision and stops if a patch fails, but it has not been run from a clean checkout. VP8 and some openh264 code remain in the library. The app's codec factories do not offer or use them, which Section 4.2 allows.
 * **Rationale:** Satisfies the Section 4.2 custom build requirement and enables H.265, with no reliance on a third-party prebuilt library.
 
 ### 4. Custom Hardware Video Codec Factories
@@ -101,10 +101,10 @@ This document records technical and design decisions made during the implementat
   3. Lost `sig` recovery via 15-second handshake timeout.
   4. Duplicate `hello` with identical nonce is ignored completely without re-signing or duplicate offers.
   5. Restart of unfinished handshake upon receiving a `hello` with a new nonce without transcript deadlock.
-  6. Forged `hello` during active call: active session keys are preserved untouched until a new signature verifies.
+  6. Forged `hello` during active call: active session keys are preserved until a new signature verifies. Blocking of later `enc` messages and offer creation before verification remain open.
   7. Forged `enc` message before `sig` is dropped silently on the offerer without ending the session.
   8. Crash rejoin with fresh `hello` seamlessly derives new forward-secret session keys without requiring re-pairing.
-  9. ICE restart retries every 5 seconds with an incrementing `gen` offer until answered or the 60-second recovery window ends.
+  9. Offers retry every 5 seconds with an incrementing `gen`. This test uses fake WebRTC and does not prove a real ICE restart, which remains open.
 * **Rationale:** Satisfies Section 2.1, 2.2, 3.2, and 7.3 specifications while decoupling routing logic from Android UI components.
 
 ### 23. Daemon Lifecycle and Inhibitor Verification

@@ -111,7 +111,7 @@ Every state has a timeout, so a phone can never get stuck.
 
 **Handshake Reliability:**
 * Handshake messages are not resent, because signaling runs over a reliable WebSocket. If a message is lost, the 15-second handshake timeout reconnects and starts a fresh handshake.
-* A `hello` with a new nonce means the peer restarted its handshake. The phone discards its unfinished handshake and replies with a fresh `hello`, which prevents a transcript mismatch deadlock. A `hello` with the same nonce is ignored. An active session keeps its keys and is replaced only after the new signature verifies.
+* A `hello` with a new nonce means the peer restarted its handshake. The phone discards its unfinished handshake and replies with a fresh `hello`, which prevents a transcript mismatch deadlock. A `hello` with the same nonce is ignored. An active session keeps its keys and is replaced only after the new signature verifies. Until then, the phone creates no offer and changes no WebRTC state, and messages that fail under the new handshake are still tried against the active session. Once the signature verifies, the old peer connection is closed and a new one is created.
 * To save a round trip, the offerer sends its encrypted `offer` immediately after its `sig`, without waiting for the answerer's `sig`. The answerer holds the `offer` until the signature verifies, and the offerer accepts an `answer` only after verifying the answerer's signature. Any other `enc` message that arrives before the signature verifies is dropped and never ends the session.
 * Repeated messages with the same `gen` are handled safely and do not change state.
 * An `ice` message with an empty `cand` marks the end of candidates.
@@ -124,8 +124,8 @@ Every state has a timeout, so a phone can never get stuck.
 * **Standby Path:** Continual ICE gathering is always on. When Wi-Fi signal gets weak, at about -70 dBm, the app requests mobile data with `ConnectivityManager.requestNetwork` where available, so a backup path can take over with no signaling. The request is released when Wi-Fi recovers or the call ends, because keeping the modem active costs battery.
 * **Detection:** ICE timeouts are tuned to detect a lost path in about 2 seconds.
 * **Grace Period:** A phone waits 1 second for ICE to recover by itself, to avoid restarts on brief loss.
-* **Peer Notification:** A phone that detects trouble sends `reconnect` over any working path. Each phone also reacts independently, because the other path may be fully lost.
-* **Restart Path:** The offerer starts an ICE restart with a higher `gen`, using `enc` messages under the existing session keys. These go over the data channel if a path still works, otherwise through the daemon. If no answer arrives within 5 seconds, the offerer sends a new offer with a higher `gen`, until the recovery window ends. No new Keystore signature is needed.
+* **Peer Notification:** A phone that detects trouble sends `reconnect` over any working path. Each phone also reacts independently, because the other path may be fully lost. A phone already reconnecting ignores `reconnect`, and a phone that receives one starts recovery without sending one back.
+* **Restart Path:** The offerer starts a real ICE restart with new ICE credentials and a higher `gen`, on the existing peer connection, using `enc` messages under the existing session keys. These go over the data channel if a path still works, otherwise through the daemon, and are sent once the daemon connection is authenticated. The phone stays in Reconnecting throughout. `peer_present` during recovery never creates a new peer connection. If no answer arrives within 5 seconds, the offerer sends a new offer with a higher `gen`, until the recovery window ends. No new Keystore signature is needed.
 * **Recovery Window:** The phones keep trying for 60 seconds, then the call ends. Daemon-based recovery needs the laptop to be on.
 
 ### 2.3 Media Resilience
@@ -208,8 +208,8 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 5. **Encrypted Signaling:** All SDP, DTLS fingerprints, and ICE candidates are encrypted end-to-end under these keys. The laptop and Tailscale Funnel see only encrypted bytes, message sizes, and timing.
 
 * **Freshness:** Each phone's own nonce proves the peer's signature is new, so a hacked laptop cannot replay an old handshake. Device clocks are not used.
-* **Message Ordering:** AES-GCM nonces come from a per-direction counter, never from the time. Section 7.3 defines how repeated, late, and invalid messages are handled. None of them can end a session.
-* **Offer Binding:** Every offer carries an ICE generation number, and every answer includes the hash of the offer it answers.
+* **Message Ordering:** AES-GCM nonces come from a per-direction counter, never from the time. A counter value is never used twice, even when several threads send messages. Section 7.3 defines how repeated, late, and invalid messages are handled. None of them can end a session.
+* **Offer Binding:** Every offer carries an ICE generation number, and every answer includes the hash of the offer it answers. This is checked for every answer, including ICE restarts, and an answer for an older `gen` is dropped.
 * **Verify Before Parsing:** Signatures and AES-GCM tags are verified **before** any SDP or ICE candidate string reaches the WebRTC parser.
 * **Key Lifetime:** Session keys live in memory only and are erased when the call ends.
 * **Daemon Access:** The daemon issues a random challenge on connection, and the phone signs it to prove it is an approved device. This only controls access to the daemon and is not part of end-to-end trust.
