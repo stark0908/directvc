@@ -167,17 +167,14 @@ Section 7.3 is the exact specification.
 - [x] Implement every state and timeout in section 2.1
 - [x] Remove handshake resending and `HandshakeResender`, handle duplicates safely, and mark end of candidates
 - [x] Restart an unfinished handshake when a `hello` has a new nonce, ignore the same nonce, and test that this can't deadlock
-- [ ] Clear a dead socket on handshake timeout, then start a fresh handshake
-  Reopened: the timeout enters the reconnect path, `onPeerPresent` then skips the handshake, and the router stays failed. Lost `hello` and `sig` don't recover.
+- [x] Clear a dead socket on handshake timeout, then start a fresh handshake
 - [x] Show clear status for server offline, peer absent, no direct path and reconnecting
 - [x] Offer Try Again after a timeout or no direct path
 - [x] Request mobile data only when Wi-Fi gets weak, and release it when Wi-Fi recovers or the call ends
 - [x] Tune ICE to detect a lost path in about 2 seconds, with a 1-second grace period
 - [x] Reconnect from each phone independently, and send `reconnect` over any working path
-- [ ] Run ICE restart with existing session keys and no new signature, sending `enc` messages over both the data channel and the daemon during recovery
-  Reopened: a dead path can still report its data channel as open, so messages never fall back to the daemon.
-- [ ] End the call if recovery fails within 60 seconds, closing the peer connection and resetting all session state
-  Reopened: the router stays `ACTIVE`, so `startHandshake` does nothing, and its retry timer can start recovery again.
+- [x] Run ICE restart with existing session keys and no new signature, sending `enc` messages over both the data channel and the daemon during recovery
+- [x] End the call if recovery fails within 60 seconds, closing the peer connection and resetting all session state
 - [x] Add the encrypted data channel for End Call, camera state and recovery
 - [x] Keep one peer connection: `peer_present` during recovery must not create another, and every replacement must close the old engine first
 - [x] Stop the camera and mic immediately when the call ends

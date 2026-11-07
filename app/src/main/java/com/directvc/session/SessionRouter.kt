@@ -52,7 +52,8 @@ interface SessionRouterListener {
     fun onSessionReplaced(isOfferer: Boolean)
     fun onProtocolMismatch(error: String)
     fun onHandshakeFailed(reason: String)
-    fun onReconnectRequired(reason: String)
+    fun onHandshakeTimeout()
+    fun onPeerSignatureVerified() {}
 }
 
 /**
@@ -93,8 +94,6 @@ class SessionRouter(
     var iceGeneration: Int = 1
         private set
 
-    private var iceRestartStartTimeMs: Long = 0L
-
     private val handshakeTimeoutToken = Any()
     private val pendingHandshakeTimeoutToken = Any()
     private val iceRetryToken = Any()
@@ -102,7 +101,6 @@ class SessionRouter(
     companion object {
         const val HANDSHAKE_TIMEOUT_MS = 15_000L
         const val ICE_RESTART_RETRY_MS = 5_000L
-        const val ICE_RECOVERY_WINDOW_MS = 60_000L
     }
 
     val isOfferer: Boolean =
@@ -126,10 +124,8 @@ class SessionRouter(
 
         scheduler.postDelayed(HANDSHAKE_TIMEOUT_MS, handshakeTimeoutToken) {
             if (state == RouterState.HANDSHAKING) {
-                currentHandshakeManager?.abortSession("Handshake timed out after 15 seconds")
-                currentHandshakeManager = null
-                state = RouterState.FAILED
-                listener.onReconnectRequired("Handshake timed out after 15 seconds")
+                reset()
+                listener.onHandshakeTimeout()
             }
         }
     }
@@ -308,6 +304,8 @@ class SessionRouter(
                         listener.onSessionActivated(false)
                     }
                 }
+            } else {
+                listener.onPeerSignatureVerified()
             }
         } catch (e: Exception) {
             hm.abortSession("Peer signature verification failed: ${e.message}")
@@ -439,7 +437,6 @@ class SessionRouter(
 
         cancelIceRestartRetry()
         iceGeneration++
-        iceRestartStartTimeMs = scheduler.currentTimeMillis()
         sendIceRestartOfferWithRetry(iceGeneration)
     }
 
@@ -450,15 +447,11 @@ class SessionRouter(
             listener.sendRelayMessage(encOffer)
 
             // Section 2.2: If no answer arrives within 5 seconds, send a new offer with a higher gen
+            // CallStateMachine is the single owner of the 60-second recovery timeout.
             scheduler.postDelayed(ICE_RESTART_RETRY_MS, iceRetryToken) {
-                if (state == RouterState.ACTIVE || state == RouterState.HANDSHAKING) {
-                    val elapsed = scheduler.currentTimeMillis() - iceRestartStartTimeMs
-                    if (elapsed < ICE_RECOVERY_WINDOW_MS) {
-                        iceGeneration++
-                        sendIceRestartOfferWithRetry(iceGeneration)
-                    } else {
-                        listener.onReconnectRequired("ICE restart recovery window (60s) timed out")
-                    }
+                if (state == RouterState.ACTIVE) {
+                    iceGeneration++
+                    sendIceRestartOfferWithRetry(iceGeneration)
                 }
             }
         }

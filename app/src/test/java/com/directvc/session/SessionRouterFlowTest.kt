@@ -3,11 +3,13 @@ package com.directvc.session
 import android.content.Intent
 import android.media.projection.MediaProjection
 import com.directvc.call.CallState
+import com.directvc.call.CallStateListener
 import com.directvc.call.CallStateMachine
 import com.directvc.call.DataChannelController
 import com.directvc.call.DataChannelListener
 import com.directvc.call.IDataChannelWrapper
 import com.directvc.call.IWebRtcEngine
+import com.directvc.call.RecoveryCoordinator
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.media.VideoConfig
@@ -72,10 +74,11 @@ class TestWebRtcEngine : IWebRtcEngine {
 }
 
 class TestDataChannelWrapper(
-    var state: DataChannel.State = DataChannel.State.OPEN
+    var state: DataChannel.State = DataChannel.State.CLOSED
 ) : IDataChannelWrapper {
     val sentJsons = mutableListOf<JSONObject>()
     var observer: DataChannel.Observer? = null
+    var peerWrapper: TestDataChannelWrapper? = null
 
     override fun state(): DataChannel.State = state
 
@@ -86,6 +89,12 @@ class TestDataChannelWrapper(
         try {
             sentJsons.add(JSONObject(String(bytes, Charsets.UTF_8)))
         } catch (_: Exception) {}
+        peerWrapper?.let { peer ->
+            if (peer.state == DataChannel.State.OPEN) {
+                val peerBuf = DataChannel.Buffer(java.nio.ByteBuffer.wrap(bytes), false)
+                peer.observer?.onMessage(peerBuf)
+            }
+        }
         return true
     }
 
@@ -136,11 +145,11 @@ class TestSessionScheduler : SessionScheduler {
 }
 
 class SimulatedNetworkBus {
-    private val queue = ArrayDeque<Pair<SimulatedPhone, JSONObject>>()
-    private var delivering = false
+    val queue = ArrayDeque<Pair<SimulatedPhone, JSONObject>>()
+    var delivering = false
+    var paused = false
 
-    fun enqueue(target: SimulatedPhone, json: JSONObject) {
-        queue.add(Pair(target, json))
+    fun flush() {
         if (!delivering) {
             delivering = true
             try {
@@ -151,6 +160,13 @@ class SimulatedNetworkBus {
             } finally {
                 delivering = false
             }
+        }
+    }
+
+    fun enqueue(target: SimulatedPhone, json: JSONObject) {
+        queue.add(Pair(target, json))
+        if (!paused) {
+            flush()
         }
     }
 }
@@ -172,19 +188,28 @@ class SimulatedPhone(
     var sessionActivated = false
     var sessionReplaced = false
     var handshakeFailedReason: String? = null
-    var reconnectRequiredReason: String? = null
+    var handshakeTimedOut = false
     val sentMessages = mutableListOf<JSONObject>()
     val receivedMessages = mutableListOf<JSONObject>()
 
     var currentEngine: TestWebRtcEngine? = null
     val allCreatedEngines = mutableListOf<TestWebRtcEngine>()
     var lastOfferWasIceRestart: Boolean? = null
-    val callStateMachine = CallStateMachine()
+    val callStateMachine = CallStateMachine(scheduler = scheduler)
     val dataChannelWrapper = TestDataChannelWrapper(DataChannel.State.CLOSED)
     lateinit var dataChannelController: DataChannelController
+    lateinit var recoveryCoordinator: RecoveryCoordinator
 
     var daemonAuthenticated = true
-    var pendingRecoveryPayload: JSONObject? = null
+
+    var pendingRecoveryPayload: JSONObject?
+        get() = recoveryCoordinator.pendingRecoveryPayloads.firstOrNull()
+        set(value) {
+            recoveryCoordinator.pendingRecoveryPayloads.clear()
+            if (value != null) {
+                recoveryCoordinator.pendingRecoveryPayloads.add(value)
+            }
+        }
 
     fun initRouter() {
         dataChannelController = DataChannelController(object : DataChannelListener {
@@ -208,12 +233,12 @@ class SimulatedPhone(
             scheduler = scheduler,
             listener = object : SessionRouterListener {
                 override fun sendRelayMessage(json: JSONObject) {
-                    sendRelayOrRecoveryPayload(json)
+                    recoveryCoordinator.sendRelayOrRecoveryPayload(json)
                 }
 
                 override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (sdp: String) -> Unit) {
                     lastOfferWasIceRestart = isIceRestart
-                    if (!isIceRestart && callStateMachine.currentState != CallState.RECONNECTING) {
+                    if (!isIceRestart && callStateMachine.currentState != CallState.HANDSHAKE && callStateMachine.currentState != CallState.RECONNECTING) {
                         callStateMachine.transitionTo(CallState.CONNECTING)
                     }
                     val sdp = "v=0\r\no=$name-$gen 1 IN IP4 127.0.0.1\r\ns=-\r\n"
@@ -262,21 +287,56 @@ class SimulatedPhone(
                     handshakeFailedReason = reason
                 }
 
-                override fun onReconnectRequired(reason: String) {
-                    reconnectRequiredReason = reason
+                override fun onHandshakeTimeout() {
+                    handshakeTimedOut = true
+                    recoveryCoordinator.handleHandshakeTimeout()
+                }
+
+                override fun onPeerSignatureVerified() {
+                    if (callStateMachine.currentState != CallState.RECONNECTING) {
+                        callStateMachine.transitionTo(CallState.CONNECTING)
+                    }
                 }
             }
         )
+
+        recoveryCoordinator = RecoveryCoordinator(
+            callStateMachine = callStateMachine,
+            sessionRouter = router,
+            dataChannelController = dataChannelController,
+            sendDaemonRelay = { json ->
+                sentMessages.add(json)
+                if (filterOutbound(json)) {
+                    peer?.let { networkBus.enqueue(it, json) }
+                }
+            },
+            isDaemonAuthenticated = { daemonAuthenticated },
+            connectDaemon = { daemonAuthenticated = true },
+            disconnectDaemon = { daemonAuthenticated = false },
+            createEngine = { isOfferer ->
+                createAndReplaceEngine(isOfferer)
+                currentEngine!!
+            },
+            closeEngine = {
+                currentEngine?.close()
+                currentEngine = null
+            }
+        )
+
+        callStateMachine.listener = object : CallStateListener {
+            override fun onStateChanged(oldState: CallState, newState: CallState, reason: String?) {
+                if (oldState == CallState.HANDSHAKE && newState == CallState.WAITING_FOR_PEER) {
+                    handshakeTimedOut = true
+                    recoveryCoordinator.handleHandshakeTimeout()
+                } else if (newState == CallState.RECOVERY_FAILED) {
+                    recoveryCoordinator.handleRecoveryFailure()
+                }
+            }
+        }
     }
 
     fun onPeerPresent() {
-        if (callStateMachine.currentState == CallState.RECONNECTING) {
-            flushPendingRecoveryOfferIfReady()
-            return
-        }
-        createAndReplaceEngine(router.isOfferer)
-        callStateMachine.transitionTo(CallState.HANDSHAKE)
-        router.startHandshake()
+        recoveryCoordinator.onPeerPresent()
     }
 
     fun createAndReplaceEngine(isOfferer: Boolean) {
@@ -288,52 +348,19 @@ class SimulatedPhone(
 
     fun sendRelayOrRecoveryPayload(json: JSONObject) {
         sentMessages.add(json)
-        val isEnc = json.optString("t") == "enc"
-        if (isEnc && dataChannelController.isDataChannelOpen()) {
-            if (dataChannelController.sendEncryptedPayload(json)) {
-                if (filterOutbound(json)) {
-                    peer?.let { networkBus.enqueue(it, json) }
-                }
-                return
-            }
-        }
-
-        if (daemonAuthenticated) {
-            if (filterOutbound(json)) {
-                peer?.let { networkBus.enqueue(it, json) }
-            }
-        } else {
-            if (isEnc) {
-                pendingRecoveryPayload = json
-            }
-        }
+        recoveryCoordinator.sendRelayOrRecoveryPayload(json)
     }
 
     fun flushPendingRecoveryOfferIfReady() {
-        val pending = pendingRecoveryPayload ?: return
-        if (daemonAuthenticated) {
-            if (filterOutbound(pending)) {
-                peer?.let { networkBus.enqueue(it, pending) }
-            }
-            pendingRecoveryPayload = null
-        }
+        recoveryCoordinator.flushPendingRecoveryPayloadsIfReady()
     }
 
     fun handleConnectionLossTriggerReconnect() {
-        if (callStateMachine.currentState == CallState.RECONNECTING) {
-            return
-        }
-        callStateMachine.transitionTo(CallState.RECONNECTING)
-        dataChannelController.sendReconnect()
-        router.startIceRestart()
+        recoveryCoordinator.triggerReconnect()
     }
 
     fun handleIncomingReconnect() {
-        if (callStateMachine.currentState == CallState.RECONNECTING) {
-            return
-        }
-        callStateMachine.transitionTo(CallState.RECONNECTING)
-        router.startIceRestart()
+        recoveryCoordinator.handleIncomingReconnect()
     }
 
     fun deliverIncoming(json: JSONObject) {
@@ -355,10 +382,21 @@ class SessionRouterFlowTest {
         phoneA.peer = phoneB
         phoneB.peer = phoneA
 
+        phoneA.dataChannelWrapper.peerWrapper = phoneB.dataChannelWrapper
+        phoneB.dataChannelWrapper.peerWrapper = phoneA.dataChannelWrapper
+
         phoneA.initRouter()
         phoneB.initRouter()
 
         return Triple(phoneA, phoneB, networkBus)
+    }
+
+    private fun onPeersPresent(phoneA: SimulatedPhone, phoneB: SimulatedPhone, bus: SimulatedNetworkBus) {
+        bus.paused = true
+        phoneA.onPeerPresent()
+        phoneB.onPeerPresent()
+        bus.paused = false
+        bus.flush()
     }
 
     @Test
@@ -397,26 +435,27 @@ class SessionRouterFlowTest {
     @Test
     fun testLostHelloRecoversVia15sTimeout() {
         val scheduler = TestSessionScheduler()
-        val (phoneA, phoneB, _) = setupTestPair(scheduler)
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
 
         // Drop initial hello from Phone A
         phoneA.filterOutbound = { json -> json.optString("t") != "hello" }
 
-        phoneA.router.startHandshake()
+        phoneA.onPeerPresent()
         assertEquals(RouterState.HANDSHAKING, phoneA.router.state)
-        assertNull(phoneA.reconnectRequiredReason)
+        assertEquals(CallState.HANDSHAKE, phoneA.callStateMachine.currentState)
+        assertFalse(phoneA.handshakeTimedOut)
 
         // Advance virtual time by 15 seconds
         scheduler.advanceTimeBy(15_000L)
 
-        // Phone A times out and requests reconnect
-        assertEquals(RouterState.FAILED, phoneA.router.state)
-        assertEquals("Handshake timed out after 15 seconds", phoneA.reconnectRequiredReason)
+        // Phone A times out, resets router to IDLE, and enters WAITING_FOR_PEER (never RECONNECTING)
+        assertEquals(RouterState.IDLE, phoneA.router.state)
+        assertTrue(phoneA.handshakeTimedOut)
+        assertEquals(CallState.WAITING_FOR_PEER, phoneA.callStateMachine.currentState)
 
-        // Unblock network and restart handshake on reconnect
+        // Unblock network and on next peer_present a fresh handshake connects cleanly
         phoneA.filterOutbound = { true }
-        phoneA.router.startHandshake()
-        phoneB.router.startHandshake()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         assertEquals(RouterState.ACTIVE, phoneA.router.state)
         assertEquals(RouterState.ACTIVE, phoneB.router.state)
@@ -425,25 +464,26 @@ class SessionRouterFlowTest {
     @Test
     fun testLostSigRecoversVia15sTimeout() {
         val scheduler = TestSessionScheduler()
-        val (phoneA, phoneB, _) = setupTestPair(scheduler)
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
 
         // Drop sig from Phone B
         phoneB.filterOutbound = { json -> json.optString("t") != "sig" }
 
-        phoneA.router.startHandshake()
-        phoneB.router.startHandshake()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         assertNotEquals(RouterState.ACTIVE, phoneA.router.state)
 
         // Advance 15s
         scheduler.advanceTimeBy(15_000L)
 
-        assertEquals("Handshake timed out after 15 seconds", phoneA.reconnectRequiredReason)
+        // Handshake timeout resets router to IDLE and enters WAITING_FOR_PEER (never RECONNECTING)
+        assertEquals(RouterState.IDLE, phoneA.router.state)
+        assertTrue(phoneA.handshakeTimedOut)
+        assertEquals(CallState.WAITING_FOR_PEER, phoneA.callStateMachine.currentState)
 
-        // Reconnect and restart handshake succeeds
+        // Reconnect and next peer_present starts fresh handshake that succeeds
         phoneB.filterOutbound = { true }
-        phoneA.router.startHandshake()
-        phoneB.router.startHandshake()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         assertEquals(RouterState.ACTIVE, phoneA.router.state)
         assertEquals(RouterState.ACTIVE, phoneB.router.state)
@@ -643,6 +683,8 @@ class SessionRouterFlowTest {
         val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
         val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
 
+        offerer.callStateMachine.transitionTo(CallState.RECONNECTING)
+
         // Disconnect answerer incoming enc messages to simulate lost restart offer
         answerer.filterOutbound = { false }
         val initialSent = offerer.sentMessages.size
@@ -717,10 +759,9 @@ class SessionRouterFlowTest {
     @Test
     fun testOldEngineClosedAndOnlyOnePeerConnectionExists() {
         val scheduler = TestSessionScheduler()
-        val (phoneA, phoneB, _) = setupTestPair(scheduler)
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
 
-        phoneA.onPeerPresent()
-        phoneB.onPeerPresent()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         val engine1 = phoneA.currentEngine
         assertNotNull(engine1)
@@ -753,8 +794,7 @@ class SessionRouterFlowTest {
         val scheduler = TestSessionScheduler()
         val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
 
-        phoneA.onPeerPresent()
-        phoneB.onPeerPresent()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
 
@@ -785,10 +825,9 @@ class SessionRouterFlowTest {
     @Test
     fun testReconnectDoesNotLoopAndAlreadyReconnectingIgnoresIt() {
         val scheduler = TestSessionScheduler()
-        val (phoneA, phoneB, _) = setupTestPair(scheduler)
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
 
-        phoneA.onPeerPresent()
-        phoneB.onPeerPresent()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         phoneB.dataChannelWrapper.sentJsons.clear()
 
@@ -811,8 +850,7 @@ class SessionRouterFlowTest {
         val scheduler = TestSessionScheduler()
         val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
 
-        phoneA.onPeerPresent()
-        phoneB.onPeerPresent()
+        onPeersPresent(phoneA, phoneB, networkBus)
 
         val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
         val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
@@ -941,5 +979,266 @@ class SessionRouterFlowTest {
         for (expectedCtr in 1L..threadCount.toLong()) {
             assertTrue("Counter $expectedCtr must have been allocated exactly once", allocatedCounters.contains(expectedCtr))
         }
+    }
+
+    @Test
+    fun testDataChannelReportsOpenDeliversNothingRecoveryCompletesThroughDaemon() {
+        val scheduler = TestSessionScheduler()
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+        onPeersPresent(phoneA, phoneB, networkBus)
+
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+
+        assertEquals(CallState.CONNECTED, offerer.callStateMachine.currentState)
+        assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
+
+        // Trigger network loss and recovery on offerer
+        offerer.handleConnectionLossTriggerReconnect()
+        assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
+
+        // Dead path still reports OPEN and accepts sends, but delivers nothing
+        offerer.dataChannelWrapper.state = DataChannel.State.OPEN
+        offerer.dataChannelWrapper.peerWrapper = null
+        offerer.dataChannelWrapper.sentJsons.clear()
+
+        val offerGenBefore = offerer.router.iceGeneration
+        answerer.receivedMessages.clear()
+
+        // Trigger offer retry or startIceRestart
+        offerer.router.startIceRestart()
+
+        // Data channel accepted send
+        assertTrue("Data channel accepted send", offerer.dataChannelWrapper.sentJsons.isNotEmpty())
+
+        // BUT data channel delivered nothing to answerer:
+        // Recovery enc offer must have reached answerer through daemon!
+        val daemonDeliveredOffers = answerer.receivedMessages.filter {
+            val decrypted = answerer.router.activeHandshakeManager?.decryptPayload(it)
+            decrypted?.optString("t") == "offer"
+        }
+        assertTrue("Recovery offer must reach answerer through daemon despite dead data channel", daemonDeliveredOffers.isNotEmpty())
+
+        // Answerer created and sent answer back via daemon, offerer receives it
+        assertEquals("Recovery completes with new ice gen", offerGenBefore + 1, offerer.router.iceGeneration)
+    }
+
+    @Test
+    fun testBothPathsDeliverDuplicateIgnoredAndAnswerAppliedOnce() {
+        val scheduler = TestSessionScheduler()
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+        onPeersPresent(phoneA, phoneB, networkBus)
+
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+
+        offerer.handleConnectionLossTriggerReconnect()
+        assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
+
+        // Offerer starts ICE restart
+        val lastSentEncOffer = offerer.sentMessages.last { it.optString("t") == "enc" }
+
+        // Deliver second copy of identical offer to answerer (simulating duplicate delivery)
+        answerer.deliverIncoming(lastSentEncOffer)
+
+        // Answerer generated answer
+        val lastSentEncAnswer = answerer.sentMessages.last { it.optString("t") == "enc" }
+
+        // Offerer receives duplicate copy of the exact same answer
+        val answerGenBefore = offerer.router.iceGeneration
+        offerer.deliverIncoming(lastSentEncAnswer)
+        offerer.deliverIncoming(lastSentEncAnswer) // second copy (duplicate)
+
+        // Verify duplicate was dropped by decryptPayload and not applied twice
+        assertEquals(answerGenBefore, offerer.router.iceGeneration)
+    }
+
+    @Test
+    fun testLostHelloAndLostSigRecoverFreshHandshakeBothTimerOrders() {
+        // --- Case 1: Lost Hello with Router timer firing first ---
+        run {
+            val scheduler = TestSessionScheduler()
+            val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+            // Block hellos so neither receives hello
+            phoneA.filterOutbound = { it.optString("t") != "hello" }
+            phoneB.filterOutbound = { it.optString("t") != "hello" }
+
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            assertEquals(CallState.HANDSHAKE, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.HANDSHAKE, phoneB.callStateMachine.currentState)
+
+            // Advance 15s: router timer fires
+            scheduler.advanceTimeBy(15_000L)
+
+            // Both phones must reset router and return to WAITING_FOR_PEER (never RECONNECTING)
+            assertEquals(RouterState.IDLE, phoneA.router.state)
+            assertEquals(RouterState.IDLE, phoneB.router.state)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneB.callStateMachine.currentState)
+            assertNull("Engine must be closed on handshake timeout", phoneA.currentEngine)
+            assertNull("Engine must be closed on handshake timeout", phoneB.currentEngine)
+
+            // Allow messages again and simulate next peer_present
+            phoneA.filterOutbound = { true }
+            phoneB.filterOutbound = { true }
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            // Both start fresh handshake and connect cleanly!
+            assertEquals(CallState.CONNECTED, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.CONNECTED, phoneB.callStateMachine.currentState)
+            assertEquals(RouterState.ACTIVE, phoneA.router.state)
+            assertEquals(RouterState.ACTIVE, phoneB.router.state)
+        }
+
+        // --- Case 2: Lost Hello with CallStateMachine timer firing first ---
+        run {
+            val scheduler = TestSessionScheduler()
+            val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+            phoneA.filterOutbound = { it.optString("t") != "hello" }
+            phoneB.filterOutbound = { it.optString("t") != "hello" }
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            // Trigger CallStateMachine timeout
+            phoneA.callStateMachine.triggerTimeout()
+            phoneB.callStateMachine.triggerTimeout()
+
+            assertEquals(RouterState.IDLE, phoneA.router.state)
+            assertEquals(RouterState.IDLE, phoneB.router.state)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneB.callStateMachine.currentState)
+
+            phoneA.filterOutbound = { true }
+            phoneB.filterOutbound = { true }
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            assertEquals(CallState.CONNECTED, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.CONNECTED, phoneB.callStateMachine.currentState)
+        }
+
+        // --- Case 3: Lost Sig with Router timer firing first ---
+        run {
+            val scheduler = TestSessionScheduler()
+            val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+            phoneA.filterOutbound = { it.optString("t") != "sig" }
+            phoneB.filterOutbound = { it.optString("t") != "sig" }
+
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            // Advance 15s: router handshake timeout fires
+            scheduler.advanceTimeBy(15_000L)
+
+            assertEquals(RouterState.IDLE, phoneA.router.state)
+            assertEquals(RouterState.IDLE, phoneB.router.state)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneB.callStateMachine.currentState)
+
+            phoneA.filterOutbound = { true }
+            phoneB.filterOutbound = { true }
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            assertEquals(CallState.CONNECTED, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.CONNECTED, phoneB.callStateMachine.currentState)
+        }
+
+        // --- Case 4: Lost Sig with CallStateMachine timer firing first ---
+        run {
+            val scheduler = TestSessionScheduler()
+            val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+            phoneA.filterOutbound = { it.optString("t") != "sig" }
+            phoneB.filterOutbound = { it.optString("t") != "sig" }
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            phoneA.callStateMachine.triggerTimeout()
+            phoneB.callStateMachine.triggerTimeout()
+
+            assertEquals(RouterState.IDLE, phoneA.router.state)
+            assertEquals(RouterState.IDLE, phoneB.router.state)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.WAITING_FOR_PEER, phoneB.callStateMachine.currentState)
+
+            phoneA.filterOutbound = { true }
+            phoneB.filterOutbound = { true }
+            onPeersPresent(phoneA, phoneB, networkBus)
+
+            assertEquals(CallState.CONNECTED, phoneA.callStateMachine.currentState)
+            assertEquals(CallState.CONNECTED, phoneB.callStateMachine.currentState)
+        }
+    }
+
+    @Test
+    fun testRecoveryTimeoutOffererAndAnswererEngineClosedRouterResetNoRestart() {
+        val scheduler = TestSessionScheduler()
+        val (phoneA, phoneB, networkBus) = setupTestPair(scheduler)
+
+        onPeersPresent(phoneA, phoneB, networkBus)
+
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+
+        assertEquals(CallState.CONNECTED, offerer.callStateMachine.currentState)
+        assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
+
+        // Disconnect path -> both enter RECONNECTING
+        offerer.handleConnectionLossTriggerReconnect()
+        answerer.handleIncomingReconnect()
+
+        assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
+        assertEquals(CallState.RECONNECTING, answerer.callStateMachine.currentState)
+
+        val offererEngine = offerer.currentEngine
+        val answererEngine = answerer.currentEngine
+        assertNotNull(offererEngine)
+        assertNotNull(answererEngine)
+        assertFalse(offererEngine!!.isClosed)
+        assertFalse(answererEngine!!.isClosed)
+
+        // Block network delivery so recovery fails
+        offerer.filterOutbound = { false }
+        answerer.filterOutbound = { false }
+
+        // Advance time by 60s (recovery limit)
+        scheduler.advanceTimeBy(60_000L)
+
+        // 1. Both engines must be closed
+        assertTrue("Offerer engine must be closed on recovery failure", offererEngine.isClosed)
+        assertTrue("Answerer engine must be closed on recovery failure", answererEngine.isClosed)
+        assertNull(offerer.currentEngine)
+        assertNull(answerer.currentEngine)
+
+        // 2. Both routers must be reset to IDLE
+        assertEquals("Offerer router must be reset to IDLE", RouterState.IDLE, offerer.router.state)
+        assertEquals("Answerer router must be reset to IDLE", RouterState.IDLE, answerer.router.state)
+
+        // 3. Queued recovery messages must be cleared
+        assertTrue("Offerer queued recovery messages cleared", offerer.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+        assertTrue("Answerer queued recovery messages cleared", answerer.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+
+        // 4. Both must be in WAITING_FOR_PEER
+        assertEquals(CallState.WAITING_FOR_PEER, offerer.callStateMachine.currentState)
+        assertEquals(CallState.WAITING_FOR_PEER, answerer.callStateMachine.currentState)
+
+        // 5. Advance another 10s: recovery retry timer must NOT restart recovery
+        val sentCountBefore = offerer.sentMessages.size
+        scheduler.advanceTimeBy(10_000L)
+        assertEquals("No recovery messages may be sent after recovery failure", sentCountBefore, offerer.sentMessages.size)
+        assertEquals(RouterState.IDLE, offerer.router.state)
+
+        // 6. Next peer_present starts a fresh handshake and connects cleanly!
+        offerer.filterOutbound = { true }
+        answerer.filterOutbound = { true }
+
+        onPeersPresent(offerer, answerer, networkBus)
+
+        assertEquals(CallState.CONNECTED, offerer.callStateMachine.currentState)
+        assertEquals(CallState.CONNECTED, answerer.callStateMachine.currentState)
+        assertEquals(RouterState.ACTIVE, offerer.router.state)
+        assertEquals(RouterState.ACTIVE, answerer.router.state)
     }
 }

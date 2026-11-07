@@ -33,6 +33,7 @@ import com.directvc.call.DataChannelListener
 import com.directvc.call.MediaWatchdog
 import com.directvc.call.MediaWatchdogListener
 import com.directvc.call.IWebRtcEngine
+import com.directvc.call.RecoveryCoordinator
 import com.directvc.call.WebRtcEngine
 import com.directvc.call.WebRtcEventListener
 import com.directvc.media.ScreenShareConfig
@@ -103,7 +104,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     var webRtcEngineFactory: ((Context, EglBase, WebRtcEventListener, CodecErrorHandler) -> IWebRtcEngine) =
         { ctx, egl, l, err -> WebRtcEngine(ctx, egl, l, err) }
     private var eglBase: EglBase? = null
-    private var pendingRecoveryOfferPayload: JSONObject? = null
+    lateinit var recoveryCoordinator: RecoveryCoordinator
 
     private var isMicMuted = false
     private var isCameraOff = false
@@ -279,7 +280,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun startCallFlow() {
         closeWebRtcEngine()
-        pendingRecoveryOfferPayload = null
+        if (::recoveryCoordinator.isInitialized) {
+            recoveryCoordinator.pendingRecoveryPayloads.clear()
+        }
         val serverUrl = storage.getServerUrl()
         if (serverUrl.isEmpty()) {
             showPairingUi()
@@ -300,17 +303,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun setupSessionRouter(pinnedKey: ByteArray) {
-        sessionRouter = SessionRouter(
+        val router = SessionRouter(
             localSigner = identitySigner,
             pinnedPeerPublicKey = pinnedKey,
             listener = object : SessionRouterListener {
                 override fun sendRelayMessage(json: JSONObject) {
-                    sendRelayOrRecoveryPayload(json)
+                    recoveryCoordinator.sendRelayOrRecoveryPayload(json)
                 }
 
                 override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (sdp: String) -> Unit) {
                     runOnUiThread {
-                        if (!isIceRestart && callStateMachine.currentState != CallState.RECONNECTING) {
+                        if (!isIceRestart && callStateMachine.currentState != CallState.HANDSHAKE && callStateMachine.currentState != CallState.RECONNECTING) {
                             callStateMachine.transitionTo(CallState.CONNECTING)
                         }
                         webRtcEngine?.createOffer(object : SdpObserverAdapter() {
@@ -390,12 +393,42 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     }
                 }
 
-                override fun onReconnectRequired(reason: String) {
+                override fun onHandshakeTimeout() {
                     runOnUiThread {
-                        onConnectionLostTriggerReconnect()
+                        recoveryCoordinator.handleHandshakeTimeout()
+                    }
+                }
+
+                override fun onPeerSignatureVerified() {
+                    runOnUiThread {
+                        if (callStateMachine.currentState != CallState.RECONNECTING) {
+                            callStateMachine.transitionTo(CallState.CONNECTING)
+                        }
                     }
                 }
             }
+        )
+        sessionRouter = router
+        recoveryCoordinator = RecoveryCoordinator(
+            callStateMachine = callStateMachine,
+            sessionRouter = router,
+            dataChannelController = dataChannelController,
+            sendDaemonRelay = { json ->
+                val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+                signalingClient?.sendRelay(dataB64)
+            },
+            isDaemonAuthenticated = { signalingClient?.isAuthenticated == true },
+            connectDaemon = { signalingClient?.connect() },
+            disconnectDaemon = { signalingClient?.disconnect() },
+            createEngine = { isOfferer ->
+                val engine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
+                webRtcEngine = engine
+                val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
+                engine.createPeerConnection(isOfferer, startingBitrate)
+                dataChannelController.dataChannel = engine.dataChannel
+                engine
+            },
+            closeEngine = { closeWebRtcEngine() }
         )
     }
 
@@ -405,37 +438,19 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         dataChannelController.channelWrapper = null
     }
 
-    private fun sendRelayOrRecoveryPayload(json: JSONObject) {
-        val isEnc = json.optString("t") == "enc"
-        if (isEnc && dataChannelController.isDataChannelOpen()) {
-            if (dataChannelController.sendEncryptedPayload(json)) {
-                return
-            }
-        }
-
-        if (signalingClient?.isAuthenticated == true) {
-            val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
-            signalingClient?.sendRelay(dataB64)
-        } else {
-            if (isEnc) {
-                pendingRecoveryOfferPayload = json
-            }
-            signalingClient?.connect()
-        }
-    }
-
-    private fun flushPendingRecoveryOfferIfReady() {
-        val offer = pendingRecoveryOfferPayload ?: return
-        if (signalingClient?.isAuthenticated == true) {
-            val dataB64 = CryptoUtils.toBase64Url(offer.toString().toByteArray(Charsets.UTF_8))
-            signalingClient?.sendRelay(dataB64)
-            pendingRecoveryOfferPayload = null
-        }
-    }
-
     // CallStateListener implementation
     override fun onStateChanged(oldState: CallState, newState: CallState, reason: String?) {
         runOnUiThread {
+            if (oldState == CallState.HANDSHAKE && newState == CallState.WAITING_FOR_PEER) {
+                if (::recoveryCoordinator.isInitialized) {
+                    recoveryCoordinator.handleHandshakeTimeout()
+                }
+            } else if (newState == CallState.RECOVERY_FAILED) {
+                if (::recoveryCoordinator.isInitialized) {
+                    recoveryCoordinator.handleRecoveryFailure()
+                }
+            }
+
             when (newState) {
                 CallState.WAITING_FOR_SERVER -> {
                     showWaiting("Waiting for server…", "Connecting to laptop signaling daemon")
@@ -489,7 +504,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onAuthOk() {
         runOnUiThread {
             if (callStateMachine.currentState == CallState.RECONNECTING) {
-                flushPendingRecoveryOfferIfReady()
+                if (::recoveryCoordinator.isInitialized) {
+                    recoveryCoordinator.flushPendingRecoveryPayloadsIfReady()
+                }
             } else if (signalingClient?.mode == "call") {
                 callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
             }
@@ -506,23 +523,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onPeerPresent() {
         runOnUiThread {
-            if (callStateMachine.currentState == CallState.RECONNECTING) {
-                // Requirement 2: peer_present during recovery must not create another peer connection
-                flushPendingRecoveryOfferIfReady()
-                return@runOnUiThread
+            if (::recoveryCoordinator.isInitialized) {
+                recoveryCoordinator.onPeerPresent()
             }
-
-            closeWebRtcEngine()
-            callStateMachine.transitionTo(CallState.HANDSHAKE)
-            val router = sessionRouter ?: return@runOnUiThread
-
-            val engine = webRtcEngineFactory(this, eglBase!!, this, this)
-            webRtcEngine = engine
-            val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
-            engine.createPeerConnection(router.isOfferer, startingBitrate)
-            dataChannelController.dataChannel = engine.dataChannel
-
-            router.startHandshake()
         }
     }
 
@@ -651,15 +654,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onConnectionLostTriggerReconnect() {
         runOnUiThread {
-            if (callStateMachine.currentState == CallState.RECONNECTING) {
-                // A phone already reconnecting ignores reconnect (Requirement 5)
-                return@runOnUiThread
+            if (::recoveryCoordinator.isInitialized) {
+                recoveryCoordinator.triggerReconnect()
             }
-            callStateMachine.transitionTo(CallState.RECONNECTING)
-            // Trigger ICE restart: send reconnect and reconnect to daemon
-            dataChannelController.sendReconnect()
-            sessionRouter?.startIceRestart()
-            signalingClient?.connect()
         }
     }
 
@@ -709,14 +706,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onReconnectRequested() {
         runOnUiThread {
-            if (callStateMachine.currentState == CallState.RECONNECTING) {
-                // A phone already reconnecting ignores reconnect (Requirement 5)
-                return@runOnUiThread
+            if (::recoveryCoordinator.isInitialized) {
+                recoveryCoordinator.handleIncomingReconnect()
             }
-            // Requirement 5: Receiving reconnect must NOT send one back!
-            callStateMachine.transitionTo(CallState.RECONNECTING)
-            sessionRouter?.startIceRestart()
-            signalingClient?.connect()
         }
     }
 
@@ -862,7 +854,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         startService(serviceIntent)
 
         closeWebRtcEngine()
-        pendingRecoveryOfferPayload = null
+        if (::recoveryCoordinator.isInitialized) {
+            recoveryCoordinator.pendingRecoveryPayloads.clear()
+        }
         signalingClient?.disconnect()
         signalingClient = null
         sessionRouter?.reset()
