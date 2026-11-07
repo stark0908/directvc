@@ -110,9 +110,9 @@ Every state has a timeout, so a phone can never get stuck.
 **Ending a Call:** Tapping End Call sends End Call and closes the app. A phone never reconnects automatically after End Call, so the camera and mic cannot turn back on without a user action.
 
 **Handshake Reliability:**
-* `hello`, `sig`, and `offer` are resent every 2 seconds as identical bytes until the expected reply arrives, so a resent `enc` message keeps its original counter. A repeated `offer` is answered again with the same answer.
-* A `hello` with a new nonce means the peer restarted its handshake. The phone discards its unfinished handshake and replies with a fresh `hello`, which prevents a transcript mismatch deadlock. An active session is replaced only after the new signature verifies.
-* To save a round trip, the offerer sends its encrypted `offer` immediately after its `sig`, without waiting for the answerer's `sig`. The answerer holds the `offer` until the signature verifies, and the offerer accepts an `answer` only after verifying the answerer's signature.
+* Handshake messages are not resent, because signaling runs over a reliable WebSocket. If a message is lost, the 15-second handshake timeout reconnects and starts a fresh handshake.
+* A `hello` with a new nonce means the peer restarted its handshake. The phone discards its unfinished handshake and replies with a fresh `hello`, which prevents a transcript mismatch deadlock. A `hello` with the same nonce is ignored. An active session keeps its keys and is replaced only after the new signature verifies.
+* To save a round trip, the offerer sends its encrypted `offer` immediately after its `sig`, without waiting for the answerer's `sig`. The answerer holds the `offer` until the signature verifies, and the offerer accepts an `answer` only after verifying the answerer's signature. Any other `enc` message that arrives before the signature verifies is dropped and never ends the session.
 * Repeated messages with the same `gen` are handled safely and do not change state.
 * An `ice` message with an empty `cand` marks the end of candidates.
 * `peer_left` during a handshake returns the phone to Waiting for Peer, and discards unused session data.
@@ -125,7 +125,7 @@ Every state has a timeout, so a phone can never get stuck.
 * **Detection:** ICE timeouts are tuned to detect a lost path in about 2 seconds.
 * **Grace Period:** A phone waits 1 second for ICE to recover by itself, to avoid restarts on brief loss.
 * **Peer Notification:** A phone that detects trouble sends `reconnect` over any working path. Each phone also reacts independently, because the other path may be fully lost.
-* **Restart Path:** The offerer starts an ICE restart with a higher `gen`, using `enc` messages under the existing session keys. These go over the data channel if a path still works, otherwise through the daemon. No new Keystore signature is needed.
+* **Restart Path:** The offerer starts an ICE restart with a higher `gen`, using `enc` messages under the existing session keys. These go over the data channel if a path still works, otherwise through the daemon. If no answer arrives within 5 seconds, the offerer sends a new offer with a higher `gen`, until the recovery window ends. No new Keystore signature is needed.
 * **Recovery Window:** The phones keep trying for 60 seconds, then the call ends. Daemon-based recovery needs the laptop to be on.
 
 ### 2.3 Media Resilience
@@ -216,7 +216,7 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 
 ### 3.3 Media Stream Security
 * **Transport Encryption:** WebRTC media is encrypted via **DTLS-SRTP**.
-* **Enforced Cipher Suites:** Only `SRTP_AEAD_AES_256_GCM` is offered for media, which may require a WebRTC build patch. DTLS must use ephemeral key exchange, ECDSA certificates, and AES-256-GCM.
+* **Enforced Cipher Suites:** Only `SRTP_AEAD_AES_256_GCM` is offered for media, which may require a WebRTC build patch. DTLS is capped at version 1.2, because the cipher list does not control DTLS 1.3 suites. It must use ephemeral key exchange, ECDSA certificates, and AES-256-GCM.
 * **Negotiation Check:** Both phones confirm the negotiated DTLS and SRTP ciphers from WebRTC stats as soon as the connection is up, and abort if either is not allowed. A missing or unknown cipher value counts as not allowed.
 * **Zero Frame-Level Bloat:** SFrame / Insertable Streams are excluded. DTLS-SRTP is strictly end-to-end between the two devices because the DTLS fingerprints travel inside SDP encrypted with the session keys, and those keys come from a handshake verified against the pinned identities. The certificates themselves are not signed by the identity keys.
 
@@ -274,6 +274,7 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 ### 4.2 WebRTC Custom Build & Codec Enforcement
 * **Target Architecture:** `arm64-v8a` only. 32-bit ARM, x86, and software video codecs (libvpx VP8/VP9, openh264, AV1 software) are stripped from the compilation build where practical. Removing libvpx may need patches; if so, it stays linked but unused.
 * **Custom Build Only:** Production uses the custom WebRTC build, not a prebuilt library such as `stream-webrtc-android`.
+* **Repeatable Build:** The build script pins an exact WebRTC revision, works from a clean checkout, and stops if any patch fails to apply.
 * **H.265 Enablement:** H.265 support is explicitly enabled in the WebRTC build, and RTP packetization is verified on both phones before other work starts.
 * **Hardware Enforcement:** Implement a custom `CustomHardwareVideoEncoderFactory` verifying that `c2.qti.hevc.encoder` is explicitly prioritized and selected over any generic or software encoders.
 * **Fallback Strategy:** Hardware H.264 (`c2.qti.avc.encoder`) is retained solely as a fallback if H.265 initial end-to-end device testing fails. Software fallback is disabled.
@@ -392,7 +393,7 @@ Add these only if measurements show a need:
 * **Key Expiry:** Tailscale key expiry is turned off for this laptop in the Tailscale admin console.
 * **Before a Call:** Tailscale does not start at boot, so the laptop owner runs `sudo systemctl start tailscaled` first. If Tailscale is stopped, `directvc up` prints that command and exits without starting anything.
 * **During a Call:** `directvc up` blocks sleep, including when the lid closes, until `directvc down` runs. The block uses `systemd-inhibit` with `sleep:handle-lid-switch`, and is released whenever the daemon exits, including idle shutdown.
-* **Failed Steps:** If any step of `directvc up` or `directvc down` fails, the command says which step failed and exits with an error. It never reports success for a step that did not work.
+* **Failed Steps:** If any step of `directvc up` or `directvc down` fails, the command says which step failed and exits with an error. It never reports success for a step that did not work. `directvc up` also fails if the daemon is not running or the sleep block was not taken.
 * **Forgotten Server:** The daemon goes offline by itself 4 hours after the last phone connection. A shorter limit could stop it during a long direct call, because phones disconnect from it once connected.
 * **Live Check:** `directvc up` reports the local daemon and `tailscale funnel status`. It cannot fully prove public access, because the laptop may resolve its Tailscale name locally. A phone showing that the server is live is the real test.
 
@@ -471,7 +472,7 @@ An `enc` payload decrypts to one of these messages:
 * **Additional Data:** The label `"DirectVC-enc-v1"` followed by the 8-byte counter.
 * **Receiving `enc`:** The receiver verifies the AES-GCM tag before it looks at or changes any counter state. Then:
   * **Invalid tag:** The message is dropped. It never ends the session, because anyone on the relay path could send one.
-  * **Already accepted counter:** The message is a duplicate and is not processed again. A repeated `offer` gets the same `answer` again.
+  * **Already accepted counter:** The message is a duplicate and is not processed again.
   * **New counter:** The message is accepted, even if it arrives late. The receiver remembers the last 64 counters, because the data channel and daemon paths can deliver out of order.
   * **Older than the 64-counter window:** The message is dropped.
 

@@ -63,7 +63,7 @@ systemctl --user daemon-reload
 ```bash
 directvc up
 ```
-This blocks system sleep during calls, starts the user service, and verifies the public HTTPS/WSS mapping on `wss://<machine>.<tailnet>.ts.net/ws`.
+This blocks system sleep during calls, starts the user service, turns on Funnel, and reports status. It cannot fully prove public access to `wss://<machine>.<tailnet>.ts.net/ws`, so a phone showing that the server is live is the real test.
 
 ---
 
