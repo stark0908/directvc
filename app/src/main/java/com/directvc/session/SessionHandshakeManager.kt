@@ -54,10 +54,17 @@ class SessionHandshakeManager(
         private set
 
     // Counter nonces (start at 1, per direction)
+    private val sendLock = Any()
+    private val recvLock = Any()
+
     var sendCounter: Long = 1L
+        get() = synchronized(sendLock) { field }
         private set
+
     var maxReceivedCounter: Long = 0L
+        get() = synchronized(recvLock) { field }
         private set
+
     val lastReceivedCounter: Long
         get() = maxReceivedCounter
 
@@ -68,6 +75,11 @@ class SessionHandshakeManager(
     var lastEncryptedAnswer: JSONObject? = null
         private set
 
+    // Offerer tracks offers by gen and current gen for answer offer_hash & gen validation
+    var currentOfferGen: Int = 1
+        private set
+    private val sentOffersByGen = mutableMapOf<Int, String>()
+
     // Offerer holds offer SDP for offer_hash check; Answerer holds offer until signature verifies
     var heldOfferPayload: JSONObject? = null
         private set
@@ -77,7 +89,7 @@ class SessionHandshakeManager(
     var peerSignatureVerified: Boolean = false
         private set
 
-    fun getAcceptedCounters(): Set<Long> = acceptedCounters.toSet()
+    fun getAcceptedCounters(): Set<Long> = synchronized(recvLock) { acceptedCounters.toSet() }
 
     /**
      * Launch: generate in-memory ephemeral X25519 keypair and 32-byte nonce.
@@ -86,9 +98,15 @@ class SessionHandshakeManager(
     fun startSession(): JSONObject {
         localNonce = CryptoUtils.generateRandomNonce(32)
         localEphemeralKeyPair = SessionCrypto.generateEphemeralX25519()
-        sendCounter = 1L
-        maxReceivedCounter = 0L
-        acceptedCounters.clear()
+        synchronized(sendLock) {
+            sendCounter = 1L
+            currentOfferGen = 1
+            sentOffersByGen.clear()
+        }
+        synchronized(recvLock) {
+            maxReceivedCounter = 0L
+            acceptedCounters.clear()
+        }
         lastProcessedOfferSdp = null
         lastEncryptedAnswer = null
         peerSignatureVerified = false
@@ -201,7 +219,11 @@ class SessionHandshakeManager(
         if (!isOfferer) {
             throw IllegalStateException("Only the offerer can create an offer")
         }
-        sentOfferSdp = sdp
+        synchronized(sendLock) {
+            currentOfferGen = gen
+            sentOffersByGen[gen] = sdp
+            sentOfferSdp = sdp
+        }
         val offerMsg = JSONObject().apply {
             put("t", "offer")
             put("gen", gen)
@@ -268,6 +290,7 @@ class SessionHandshakeManager(
 
     /**
      * Offerer receives encrypted answer. Verifies signature first, then decrypts and checks offer_hash.
+     * Section 3.2 & 7.3: Verifies offer_hash and gen on every answer, dropping answers for older gen.
      */
     fun receiveEncryptedAnswer(encJson: JSONObject): JSONObject? {
         if (!isOfferer) {
@@ -279,14 +302,26 @@ class SessionHandshakeManager(
             return null
         }
         val decrypted = decryptPayload(encJson) ?: return null
+        if (decrypted.optString("t") != "answer") {
+            return null
+        }
+
+        val answerGen = decrypted.optInt("gen", 1)
+        // Drop answers for an older gen
+        if (answerGen < currentOfferGen) {
+            return null
+        }
+
         val offerHashB64 = decrypted.optString("offer_hash", "")
         if (offerHashB64.isEmpty()) {
             return null
         }
         val receivedHash = CryptoUtils.fromBase64Url(offerHashB64)
 
-        val myOfferSdp = sentOfferSdp ?: throw IllegalStateException("No sent offer SDP recorded")
-        val expectedHash = CryptoUtils.computeSha256(myOfferSdp.toByteArray(Charsets.UTF_8))
+        val expectedOfferSdp = synchronized(sendLock) {
+            sentOffersByGen[answerGen] ?: sentOfferSdp
+        } ?: throw IllegalStateException("No sent offer SDP recorded for gen $answerGen")
+        val expectedHash = CryptoUtils.computeSha256(expectedOfferSdp.toByteArray(Charsets.UTF_8))
 
         if (!receivedHash.contentEquals(expectedHash)) {
             abortSession("Offer hash mismatch on answer! Handshake binding violated.")
@@ -325,12 +360,16 @@ class SessionHandshakeManager(
 
     /**
      * Encrypt any payload using sendKey with strictly incrementing counter.
+     * Thread-safe: synchronized(sendLock) guarantees a counter is never reused.
      */
     fun encryptPayload(plaintextJson: JSONObject): JSONObject {
         val key = sendKey ?: throw IllegalStateException("Session send key not initialized")
-        val ctr = sendCounter++
-        val plaintextBytes = plaintextJson.toString().toByteArray(Charsets.UTF_8)
-        val ciphertext = SessionCrypto.encryptAesGcm(key, ctr, plaintextBytes)
+        val (ctr, ciphertext) = synchronized(sendLock) {
+            val c = sendCounter++
+            val plaintextBytes = plaintextJson.toString().toByteArray(Charsets.UTF_8)
+            val ct = SessionCrypto.encryptAesGcm(key, c, plaintextBytes)
+            Pair(c, ct)
+        }
 
         return JSONObject().apply {
             put("t", "enc")
@@ -380,27 +419,27 @@ class SessionHandshakeManager(
             return null
         }
 
-        // 2. Window check: older than 64-counter window is dropped
-        val windowFloor = maxReceivedCounter - 64
-        if (ctr <= windowFloor) {
-            return null
-        }
-
-        // 3. Duplicate check: already accepted counter is not processed again
-        if (acceptedCounters.contains(ctr)) {
-            // A repeated offer gets the same answer again
-            if (plaintextJson.optString("t") == "offer") {
-                return plaintextJson
+        // 2-4. Synchronized counter window and duplicate checks
+        synchronized(recvLock) {
+            val windowFloor = maxReceivedCounter - 64
+            if (ctr <= windowFloor) {
+                return null
             }
-            return null
-        }
 
-        // 4. New counter: accept it, even if late, and track within 64-counter window
-        acceptedCounters.add(ctr)
-        if (ctr > maxReceivedCounter) {
-            maxReceivedCounter = ctr
-            val newFloor = maxReceivedCounter - 64
-            acceptedCounters.removeIf { it <= newFloor }
+            if (acceptedCounters.contains(ctr)) {
+                // A repeated offer gets the same answer again
+                if (plaintextJson.optString("t") == "offer") {
+                    return plaintextJson
+                }
+                return null
+            }
+
+            acceptedCounters.add(ctr)
+            if (ctr > maxReceivedCounter) {
+                maxReceivedCounter = ctr
+                val newFloor = maxReceivedCounter - 64
+                acceptedCounters.removeIf { it <= newFloor }
+            }
         }
 
         return plaintextJson
@@ -413,10 +452,19 @@ class SessionHandshakeManager(
     }
 
     fun eraseSession() {
-        sendKey?.let { SessionCrypto.wipeKey(it) }
-        recvKey?.let { SessionCrypto.wipeKey(it) }
-        sendKey = null
-        recvKey = null
+        synchronized(sendLock) {
+            sendKey?.let { SessionCrypto.wipeKey(it) }
+            sendKey = null
+            sendCounter = 1L
+            sentOffersByGen.clear()
+            currentOfferGen = 1
+        }
+        synchronized(recvLock) {
+            recvKey?.let { SessionCrypto.wipeKey(it) }
+            recvKey = null
+            maxReceivedCounter = 0L
+            acceptedCounters.clear()
+        }
         transcript = null
         localNonce = ByteArray(0)
         peerNonce = null
@@ -424,8 +472,6 @@ class SessionHandshakeManager(
         heldOfferPayload = null
         sentOfferSdp = null
         peerSignatureVerified = false
-        maxReceivedCounter = 0L
-        acceptedCounters.clear()
         lastProcessedOfferSdp = null
         lastEncryptedAnswer = null
     }

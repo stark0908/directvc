@@ -22,7 +22,7 @@ export PATH="$BUILD_DIR/depot_tools:$PATH"
 if [ ! -d "src" ]; then
     echo "Fetching WebRTC for Android at pinned revision $WEBRTC_REVISION..."
     fetch --nohooks --no-history webrtc_android
-    (cd src && git checkout "$WEBRTC_REVISION" && gclient sync -D --no-history --nohooks)
+    (cd src && git checkout "$WEBRTC_REVISION" && gclient sync -D --no-history --nohooks && gclient runhooks)
 fi
 
 cd "$BUILD_DIR/src"

@@ -44,6 +44,9 @@ class SignalingClient(
     private var retryCount = 0
     private var retryRunnable: Runnable? = null
 
+    var isAuthenticated: Boolean = false
+        private set
+
     // Section 7.3: retry automatically after 1, 2, 4, 8, then every 10 seconds
     private val retryIntervalsMs = longArrayOf(1000L, 2000L, 4000L, 8000L, 10000L)
 
@@ -78,12 +81,14 @@ class SignalingClient(
 
     fun disconnect() {
         isClosed = true
+        isAuthenticated = false
         cancelRetry()
         webSocket?.close(1000, "Normal disconnect")
         webSocket = null
     }
 
     fun clearDeadSocket() {
+        isAuthenticated = false
         webSocket?.cancel()
         webSocket = null
     }
@@ -127,7 +132,10 @@ class SignalingClient(
                     }
                     ws.send(authJson.toString())
                 }
-                "auth_ok" -> handler.post { listener.onAuthOk() }
+                "auth_ok" -> {
+                    isAuthenticated = true
+                    handler.post { listener.onAuthOk() }
+                }
                 "peer_present" -> handler.post { listener.onPeerPresent() }
                 "peer_left" -> handler.post { listener.onPeerLeft() }
                 "pair_ready" -> handler.post { listener.onPairReady() }
@@ -147,6 +155,7 @@ class SignalingClient(
     }
 
     private fun handleConnectionClosed(code: Int, reason: String) {
+        isAuthenticated = false
         if (code == 4401 || code == 4403 || code == 4409) {
             handler.post { listener.onAuthFailed(code, reason) }
             return
@@ -157,6 +166,7 @@ class SignalingClient(
     }
 
     private fun handleConnectionFailed(error: String) {
+        isAuthenticated = false
         if (!isClosed) {
             scheduleRetry(error)
         }

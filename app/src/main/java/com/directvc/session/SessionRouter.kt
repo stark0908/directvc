@@ -43,12 +43,13 @@ class DefaultSessionScheduler(
 
 interface SessionRouterListener {
     fun sendRelayMessage(json: JSONObject)
-    fun onCreateOffer(gen: Int, onOfferReady: (sdp: String) -> Unit)
+    fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (sdp: String) -> Unit)
     fun onOfferReceived(sdp: String, gen: Int, onAnswerReady: (sdp: String) -> Unit)
     fun onAnswerReceived(sdp: String, gen: Int)
     fun onIceCandidateReceived(mid: String, mline: Int, cand: String)
     fun onEndOfCandidates()
     fun onSessionActivated(isOfferer: Boolean)
+    fun onSessionReplaced(isOfferer: Boolean)
     fun onProtocolMismatch(error: String)
     fun onHandshakeFailed(reason: String)
     fun onReconnectRequired(reason: String)
@@ -95,6 +96,7 @@ class SessionRouter(
     private var iceRestartStartTimeMs: Long = 0L
 
     private val handshakeTimeoutToken = Any()
+    private val pendingHandshakeTimeoutToken = Any()
     private val iceRetryToken = Any()
 
     companion object {
@@ -172,13 +174,20 @@ class SessionRouter(
         // 2. Active session check (crash rejoin or forged hello during active call)
         if (state == RouterState.ACTIVE && activeHandshakeManager != null) {
             // Section 2.1: An active session keeps its keys and is replaced only after the new signature verifies.
+            cancelPendingHandshakeTimeout()
+            pendingHandshakeManager?.eraseSession()
+
             val pending = SessionHandshakeManager(localSigner, pinnedPeerPublicKey)
             pendingHandshakeManager = pending
+            schedulePendingHandshakeTimeout()
+
             val myHello = pending.startSession()
 
             val sigJson = try {
                 pending.handlePeerHello(json)
             } catch (_: Exception) {
+                cancelPendingHandshakeTimeout()
+                pendingHandshakeManager?.eraseSession()
                 pendingHandshakeManager = null
                 return
             }
@@ -186,12 +195,8 @@ class SessionRouter(
             listener.sendRelayMessage(myHello)
             listener.sendRelayMessage(sigJson)
 
-            if (pending.isOfferer) {
-                listener.onCreateOffer(iceGeneration) { offerSdp ->
-                    val encOffer = pending.createEncryptedOffer(offerSdp, iceGeneration)
-                    listener.sendRelayMessage(encOffer)
-                }
-            }
+            // Requirement 6: Until the new signature verifies, the phone creates NO offer
+            // and changes NO WebRTC state.
             return
         }
 
@@ -229,7 +234,8 @@ class SessionRouter(
         listener.sendRelayMessage(sigJson)
 
         if (hm.isOfferer) {
-            listener.onCreateOffer(iceGeneration) { offerSdp ->
+            iceGeneration = 1
+            listener.onCreateOffer(iceGeneration, isIceRestart = false) { offerSdp ->
                 val encOffer = hm.createEncryptedOffer(offerSdp, iceGeneration)
                 listener.sendRelayMessage(encOffer)
             }
@@ -243,13 +249,25 @@ class SessionRouter(
             try {
                 pending.handlePeerSig(json)
                 // Peer signature successfully verified! Safe to replace active session keys
+                cancelPendingHandshakeTimeout()
+
+                // Requirement 6 & Section 2.1:
+                // Once the signature verifies, the old peer connection is closed and a new one is created.
+                listener.onSessionReplaced(pending.isOfferer)
+
                 activeHandshakeManager?.eraseSession()
                 activeHandshakeManager = pending
                 pendingHandshakeManager = null
                 state = RouterState.ACTIVE
                 cancelHandshakeTimeout()
 
-                if (!activeHandshakeManager!!.isOfferer) {
+                if (activeHandshakeManager!!.isOfferer) {
+                    iceGeneration = 1
+                    listener.onCreateOffer(iceGeneration, isIceRestart = false) { offerSdp ->
+                        val encOffer = activeHandshakeManager!!.createEncryptedOffer(offerSdp, iceGeneration)
+                        listener.sendRelayMessage(encOffer)
+                    }
+                } else {
                     val held = activeHandshakeManager!!.processHeldOffer()
                     if (held != null) {
                         val gen = held.optInt("gen", 1)
@@ -263,6 +281,7 @@ class SessionRouter(
                 listener.onSessionActivated(activeHandshakeManager!!.isOfferer)
             } catch (_: Exception) {
                 // Forged hello or invalid sig: discard pending without disturbing active session
+                cancelPendingHandshakeTimeout()
                 pending.eraseSession()
                 pendingHandshakeManager = null
             }
@@ -299,11 +318,36 @@ class SessionRouter(
     }
 
     private fun handleEnc(json: JSONObject) {
-        val targetHm = when {
-            pendingHandshakeManager != null -> pendingHandshakeManager
-            activeHandshakeManager != null -> activeHandshakeManager
-            else -> currentHandshakeManager
-        } ?: return
+        // Requirement 6: During an active session, pending handshakes must not block valid enc messages.
+        // If an active session is running, first try to decrypt under the active session keys.
+        if (state == RouterState.ACTIVE && activeHandshakeManager != null) {
+            val activeHm = activeHandshakeManager!!
+            val decrypted = activeHm.decryptPayload(json)
+            if (decrypted != null) {
+                handleDecryptedPayload(activeHm, decrypted)
+                return
+            }
+
+            // Decryption under active session keys failed.
+            // Check if this is an initial offer held for an unverified pending handshake on the answerer.
+            val pending = pendingHandshakeManager
+            if (pending != null) {
+                if (!pending.peerSignatureVerified) {
+                    if (!pending.isOfferer) {
+                        pending.receiveEncryptedOffer(json)
+                    }
+                } else {
+                    val pendingDecrypted = pending.decryptPayload(json)
+                    if (pendingDecrypted != null) {
+                        handleDecryptedPayload(pending, pendingDecrypted)
+                    }
+                }
+            }
+            return
+        }
+
+        // Initial handshake (no active session yet)
+        val targetHm = currentHandshakeManager ?: return
 
         // Section 2.1: Any enc message arriving on offerer before peer signature verifies is dropped
         // and never ends the session.
@@ -317,37 +361,24 @@ class SessionRouter(
             }
         }
 
-        // Offerer waiting for initial answer
-        if (targetHm.isOfferer && state != RouterState.ACTIVE) {
-            val decryptedAnswer = targetHm.receiveEncryptedAnswer(json)
-            if (decryptedAnswer != null) {
-                val sdp = decryptedAnswer.getString("sdp")
-                val gen = decryptedAnswer.optInt("gen", 1)
-                cancelHandshakeTimeout()
-                cancelIceRestartRetry()
-                activeHandshakeManager = targetHm
-                currentHandshakeManager = null
-                state = RouterState.ACTIVE
-                listener.onAnswerReceived(sdp, gen)
-                listener.onSessionActivated(true)
-                return
-            }
-        }
-
         val decrypted = targetHm.decryptPayload(json) ?: return
+        handleDecryptedPayload(targetHm, decrypted)
+    }
+
+    private fun handleDecryptedPayload(hm: SessionHandshakeManager, decrypted: JSONObject) {
         when (decrypted.optString("t")) {
             "offer" -> {
                 val gen = decrypted.optInt("gen", 1)
                 val sdp = decrypted.getString("sdp")
-                val existingAnswer = targetHm.getAnswerForOffer(decrypted)
+                val existingAnswer = hm.getAnswerForOffer(decrypted)
                 if (existingAnswer != null) {
                     listener.sendRelayMessage(existingAnswer)
                 } else {
                     listener.onOfferReceived(sdp, gen) { answerSdp ->
-                        val encAns = targetHm.createEncryptedAnswer(answerSdp, sdp, gen)
+                        val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
                         listener.sendRelayMessage(encAns)
                         if (state != RouterState.ACTIVE) {
-                            activeHandshakeManager = targetHm
+                            activeHandshakeManager = hm
                             currentHandshakeManager = null
                             state = RouterState.ACTIVE
                             cancelHandshakeTimeout()
@@ -357,17 +388,36 @@ class SessionRouter(
                 }
             }
             "answer" -> {
-                val gen = decrypted.optInt("gen", 1)
+                if (!hm.isOfferer) return
+                // Requirement 8: verify offer_hash and gen on every answer, including ICE restarts.
+                // Drop answers for an older gen.
+                val answerGen = decrypted.optInt("gen", 1)
+                if (answerGen < hm.currentOfferGen) {
+                    return
+                }
+
+                val offerHashB64 = decrypted.optString("offer_hash", "")
+                if (offerHashB64.isEmpty()) return
+                val receivedHash = CryptoUtils.fromBase64Url(offerHashB64)
+
+                val expectedOfferSdp = hm.sentOfferSdp ?: return
+                val expectedHash = CryptoUtils.computeSha256(expectedOfferSdp.toByteArray(Charsets.UTF_8))
+
+                if (!receivedHash.contentEquals(expectedHash)) {
+                    hm.abortSession("Offer hash mismatch on answer! Handshake binding violated.")
+                    throw SecurityException(hm.failureReason)
+                }
+
                 val sdp = decrypted.getString("sdp")
                 cancelIceRestartRetry()
                 if (state != RouterState.ACTIVE) {
-                    activeHandshakeManager = targetHm
+                    activeHandshakeManager = hm
                     currentHandshakeManager = null
                     state = RouterState.ACTIVE
                     cancelHandshakeTimeout()
                     listener.onSessionActivated(true)
                 }
-                listener.onAnswerReceived(sdp, gen)
+                listener.onAnswerReceived(sdp, answerGen)
             }
             "ice" -> {
                 val cand = decrypted.optString("cand", "")
@@ -395,7 +445,7 @@ class SessionRouter(
 
     private fun sendIceRestartOfferWithRetry(gen: Int) {
         val hm = activeHandshakeManager ?: return
-        listener.onCreateOffer(gen) { offerSdp ->
+        listener.onCreateOffer(gen, isIceRestart = true) { offerSdp ->
             val encOffer = hm.createEncryptedOffer(offerSdp, gen)
             listener.sendRelayMessage(encOffer)
 
@@ -430,12 +480,24 @@ class SessionRouter(
         scheduler.cancel(handshakeTimeoutToken)
     }
 
+    private fun schedulePendingHandshakeTimeout() {
+        scheduler.postDelayed(HANDSHAKE_TIMEOUT_MS, pendingHandshakeTimeoutToken) {
+            pendingHandshakeManager?.eraseSession()
+            pendingHandshakeManager = null
+        }
+    }
+
+    fun cancelPendingHandshakeTimeout() {
+        scheduler.cancel(pendingHandshakeTimeoutToken)
+    }
+
     fun cancelIceRestartRetry() {
         scheduler.cancel(iceRetryToken)
     }
 
     fun reset() {
         cancelHandshakeTimeout()
+        cancelPendingHandshakeTimeout()
         cancelIceRestartRetry()
         currentHandshakeManager?.eraseSession()
         currentHandshakeManager = null

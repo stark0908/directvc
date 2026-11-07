@@ -210,7 +210,15 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - On the laptop, run `directvc pending` to inspect the two ECDSA public key fingerprints.
     - Run `directvc approve <code>` using the 8-digit code. Confirm the keys are atomically saved to `~/.config/directvc/approved_keys.json`.
     - Verify both phones transition to "Waiting for peer…" and Keystore pairing lock is engaged.
-31. **Phase 13 Gate: User Sign-Off for Real Use (Human Gate):**
-    - Complete tests 1 through 30 on physical hardware between OnePlus 12R and Samsung Galaxy S24.
+31. **Real ICE Restart on Physical Network Switch (Device):**
+    - Place OnePlus 12R and Samsung Galaxy S24 in an active call.
+    - Disconnect Wi-Fi on Phone A, triggering ICE disconnection.
+    - Verify logcat confirms:
+      1. WebRtcEngine creates offer with `IceRestart=true` constraint and `peerConnection.restartIce()`.
+      2. Offer generation increments (`gen >= 2`).
+      3. Offer and answer exchange occurs over the encrypted data channel (if open) or authenticated daemon relay without recreating `WebRtcEngine` or opening a second peer connection.
+      4. Call remains in `RECONNECTING` state throughout recovery, and returns to `CONNECTED` upon renegotiated media flow.
+32. **Phase 13 Gate: User Sign-Off for Real Use (Human Gate):**
+    - Complete tests 1 through 31 on physical hardware between OnePlus 12R and Samsung Galaxy S24.
     - Verify a continuous 30-minute 1080p call between City A and City B over 5G.
     - Sign off for production daily communication.

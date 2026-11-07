@@ -14,15 +14,41 @@ interface DataChannelListener {
     fun onKeyframeRequested()
 }
 
+interface IDataChannelWrapper {
+    fun state(): DataChannel.State
+    fun send(buffer: DataChannel.Buffer): Boolean
+    fun registerObserver(observer: DataChannel.Observer)
+    fun unregisterObserver()
+    fun close()
+}
+
+class RealDataChannelWrapper(private val dc: DataChannel) : IDataChannelWrapper {
+    override fun state(): DataChannel.State = dc.state()
+    override fun send(buffer: DataChannel.Buffer): Boolean = dc.send(buffer)
+    override fun registerObserver(observer: DataChannel.Observer) = dc.registerObserver(observer)
+    override fun unregisterObserver() = dc.unregisterObserver()
+    override fun close() = dc.close()
+}
+
 class DataChannelController(
     private val listener: DataChannelListener
 ) : DataChannel.Observer {
 
-    var dataChannel: DataChannel? = null
+    var channelWrapper: IDataChannelWrapper? = null
         set(value) {
             field = value
             value?.registerObserver(this)
         }
+
+    var dataChannel: DataChannel?
+        get() = null
+        set(value) {
+            channelWrapper = if (value != null) RealDataChannelWrapper(value) else null
+        }
+
+    fun isDataChannelOpen(): Boolean {
+        return channelWrapper?.state() == DataChannel.State.OPEN
+    }
 
     fun sendEndCall() {
         val json = JSONObject().apply { put("t", "end_call") }
@@ -53,9 +79,9 @@ class DataChannelController(
         sendMessage(json)
     }
 
-    fun sendReconnect() {
+    fun sendReconnect(): Boolean {
         val json = JSONObject().apply { put("t", "reconnect") }
-        sendMessage(json)
+        return sendMessage(json)
     }
 
     fun sendKeyframeRequest() {
@@ -63,17 +89,17 @@ class DataChannelController(
         sendMessage(json)
     }
 
-    fun sendEncryptedPayload(encJson: JSONObject) {
-        sendMessage(encJson)
+    fun sendEncryptedPayload(encJson: JSONObject): Boolean {
+        return sendMessage(encJson)
     }
 
-    private fun sendMessage(json: JSONObject) {
-        val dc = dataChannel ?: return
-        if (dc.state() != DataChannel.State.OPEN) return
+    private fun sendMessage(json: JSONObject): Boolean {
+        val dc = channelWrapper ?: return false
+        if (dc.state() != DataChannel.State.OPEN) return false
 
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
         val buffer = DataChannel.Buffer(ByteBuffer.wrap(bytes), false)
-        dc.send(buffer)
+        return dc.send(buffer)
     }
 
     override fun onBufferedAmountChange(previousAmount: Long) {}

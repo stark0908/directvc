@@ -110,3 +110,16 @@ This document records technical and design decisions made during the implementat
 ### 23. Daemon Lifecycle and Inhibitor Verification
 * **Decision:** Updated `directvc up` to verify that the signaling daemon is actively accepting TCP connections on `127.0.0.1:8787` (with retry loop) and queries `systemd-inhibit --list` to confirm that the DirectVC inhibitor is active holding `sleep` and `handle-lid-switch`. If either check fails, `up` fails immediately and names the failed step. Updated `directvc down` to verify `systemctl --user stop directvc.service` and name any failed stop step instead of silently ignoring failures.
 * **Rationale:** Guarantees that neither daemon listening errors nor denied sleep inhibitors go unnoticed during laptop startup.
+
+### 24. Network Recovery, Counter Safety, and Engine Lifecycle
+* **Decision:** Resolved all Phase 4 and Phase 7 recovery and security issues:
+  1. **Real ICE Restart:** Configured `WebRtcEngine.createOffer()` with `IceRestart=true` constraint and invokes `peerConnection?.restartIce()`.
+  2. **Single Peer Connection Lifecycle:** Enforced that `onPeerPresent()` during recovery (`CallState.RECONNECTING`) never creates a new `WebRtcEngine`. In addition, every engine replacement (`createAndReplaceEngine`, `onSessionReplaced`, `onRejoinClicked`, `onTryAgainClicked`) calls `close()` on the previous engine before instantiating a new one.
+  3. **Recovery State Clamping:** Offerer and answerer remain strictly in `CallState.RECONNECTING` (using the 60-second recovery timeout) during ICE restart offer/answer exchanges, preventing premature transition to `CallState.CONNECTING` or the 20-second timeout.
+  4. **Multi-Path Recovery Channeling:** Enforced that recovery `enc` payloads route over the encrypted WebRTC data channel when open (`dataChannelController.isDataChannelOpen()`), fallback to authenticated signaling daemon relay, or are staged in `pendingRecoveryPayload` until daemon authentication (`onAuthOk()`).
+  5. **Reconnect Loop Prevention:** Incoming `reconnect` messages never trigger an outbound `reconnect` reply, and a device already in `CallState.RECONNECTING` drops subsequent `reconnect` requests.
+  6. **Pending Handshake Isolation & Timeout:** During an active call, incoming unverified handshakes stage in `pendingHandshakeManager` with a 15-second timeout and do not block valid active session `enc` messages or mutate WebRTC state before signature verification. After signature verification, the old connection closes and the new engine is promoted.
+  7. **Atomic AES-256-GCM Counter Thread-Safety:** Enforced thread synchronization (`sendLock` and `recvLock`) around `sendCounter` increments, AES-GCM nonce generation, and decryption window checks to strictly prevent nonce reuse across WebRTC and main worker threads.
+  8. **Generational Answer and Offer Hash Verification:** Tracked `currentOfferGen` and `sentOffersByGen`, dropping answers for older generations (`gen < currentOfferGen`) and verifying SHA-256 `offer_hash` on all initial and ICE restart answers.
+* **Rationale:** Enforces bulletproof P2P recovery without infinite loops, state corruption, or cryptographic vulnerability under concurrent network events.
+

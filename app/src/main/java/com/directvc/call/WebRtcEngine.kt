@@ -48,13 +48,41 @@ interface WebRtcEventListener {
     fun onCipherNegotiationRejected(reason: String)
 }
 
+interface IWebRtcEngine {
+    val isClosed: Boolean
+    val dataChannel: DataChannel?
+    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
+    fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean = false)
+    fun createAnswer(sdpObserver: SdpObserver)
+    fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver)
+    fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver)
+    fun addRemoteIceCandidate(candidate: IceCandidate)
+    fun setAudioEnabled(enabled: Boolean)
+    fun setVideoEnabled(enabled: Boolean)
+    fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null)
+    fun requestKeyframe()
+    fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int)
+    fun startScreenShare(
+        mediaProjectionPermissionResultData: Intent,
+        targetWidth: Int,
+        targetHeight: Int,
+        projectionCallback: MediaProjection.Callback
+    )
+    fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int)
+    fun stopScreenShare()
+    fun close()
+}
+
 class WebRtcEngine(
     private val context: Context,
     private val eglBase: EglBase,
     private val listener: WebRtcEventListener,
     private val codecErrorHandler: CodecErrorHandler,
     private val handler: Handler = Handler(Looper.getMainLooper())
-) {
+) : IWebRtcEngine {
+
+    override var isClosed: Boolean = false
+        private set
 
     private var factory: PeerConnectionFactory? = null
     var peerConnection: PeerConnection? = null
@@ -75,7 +103,7 @@ class WebRtcEngine(
     var isScreenSharing: Boolean = false
         private set
 
-    var dataChannel: DataChannel? = null
+    override var dataChannel: DataChannel? = null
         private set
 
     var isDisconnectedFromDaemon = false
@@ -131,7 +159,7 @@ class WebRtcEngine(
         factory = builder.createPeerConnectionFactory()
     }
 
-    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS) {
+    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
@@ -345,13 +373,13 @@ class WebRtcEngine(
         } catch (_: Throwable) {}
     }
 
-    fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null) {
+    override fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler?) {
         try {
             videoCapturer?.switchCamera(handler)
         } catch (_: Throwable) {}
     }
 
-    fun requestKeyframe() {
+    override fun requestKeyframe() {
         // Force keyframe on encoder if supported
     }
 
@@ -359,7 +387,7 @@ class WebRtcEngine(
      * Section 6.2: Proactively scale down camera resolution (1080p -> 720p) and cap FPS
      * before thermal throttling.
      */
-    fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {
+    override fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {
         if (isScreenSharing) return
         val width = if (scaleDownTo720p) 1280 else VideoConfig.CAMERA_WIDTH
         val height = if (scaleDownTo720p) 720 else VideoConfig.CAMERA_HEIGHT
@@ -371,7 +399,7 @@ class WebRtcEngine(
     /**
      * Section 3.4 & 4.3: Seamlessly switch from camera to screen share without SDP renegotiation
      */
-    fun startScreenShare(
+    override fun startScreenShare(
         mediaProjectionPermissionResultData: Intent,
         targetWidth: Int,
         targetHeight: Int,
@@ -418,14 +446,14 @@ class WebRtcEngine(
         }
     }
 
-    fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {
+    override fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {
         if (!isScreenSharing) return
         try {
             screenCapturer?.changeCaptureFormat(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
         } catch (_: Throwable) {}
     }
 
-    fun stopScreenShare() {
+    override fun stopScreenShare() {
         if (!isScreenSharing) return
         isScreenSharing = false
 
@@ -459,10 +487,16 @@ class WebRtcEngine(
         }
     }
 
-    fun createOffer(sdpObserver: SdpObserver) {
+    override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
+        if (isIceRestart) {
+            peerConnection?.restartIce()
+        }
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+            if (isIceRestart) {
+                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            }
         }
         peerConnection?.createOffer(object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription?) {
@@ -480,7 +514,7 @@ class WebRtcEngine(
         }, constraints)
     }
 
-    fun createAnswer(sdpObserver: SdpObserver) {
+    override fun createAnswer(sdpObserver: SdpObserver) {
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
@@ -501,27 +535,27 @@ class WebRtcEngine(
         }, constraints)
     }
 
-    fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
+    override fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
         val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
         val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
         peerConnection?.setLocalDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
     }
 
-    fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
+    override fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
         val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
         val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
         peerConnection?.setRemoteDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
     }
 
-    fun addRemoteIceCandidate(candidate: IceCandidate) {
+    override fun addRemoteIceCandidate(candidate: IceCandidate) {
         peerConnection?.addIceCandidate(candidate)
     }
 
-    fun setAudioEnabled(enabled: Boolean) {
+    override fun setAudioEnabled(enabled: Boolean) {
         localAudioTrack?.setEnabled(enabled)
     }
 
-    fun setVideoEnabled(enabled: Boolean) {
+    override fun setVideoEnabled(enabled: Boolean) {
         localVideoTrack?.setEnabled(enabled)
         if (enabled) {
             startCameraCapture()
@@ -565,7 +599,8 @@ class WebRtcEngine(
         }
     }
 
-    fun close() {
+    override fun close() {
+        isClosed = true
         dataChannel?.unregisterObserver()
         dataChannel?.close()
         dataChannel = null
