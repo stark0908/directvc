@@ -43,6 +43,7 @@ object AudioConfig {
 
         val fmtpPrefix = "a=fmtp:$opusPayloadType"
         val enforced = getEnforcedFmtp(opusPayloadType)
+        val nackLine = "a=rtcp-fb:$opusPayloadType nack"
 
         var foundFmtp = false
         val result = mutableListOf<String>()
@@ -55,7 +56,7 @@ object AudioConfig {
             }
         }
 
-        if (!foundFmtp) {
+        val intermediate = if (!foundFmtp) {
             val inserted = mutableListOf<String>()
             for (line in result) {
                 inserted.add(line)
@@ -63,9 +64,26 @@ object AudioConfig {
                     inserted.add(enforced)
                 }
             }
-            return inserted.joinToString("\r\n")
+            inserted
+        } else {
+            result
         }
 
-        return result.joinToString("\r\n")
+        // Section 2.2 & Phase 15.2: Inject audio NACK to recover burst packet loss over mobile network
+        val hasNack = intermediate.any { it.trim().equals(nackLine, ignoreCase = true) }
+        val finalResult = if (!hasNack) {
+            val withNack = mutableListOf<String>()
+            for (line in intermediate) {
+                withNack.add(line)
+                if (line.startsWith("a=rtpmap:$opusPayloadType")) {
+                    withNack.add(nackLine)
+                }
+            }
+            withNack
+        } else {
+            intermediate
+        }
+
+        return finalResult.joinToString("\r\n")
     }
 }

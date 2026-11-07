@@ -234,4 +234,42 @@ class CodecFactoryTest {
         assertEquals(1, newDecoderInitCalls)
         assertTrue(resilient.hasReinitialized)
     }
+
+    @Test
+    fun testDecoderReinitializeOnStall() {
+        var recreatedDecoderCalls = 0
+        val fakeDecoder = object : VideoDecoder {
+            override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus = VideoCodecStatus.OK
+            override fun release(): VideoCodecStatus = VideoCodecStatus.OK
+            override fun decode(frame: EncodedImage, info: VideoDecoder.DecodeInfo?): VideoCodecStatus = VideoCodecStatus.OK
+            override fun getImplementationName(): String = "OriginalDecoder"
+        }
+
+        val fakeRecreatedDecoder = object : VideoDecoder {
+            override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus {
+                recreatedDecoderCalls++
+                return VideoCodecStatus.OK
+            }
+            override fun release(): VideoCodecStatus = VideoCodecStatus.OK
+            override fun decode(frame: EncodedImage, info: VideoDecoder.DecodeInfo?): VideoCodecStatus = VideoCodecStatus.OK
+            override fun getImplementationName(): String = "ReinitializedDecoder"
+        }
+
+        val factory = object : CustomHardwareVideoDecoderFactory(null, null, {
+            CodecUtils.SupportedHardwareCodecs(true, true, "h265.enc", "h265.dec", null, null)
+        }) {
+            override fun createCustomDecoder(info: VideoCodecInfo): VideoDecoder = fakeRecreatedDecoder
+        }
+
+        val info = VideoCodecInfo(0, "H265", emptyMap())
+        val resilient = factory.createDecoder(info) as CustomHardwareVideoDecoderFactory.ResilientVideoDecoder
+        resilient.initDecode(VideoDecoder.Settings(1, 1920, 1080), VideoDecoder.Callback { _, _, _ -> })
+        assertEquals(1, recreatedDecoderCalls)
+
+        // Trigger manual reinitialization (simulating onDecoderStallReinit)
+        val success = factory.reinitializeDecoder()
+        assertTrue("Manual reinitialization must succeed", success)
+        assertEquals(2, recreatedDecoderCalls)
+        assertEquals("ReinitializedDecoder", resilient.implementationName)
+    }
 }

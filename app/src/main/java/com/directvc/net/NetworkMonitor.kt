@@ -61,6 +61,16 @@ class NetworkMonitor(
         }
     }
 
+    fun checkCurrentWifiSignal() {
+        try {
+            @Suppress("DEPRECATION")
+            val rssi = wifiManager?.connectionInfo?.rssi
+            if (rssi != null && rssi != 0 && rssi != -127) {
+                checkWifiSignalAndRequestBackup(rssi)
+            }
+        } catch (_: Throwable) {}
+    }
+
     fun requestMobileDataStandby() {
         if (isMobileRequested) return
 

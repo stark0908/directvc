@@ -86,6 +86,10 @@ class SessionHandshakeManager(
     var sentOfferSdp: String? = null
         private set
 
+    fun getSentOfferForGen(gen: Int): String? = synchronized(sendLock) {
+        sentOffersByGen[gen]
+    }
+
     var peerSignatureVerified: Boolean = false
         private set
 

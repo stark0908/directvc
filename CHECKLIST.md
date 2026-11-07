@@ -337,3 +337,41 @@ Section 7.3 is the exact specification.
 - [x] Log camera/capture errors in startCameraCapture() (robust.md Section 3.5)
 - [x] Add fixed safe device capability events to DeviceLog: [DEVICE] sdk, strongbox, key_level, codecs, sizes (robust.md Section 3.7)
 - [ ] Complete real-device matrix verification across non-Qualcomm devices `(device)`
+
+## Phase 15: Real-World Reliability & Industrial Robustness (suggestions.md)
+
+### Phase 15.1: High-Impact Stability & Lifecycle
+- [x] Move engine, socket, and session router lifecycle ownership to `CallService`
+- [x] Never mute microphone in `MainActivity.onPause()`; keep audio streaming when screen is locked or in pocket
+- [x] Acquire `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY` in `CallService`
+- [x] Declare Android 14 `FOREGROUND_SERVICE_TYPE_PHONE_CALL` in `AndroidManifest.xml`
+- [x] Request battery optimization exemption (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) to prevent OnePlus Athena and Samsung SSRM background freezes
+- [x] Intercept accidental back-gestures and enter Picture-in-Picture (`android:supportsPictureInPicture="true"`)
+- [x] Decouple ICE restart retry from generation escalation in `SessionRouter` (retransmit identical SDP and gen; map sent offers by generation)
+
+### Phase 15.2: Cellular & Codec Bulletproofing (City A–City B Corridor)
+- [x] Configure 5s STUN keep-alive interval (`WebRTC-StunKeepAliveIntervalMs/5000/`) and 5s receiving timeout in `WebRtcEngine`
+- [x] Inject RFC 2198 RED audio field trials (`WebRTC-Audio-Red-Send/Enabled/`, `WebRTC-Audio-Red-Receive/Enabled/`)
+- [x] Inject `a=rtcp-fb:111 nack` into SDP in `AudioConfig.kt`
+- [ ] Tune Goog-CC backoff factor to 0.85 and pacer limit to 5ms
+- [x] Set `keyFrameIntervalSec = 10` for hybrid intra-refresh in `DirectVcMediaCodecCustomizer.java`
+- [x] Implement on-demand sync-frame injection via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` in `WebRtcEngine.requestKeyframe()`
+- [ ] Deploy zero-knowledge Go TURN relay (`pion/turn`) on cloud VPS as ICE fallback `(human)`
+- [ ] Deploy 24/7 Go signaling daemon on cloud VPS to remove residential laptop single point of failure `(human)`
+
+### Phase 15.3: Hardware & State Machine Perfection
+- [ ] Implement W3C Perfect Negotiation (RFC 8829) with deterministic polite/impolite roles in `SessionRouter`
+- [ ] Implement native `ROLLBACK` support in `WebRtcEngine`
+- [ ] Implement double-buffered crypto handshake (`PendingHandshakeManager`) to prevent unverified `hello` from wiping active session keys
+- [x] Fix `MediaWatchdog.kt` impossible branch logic and wire 1-second `peerConnection.getStats()` ticker to `onStatsSample()` in production
+- [x] Catch codec configuration exceptions in `DirectVcMediaCodecCustomizer.java` to prevent JNI `SIGABRT` process crashes
+- [x] Implement hardware decoder reinitialization on stall (`onDecoderStallReinit()`)
+- [ ] Implement `RobustCameraEventsHandler` auto-reacquisition watchdog with exponential backoff
+- [x] Register `AudioDeviceCallback` in `AudioRouter.kt` (auto-switch to Loudspeaker on Bluetooth earbud disconnect)
+- [ ] Implement 4-tier progressive thermal mitigation ladder with 20-second hysteresis hold in `ThermalMonitor.kt`
+
+### Phase 15.4: Human-Centric Rendezvous & Telecom Integration
+- [x] Eliminate 10-minute timeout in `CallStateMachine.kt` (retain infinite calm waiting for Peer B)
+- [ ] Implement proximity sensor ear detection (`PROXIMITY_SCREEN_OFF_WAKE_LOCK` with earpiece/speaker routing)
+- [x] Add always-accessible Server URL Settings modal (gear icon on Waiting screen without unpairing or wiping keys)
+- [ ] Implement self-managed `ConnectionService` (`TelecomManager`) for GSM call hold/unhold coordination

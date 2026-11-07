@@ -810,14 +810,14 @@ class SessionRouterFlowTest {
         assertEquals(2, offerer.router.iceGeneration)
         assertEquals(initialSent + 1, offerer.sentMessages.size)
 
-        // Advance 5 seconds: offerer must retry with higher gen (gen = 3)
+        // Advance 5 seconds: offerer retransmits identical offer without incrementing gen (gen = 2)
         scheduler.advanceTimeBy(5_000L)
-        assertEquals(3, offerer.router.iceGeneration)
+        assertEquals("Generation must not escalate on retry", 2, offerer.router.iceGeneration)
         assertEquals(initialSent + 2, offerer.sentMessages.size)
 
-        // Advance another 5 seconds: offerer retries with gen = 4
+        // Advance another 5 seconds: offerer retransmits identical offer (gen = 2)
         scheduler.advanceTimeBy(5_000L)
-        assertEquals(4, offerer.router.iceGeneration)
+        assertEquals("Generation must remain identical on retry", 2, offerer.router.iceGeneration)
         assertEquals(initialSent + 3, offerer.sentMessages.size)
     }
 
@@ -1386,6 +1386,8 @@ class SessionRouterFlowTest {
         answerer.dataChannelWrapper.state = DataChannel.State.OPEN
         answerer.dataChannelWrapper.peerWrapper = null
 
+        val initialIceGen = offerer.router.iceGeneration
+
         // Trigger network loss: offerer triggers reconnect, answerer receives reconnect
         offerer.handleConnectionLossTriggerReconnect()
         answerer.handleIncomingReconnect()
@@ -1399,7 +1401,6 @@ class SessionRouterFlowTest {
         assertFalse(daemon.isClientAuthenticated(answerer))
 
         // 3. Offerer queues many enc messages (e.g. 5 candidates)
-        val initialIceGen = offerer.router.iceGeneration
         for (i in 1..5) {
             val candJson = JSONObject().apply {
                 put("t", "enc")

@@ -418,7 +418,7 @@ class SessionRouter(
                 if (offerHashB64.isEmpty()) return
                 val receivedHash = CryptoUtils.fromBase64Url(offerHashB64)
 
-                val expectedOfferSdp = hm.sentOfferSdp ?: return
+                val expectedOfferSdp = hm.getSentOfferForGen(answerGen) ?: hm.sentOfferSdp ?: return
                 val expectedHash = CryptoUtils.computeSha256(expectedOfferSdp.toByteArray(Charsets.UTF_8))
 
                 if (!receivedHash.contentEquals(expectedHash)) {
@@ -458,23 +458,23 @@ class SessionRouter(
 
         cancelIceRestartRetry()
         iceGeneration++
-        sendIceRestartOfferWithRetry(iceGeneration)
-    }
-
-    private fun sendIceRestartOfferWithRetry(gen: Int) {
-        val hm = activeHandshakeManager ?: return
+        val gen = iceGeneration
         com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_SENT_GEN_$gen")
         listener.onCreateOffer(gen, isIceRestart = true) { offerSdp ->
             val encOffer = hm.createEncryptedOffer(offerSdp, gen)
             listener.sendRelayMessage(encOffer)
+            scheduleIceRestartRetransmit(gen, encOffer)
+        }
+    }
 
-            // Section 2.2: If no answer arrives within 5 seconds, send a new offer with a higher gen
-            // CallStateMachine is the single owner of the 60-second recovery timeout.
-            scheduler.postDelayed(ICE_RESTART_RETRY_MS, iceRetryToken) {
-                if (state == RouterState.ACTIVE) {
-                    iceGeneration++
-                    sendIceRestartOfferWithRetry(iceGeneration)
-                }
+    private fun scheduleIceRestartRetransmit(gen: Int, encOffer: JSONObject) {
+        scheduler.postDelayed(ICE_RESTART_RETRY_MS, iceRetryToken) {
+            if (state == RouterState.ACTIVE && activeHandshakeManager?.isOfferer == true) {
+                com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_RETRANSMIT_GEN_$gen")
+                // Section 4.2 & Phase 15.1: Retransmit identical SDP and gen.
+                // Do NOT increment iceGeneration on retry.
+                listener.sendRelayMessage(encOffer)
+                scheduleIceRestartRetransmit(gen, encOffer)
             }
         }
     }

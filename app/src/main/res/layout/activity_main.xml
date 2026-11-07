@@ -39,6 +39,20 @@
         android:textSize="14sp"
         android:visibility="gone" />
 
+    <!-- Server Settings Button (Gear icon on Waiting screens) -->
+    <ImageButton
+        android:id="@+id/btn_server_settings"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="24dp"
+        android:layout_marginEnd="16dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Server Settings"
+        android:src="@android:drawable/ic_menu_preferences"
+        android:tint="@color/text_secondary"
+        android:visibility="gone" />
+
     <!-- Waiting and Status Overlay -->
     <LinearLayout
         android:id="@+id/waiting_layout"

@@ -56,8 +56,9 @@ class CallStateMachine(
 
     private fun scheduleTimeoutForState(state: CallState) {
         val (timeoutMs, timeoutTargetState) = when (state) {
-            CallState.WAITING_FOR_SERVER -> Pair(TIMEOUT_WAITING_SERVER_MS, CallState.TIMED_OUT)
-            CallState.WAITING_FOR_PEER   -> Pair(TIMEOUT_WAITING_PEER_MS, CallState.TIMED_OUT)
+            // Section 6.1 & Phase 15.4: Eliminate 10-minute timeout to allow infinite calm waiting
+            CallState.WAITING_FOR_SERVER -> Pair(0L, null)
+            CallState.WAITING_FOR_PEER   -> Pair(0L, null)
             CallState.HANDSHAKE          -> Pair(TIMEOUT_HANDSHAKE_MS, CallState.WAITING_FOR_PEER)
             CallState.CONNECTING         -> Pair(TIMEOUT_CONNECTING_MS, CallState.NO_DIRECT_PATH)
             CallState.RECONNECTING       -> Pair(TIMEOUT_RECONNECTING_MS, CallState.RECOVERY_FAILED)

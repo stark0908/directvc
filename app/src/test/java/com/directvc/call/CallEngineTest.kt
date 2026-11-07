@@ -172,4 +172,47 @@ class CallEngineTest {
         val msgReconnect = JSONObject().apply { put("t", "reconnect") }
         assertEquals("reconnect", msgReconnect.getString("t"))
     }
+
+    @Test
+    fun testMediaWatchdogDecoderStallRecovery() {
+        var decoderStalled = false
+        var keyframeRequested = false
+        val listener = object : MediaWatchdogListener {
+            override fun onAudioLostTriggerReconnect() {}
+            override fun onRequestKeyframe() { keyframeRequested = true }
+            override fun onDecoderStallReinit() { decoderStalled = true }
+            override fun onBandwidthLowPauseVideo() {}
+            override fun onBandwidthRecoveredResumeVideo() {}
+        }
+
+        val watchdog = MediaWatchdog(listener)
+
+        // Initial sample
+        watchdog.onStatsSample(audioPacketsReceived = 10, videoPacketsReceived = 50, framesDecoded = 50, estimatedBandwidthKbps = 2000)
+
+        // 3 consecutive seconds: video packets keep arriving (50 -> 60 -> 70 -> 80), but framesDecoded is frozen at 50!
+        watchdog.onStatsSample(audioPacketsReceived = 20, videoPacketsReceived = 60, framesDecoded = 50, estimatedBandwidthKbps = 2000)
+        assertFalse(decoderStalled)
+        watchdog.onStatsSample(audioPacketsReceived = 30, videoPacketsReceived = 70, framesDecoded = 50, estimatedBandwidthKbps = 2000)
+        assertFalse(decoderStalled)
+        watchdog.onStatsSample(audioPacketsReceived = 40, videoPacketsReceived = 80, framesDecoded = 50, estimatedBandwidthKbps = 2000)
+
+        assertTrue("Decoder stall must be detected after 3 seconds of packets with 0 frames decoded", decoderStalled)
+        assertTrue("Keyframe must be requested on decoder stall", keyframeRequested)
+    }
+
+    @Test
+    fun testCallStateMachineInfiniteWaitingNoTimedOut() {
+        val listener = object : CallStateListener {
+            override fun onStateChanged(oldState: CallState, newState: CallState, reason: String?) {}
+        }
+        val sm = CallStateMachine(listener)
+
+        // Waiting states must remain in waiting state without auto-transitioning to TIMED_OUT
+        sm.transitionTo(CallState.WAITING_FOR_SERVER)
+        assertEquals(CallState.WAITING_FOR_SERVER, sm.currentState)
+
+        sm.transitionTo(CallState.WAITING_FOR_PEER)
+        assertEquals(CallState.WAITING_FOR_PEER, sm.currentState)
+    }
 }

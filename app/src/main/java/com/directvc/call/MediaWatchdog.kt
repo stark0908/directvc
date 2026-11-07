@@ -100,20 +100,13 @@ class MediaWatchdog(
 
         // 2. Video Missing Watchdog (Section 2.3)
         if (isPeerCameraOn && !isPeerVideoPaused) {
-            if (videoPacketsReceived > lastVideoPacketsReceived) {
+            val newPacketsArrived = videoPacketsReceived > lastVideoPacketsReceived
+            if (newPacketsArrived) {
                 secondsWithoutVideo = 0
                 lastVideoPacketsReceived = videoPacketsReceived
-            } else {
-                secondsWithoutVideo++
-                if (secondsWithoutVideo >= VIDEO_MISSING_THRESHOLD_SEC) {
-                    requestRateLimitedKeyframe()
-                    secondsWithoutVideo = 0
-                }
-            }
 
-            // 3. Decoder Stall Watchdog (Section 2.3)
-            // Video packets arriving, but no frames decoding
-            if (videoPacketsReceived > lastVideoPacketsReceived) {
+                // 3. Decoder Stall Watchdog (Section 2.3)
+                // Video packets arriving, but no frames decoding
                 if (framesDecoded > lastFramesDecoded) {
                     secondsDecoderStalled = 0
                     lastFramesDecoded = framesDecoded
@@ -124,6 +117,12 @@ class MediaWatchdog(
                         requestRateLimitedKeyframe()
                         secondsDecoderStalled = 0
                     }
+                }
+            } else {
+                secondsWithoutVideo++
+                if (secondsWithoutVideo >= VIDEO_MISSING_THRESHOLD_SEC) {
+                    requestRateLimitedKeyframe()
+                    secondsWithoutVideo = 0
                 }
             }
         } else {

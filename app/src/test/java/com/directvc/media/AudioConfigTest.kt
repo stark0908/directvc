@@ -43,6 +43,7 @@ class AudioConfigTest {
         assertTrue("Must enforce CBR mode", enforced.contains("cbr=1"))
         assertTrue("Must enable in-band FEC", enforced.contains("useinbandfec=1"))
         assertTrue("Must disable DTX", enforced.contains("usedtx=0"))
+        assertTrue("Must inject Opus audio NACK", enforced.contains("a=rtcp-fb:111 nack"))
 
         // Must not contain old parameters
         assertFalse(enforced.contains("minptime=10"))

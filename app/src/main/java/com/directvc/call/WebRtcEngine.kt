@@ -35,6 +35,7 @@ import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoCodecStatus
+import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -47,6 +48,7 @@ interface WebRtcEventListener {
     fun onConnectionLostTriggerReconnect()
     fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String)
     fun onCipherNegotiationRejected(reason: String)
+    fun onRemoteVideoTrack(track: VideoTrack) {}
 }
 
 interface IWebRtcEngine {
@@ -54,6 +56,8 @@ interface IWebRtcEngine {
     val isVideoSupported: Boolean
         get() = true
     val dataChannel: DataChannel?
+    fun attachLocalSink(sink: VideoSink) {}
+    fun attachRemoteSink(sink: VideoSink) {}
     fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
     fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean = false)
     fun createAnswer(sdpObserver: SdpObserver)
@@ -74,6 +78,8 @@ interface IWebRtcEngine {
     fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int)
     fun stopScreenShare()
     fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)? = null) {}
+    fun pollWatchdogMetrics(onSample: (audioPackets: Long, videoPackets: Long, framesDecoded: Long, bweKbps: Int) -> Unit) {}
+    fun reinitializeDecoder(): Boolean = false
     fun close()
 }
 
@@ -104,6 +110,11 @@ class WebRtcEngine(
     private var screenCapturer: ScreenCapturerAndroid? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
 
+    private var localSink: VideoSink? = null
+    private var remoteSink: VideoSink? = null
+    var remoteVideoTrack: VideoTrack? = null
+        private set
+
     var isScreenSharing: Boolean = false
         private set
 
@@ -112,6 +123,16 @@ class WebRtcEngine(
 
     var isDisconnectedFromDaemon = false
         private set
+
+    override fun attachLocalSink(sink: VideoSink) {
+        localSink = sink
+        localVideoTrack?.addSink(sink)
+    }
+
+    override fun attachRemoteSink(sink: VideoSink) {
+        remoteSink = sink
+        remoteVideoTrack?.addSink(sink)
+    }
 
     val encoderFactory: CustomHardwareVideoEncoderFactory by lazy {
         CustomHardwareVideoEncoderFactory(eglBase.eglBaseContext, codecErrorHandler)
@@ -129,6 +150,7 @@ class WebRtcEngine(
     private fun initializePeerConnectionFactory() {
         val options = PeerConnectionFactory.InitializationOptions.builder(context)
             .setEnableInternalTracer(false)
+            .setFieldTrials("WebRTC-StunKeepAliveIntervalMs/5000/WebRTC-Audio-Red-Send/Enabled/WebRTC-Audio-Red-Receive/Enabled/")
             .createInitializationOptions()
         PeerConnectionFactory.initialize(options)
 
@@ -163,6 +185,10 @@ class WebRtcEngine(
         factory = builder.createPeerConnectionFactory()
     }
 
+    override fun reinitializeDecoder(): Boolean {
+        return decoderFactory.reinitializeDecoder()
+    }
+
     override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
@@ -176,8 +202,9 @@ class WebRtcEngine(
             disableIPv6OnWifi = false
             maxIPv6Networks = 5
 
-            // Section 2.2: Lost path detection in ~2 seconds with 1-second grace period
-            iceConnectionReceivingTimeout = 2000
+            // Section 2.1 & Phase 15.2: Raise receiving timeout to 5000ms and ping interval to 2000ms
+            iceConnectionReceivingTimeout = 5000
+            iceBackupCandidatePairPingInterval = 2000
 
             // Section 3.3: Media Stream Security: Ephemeral DTLS keys, ECDSA certificates, AES-256-GCM
             try {
@@ -252,7 +279,14 @@ class WebRtcEngine(
             override fun onAddStream(stream: org.webrtc.MediaStream) {}
             override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {}
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {
+                val track = receiver?.track()
+                if (track is VideoTrack) {
+                    remoteVideoTrack = track
+                    remoteSink?.let { track.addSink(it) }
+                    listener.onRemoteVideoTrack(track)
+                }
+            }
         }
 
         val pc = factory!!.createPeerConnection(rtcConfig, pcObserver)
@@ -299,6 +333,7 @@ class WebRtcEngine(
             val videoTrack = f.createVideoTrack("directvc_video", videoSource)
             videoTrack.setEnabled(true)
             localVideoTrack = videoTrack
+            localSink?.let { videoTrack.addSink(it) }
             pc.addTrack(videoTrack, listOf("directvc_stream"))
 
             // Apply video bitrate bounds, starting bitrate, and degradation preference (Section 4.3)
@@ -391,7 +426,48 @@ class WebRtcEngine(
     }
 
     override fun requestKeyframe() {
-        // Force keyframe on encoder if supported
+        try {
+            encoderFactory.requestKeyframe()
+            val bundle = android.os.Bundle().apply {
+                putInt(android.media.MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            }
+            org.webrtc.DirectVcMediaCodecCustomizer.requestSyncFrame(bundle)
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("RequestKeyframe", t.javaClass.simpleName)
+        }
+    }
+
+    override fun pollWatchdogMetrics(onSample: (audioPackets: Long, videoPackets: Long, framesDecoded: Long, bweKbps: Int) -> Unit) {
+        peerConnection?.getStats { report ->
+            var audioPackets = 0L
+            var videoPackets = 0L
+            var framesDecoded = 0L
+            var bweKbps = 0
+
+            for (stat in report.statsMap.values) {
+                if (stat.type == "inbound-rtp") {
+                    val kind = stat.members["kind"] as? String
+                    val packets = (stat.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                    if (kind == "audio") {
+                        audioPackets += packets
+                    } else if (kind == "video") {
+                        videoPackets += packets
+                        val decoded = (stat.members["framesDecoded"] as? Number)?.toLong() ?: 0L
+                        framesDecoded += decoded
+                    }
+                } else if (stat.type == "candidate-pair") {
+                    val isNominated = (stat.members["nominated"] as? Boolean) == true
+                    val state = stat.members["state"] as? String
+                    if (isNominated || state == "succeeded") {
+                        val availableOutgoing = (stat.members["availableOutgoingBitrate"] as? Number)?.toInt()
+                        if (availableOutgoing != null && availableOutgoing > 0) {
+                            bweKbps = availableOutgoing / 1000
+                        }
+                    }
+                }
+            }
+            onSample(audioPackets, videoPackets, framesDecoded, bweKbps)
+        }
     }
 
     /**
@@ -714,6 +790,13 @@ class WebRtcEngine(
 
     override fun close() {
         isClosed = true
+        try {
+            localSink?.let { localVideoTrack?.removeSink(it) }
+            remoteSink?.let { remoteVideoTrack?.removeSink(it) }
+        } catch (_: Throwable) {}
+        localSink = null
+        remoteSink = null
+        remoteVideoTrack = null
         dataChannel?.unregisterObserver()
         dataChannel?.close()
         dataChannel = null

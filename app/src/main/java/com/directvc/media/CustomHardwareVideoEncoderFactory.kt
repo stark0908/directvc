@@ -56,9 +56,17 @@ open class CustomHardwareVideoEncoderFactory(
         }
     }
 
+    private var currentEncoder: ResilientVideoEncoder? = null
+
+    fun requestKeyframe() {
+        currentEncoder?.requestKeyframe()
+    }
+
     override fun createEncoder(info: VideoCodecInfo): VideoEncoder? {
         val customEncoder = createCustomEncoder(info) ?: return null
-        return ResilientVideoEncoder(customEncoder, info, this, codecErrorHandler)
+        val resilient = ResilientVideoEncoder(customEncoder, info, this, codecErrorHandler)
+        currentEncoder = resilient
+        return resilient
     }
 
     internal class ResilientVideoEncoder(

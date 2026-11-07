@@ -56,9 +56,17 @@ open class CustomHardwareVideoDecoderFactory(
         }
     }
 
+    private var activeDecoder: ResilientVideoDecoder? = null
+
+    open fun reinitializeDecoder(): Boolean {
+        return activeDecoder?.forceRestartDecoder() ?: false
+    }
+
     override fun createDecoder(info: VideoCodecInfo): VideoDecoder? {
         val customDecoder = createCustomDecoder(info) ?: return null
-        return ResilientVideoDecoder(customDecoder, info, this, codecErrorHandler)
+        val resilient = ResilientVideoDecoder(customDecoder, info, this, codecErrorHandler)
+        activeDecoder = resilient
+        return resilient
     }
 
     internal class ResilientVideoDecoder(
@@ -71,6 +79,28 @@ open class CustomHardwareVideoDecoderFactory(
         internal var hasReinitialized = false
         internal var lastSettings: VideoDecoder.Settings? = null
         internal var lastCallback: VideoDecoder.Callback? = null
+
+        fun forceRestartDecoder(): Boolean {
+            val settings = lastSettings ?: return false
+            val callback = lastCallback ?: return false
+            return try {
+                delegate.release()
+                val newDecoder = factory.createCustomDecoder(info) ?: return false
+                val initStatus = newDecoder.initDecode(settings, callback)
+                if (initStatus == VideoCodecStatus.OK) {
+                    delegate = newDecoder
+                    hasReinitialized = true
+                    com.directvc.log.DeviceLog.logStateChange("DECODER", "REINITIALIZED", "Decoder stall recovery")
+                    true
+                } else {
+                    newDecoder.release()
+                    false
+                }
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("DecoderReinit", t.javaClass.simpleName)
+                false
+            }
+        }
 
         override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus {
             lastSettings = settings

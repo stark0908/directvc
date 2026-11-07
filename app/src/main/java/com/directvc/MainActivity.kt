@@ -3,6 +3,7 @@ package com.directvc
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,10 +11,14 @@ import android.content.res.Configuration
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Rational
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -21,6 +26,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -74,6 +80,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var tvSubstatus: TextView
     private lateinit var btnAction: Button
     private lateinit var tvScreenShareIndicator: TextView
+    private lateinit var btnServerSettings: ImageButton
 
     private lateinit var controlsLayout: LinearLayout
     private lateinit var btnMic: ImageButton
@@ -181,13 +188,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         callStateMachine = CallStateMachine(this)
         audioRouter = AudioRouter(this, this)
         networkMonitor = NetworkMonitor(this)
-        mediaWatchdog = MediaWatchdog(this)
+        mediaWatchdog = MediaWatchdog(this, mainHandler)
         dataChannelController = DataChannelController(this)
-        thermalMonitor = ThermalMonitor(this, this)
+        thermalMonitor = ThermalMonitor(this, this, mainHandler)
 
         bindViews()
         initVideoRenderers()
         logDeviceCapabilities()
+        setupBackPressAndPip()
         checkPermissionsAndStart()
     }
 
@@ -199,6 +207,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         tvSubstatus = findViewById(R.id.tv_substatus)
         btnAction = findViewById(R.id.btn_action)
         tvScreenShareIndicator = findViewById(R.id.tv_screen_share_indicator)
+        btnServerSettings = findViewById(R.id.btn_server_settings)
+        btnServerSettings.setOnClickListener { showServerSettingsDialog() }
 
         controlsLayout = findViewById(R.id.controls_layout)
         btnMic = findViewById(R.id.btn_mic)
@@ -283,15 +293,32 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun onPermissionsReady() {
         if (!pairingManager.isPairedAndLocked()) {
             showPairingUi()
-        } else {
-            startCallFlow()
+            return
         }
+
+        // Section 3.1 & Phase 15.1 Gap 1: If CallService already owns an active running call,
+        // reattach MainActivity to the existing call rather than tearing it down!
+        val existingEngine = CallService.activeEngine
+        if (existingEngine != null && !existingEngine.isClosed) {
+            webRtcEngine = existingEngine
+            existingEngine.attachLocalSink(localVideoView)
+            existingEngine.attachRemoteSink(remoteVideoView)
+            sessionRouter = CallService.activeSessionRouter as? com.directvc.session.SessionRouter
+            signalingClient = CallService.activeSignalingClient as? com.directvc.net.SignalingClient
+            callStateMachine.transitionTo(CallState.CONNECTED)
+            showActiveCall()
+            startStatsLogging()
+            return
+        }
+
+        startCallFlow()
     }
 
     private fun showPairingUi() {
         waitingLayout.visibility = View.VISIBLE
         pairingContainer.visibility = View.VISIBLE
         controlsLayout.visibility = View.GONE
+        btnServerSettings.visibility = View.GONE
         tvStatus.text = "Pair New Device"
         tvSubstatus.visibility = View.GONE
         btnAction.visibility = View.GONE
@@ -344,7 +371,24 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         return true
     }
 
+    private fun requestBatteryOptimizationExemptionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                }
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("BatteryExemption", t.javaClass.simpleName)
+            }
+        }
+    }
+
     private fun startPairingFlow() {
+        requestBatteryOptimizationExemptionIfNeeded()
         if (!ensureIdentityKeyOrHandleMissing()) return
         val inputUrl = etServerUrl.text.toString().trim()
         val effectiveUrl = if (inputUrl.isNotEmpty()) inputUrl else storage.getServerUrl()
@@ -580,6 +624,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             createEngine = { isOfferer ->
                 val engine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
                 webRtcEngine = engine
+                engine.attachLocalSink(localVideoView)
+                engine.attachRemoteSink(remoteVideoView)
                 val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
                 engine.createPeerConnection(isOfferer, startingBitrate)
                 dataChannelController.dataChannel = engine.dataChannel
@@ -590,6 +636,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     fun closeWebRtcEngine() {
+        CallService.activeEngine = null
+        CallService.activeSessionRouter = null
+        CallService.activeSignalingClient = null
         webRtcEngine?.close()
         webRtcEngine = null
         dataChannelController.channelWrapper = null
@@ -818,10 +867,20 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         sessionRouter?.sendEndOfCandidates()
     }
 
+    override fun onRemoteVideoTrack(track: org.webrtc.VideoTrack) {
+        runOnUiThread {
+            track.addSink(remoteVideoView)
+        }
+    }
+
     override fun onP2PMediaConnected() {
         runOnUiThread {
             // Section 1.1 & 7.3: Disconnect-on-Connect
             signalingClient?.disconnect()
+
+            CallService.activeEngine = webRtcEngine
+            CallService.activeSessionRouter = sessionRouter
+            CallService.activeSignalingClient = signalingClient
 
             callStateMachine.transitionTo(CallState.CONNECTED)
             audioRouter.requestAudioFocus()
@@ -929,6 +988,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     override fun onDecoderStallReinit() {
+        webRtcEngine?.reinitializeDecoder()
         dataChannelController.sendKeyframeRequest()
     }
     override fun onBandwidthLowPauseVideo() {
@@ -1040,6 +1100,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun terminateCallLocally(showEnded: Boolean) {
+        CallService.activeEngine = null
+        CallService.activeSessionRouter = null
+        CallService.activeSignalingClient = null
         if (isScreenSharing) {
             stopScreenSharing()
         }
@@ -1074,13 +1137,51 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         localVideoView.visibility = View.GONE
         btnAction.visibility = View.GONE
         pairingContainer.visibility = View.GONE
+        btnServerSettings.visibility = View.VISIBLE
         btnShareLogs.visibility = View.VISIBLE
         tvStatus.text = title
         tvSubstatus.text = subtitle
         tvSubstatus.visibility = View.VISIBLE
     }
 
+    private fun showServerSettingsDialog() {
+        val input = EditText(this).apply {
+            setText(storage.getServerUrl())
+            hint = "wss://<host>/ws"
+            setSingleLine(true)
+            setPadding(48, 32, 48, 32)
+        }
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Server Address")
+            .setMessage("Update the signaling server WebSocket URL (e.g. for Azure):")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val newUrl = input.text.toString().trim()
+                if (com.directvc.net.ServerAddress.isValid(newUrl)) {
+                    storage.setServerUrl(newUrl)
+                    signalingClient?.disconnect()
+                    if (pairingManager.isPairedAndLocked()) {
+                        startCallFlow()
+                    } else {
+                        startPairingFlow()
+                    }
+                } else {
+                    showErrorState(
+                        "Invalid Address",
+                        "Address must be a valid wss:// URL.",
+                        "Back"
+                    ) {
+                        showWaiting(tvStatus.text.toString(), tvSubstatus.text.toString())
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showActiveCall() {
+        btnServerSettings.visibility = View.GONE
         val isVideo = webRtcEngine?.isVideoSupported != false
         if (isVideo) {
             waitingLayout.visibility = View.GONE
@@ -1111,6 +1212,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun showErrorState(title: String, subtitle: String, actionText: String, onAction: () -> Unit) {
         waitingLayout.visibility = View.VISIBLE
         controlsLayout.visibility = View.GONE
+        btnServerSettings.visibility = View.VISIBLE
         tvStatus.text = title
         tvSubstatus.text = subtitle
         tvSubstatus.visibility = View.VISIBLE
@@ -1120,16 +1222,76 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnShareLogs.visibility = View.VISIBLE
     }
 
+    private fun setupBackPressAndPip() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (callStateMachine.currentState == CallState.CONNECTED && !isScreenSharing) {
+                    enterCallPictureInPicture()
+                } else if (callStateMachine.currentState == CallState.CONNECTED) {
+                    moveTaskToBack(true)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (callStateMachine.currentState == CallState.CONNECTED && !isScreenSharing) {
+            enterCallPictureInPicture()
+        }
+    }
+
+    private fun enterCallPictureInPicture() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(aspectRatio)
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            controlsLayout.visibility = View.GONE
+            waitingLayout.visibility = View.GONE
+            tvDebugStatus.visibility = View.GONE
+        } else {
+            if (callStateMachine.currentState == CallState.CONNECTED) {
+                controlsLayout.visibility = View.VISIBLE
+                if (BuildConfig.DEBUG) {
+                    tvDebugStatus.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
     override fun onPause() {
         super.onPause()
-        // Section 3.4 & 2.4: Camera and mic stopped when minimized, unless screen sharing. Peer sees Paused.
-        if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
-            webRtcEngine?.setAudioEnabled(false)
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isInteractive = pm?.isInteractive ?: true
+
+        // Phase 15.1: If screen is off (power button or pocket), pause camera capturer only.
+        // NEVER mute microphone! Audio continues streaming uninterrupted.
+        if (!isInteractive && !isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
             webRtcEngine?.setVideoEnabled(false)
-            dataChannelController.sendPausedState(true)
+            dataChannelController.sendVideoPausedState(true)
+        } else if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED && !isInPictureInPictureMode) {
+            // Minimized without PiP: pause video only
+            webRtcEngine?.setVideoEnabled(false)
+            dataChannelController.sendVideoPausedState(true)
         } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
                    callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
-            // Section 2.4: Closes daemon connection if minimized while waiting
             signalingClient?.disconnect()
         }
     }
@@ -1139,11 +1301,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
         if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
             webRtcEngine?.setAudioEnabled(!isMicMuted)
-            webRtcEngine?.setVideoEnabled(!isCameraOff)
-            dataChannelController.sendPausedState(false)
+            if (!isCameraOff) {
+                webRtcEngine?.setVideoEnabled(true)
+                dataChannelController.sendVideoPausedState(false)
+            }
         } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
                    callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
-            // Reconnects on return
             signalingClient?.connect()
         }
     }
@@ -1203,16 +1366,30 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun startStatsLogging() {
         stopStatsLogging()
+        var secondsCount = 0
         val runnable = object : Runnable {
             override fun run() {
                 if (callStateMachine.currentState == CallState.CONNECTED) {
-                    webRtcEngine?.pollStatsSummary()
-                    mainHandler.postDelayed(this, 10_000L)
+                    secondsCount++
+                    // 1-second watchdog sample feeding onStatsSample (Section 2.3)
+                    webRtcEngine?.pollWatchdogMetrics { audioPackets, videoPackets, framesDecoded, bweKbps ->
+                        mediaWatchdog.onStatsSample(audioPackets, videoPackets, framesDecoded, bweKbps)
+                    }
+
+                    // 1-second weak Wi-Fi check for cellular standby backup (Section 2.2)
+                    networkMonitor.checkCurrentWifiSignal()
+
+                    // 10-second stats summary for device log (Section 3.7)
+                    if (secondsCount >= 10) {
+                        secondsCount = 0
+                        webRtcEngine?.pollStatsSummary()
+                    }
+                    mainHandler.postDelayed(this, 1000L)
                 }
             }
         }
         statsSummaryRunnable = runnable
-        mainHandler.postDelayed(runnable, 10_000L)
+        mainHandler.postDelayed(runnable, 1000L)
     }
 
     private fun stopStatsLogging() {
@@ -1255,7 +1432,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onDestroy() {
         super.onDestroy()
         stopStatsLogging()
-        terminateCallLocally(showEnded = false)
+        // If user tapped End Call or closed app, terminate call.
+        // If Android kills the Activity to reclaim RAM while backgrounded, CallService keeps call alive!
+        if (isFinishing) {
+            terminateCallLocally(showEnded = false)
+        }
         localVideoView.release()
         remoteVideoView.release()
         eglBase?.release()

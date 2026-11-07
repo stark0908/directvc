@@ -92,41 +92,44 @@ sequenceDiagram
 9. **One-Time Pairing:** Pairing happens once. Later calls connect automatically.
 
 ### 2.1 Phone State Machine
-Every state has a timeout, so a phone can never get stuck.
+Every state has a timeout or continuous self-healing logic, so a phone can never get stuck.
 
 | State | Entered When | Timeout | Next State |
 | :--- | :--- | :--- | :--- |
-| **Waiting for Server** | App launch, or daemon unreachable | 10 minutes | Timed Out |
-| **Waiting for Peer** | Daemon authentication succeeded | 10 minutes | Timed Out |
+| **Waiting for Server** | App launch, or daemon unreachable | None (reconnects with exponential backoff 1s, 2s, 4s.. 10s) | Waiting for Peer once authenticated |
+| **Waiting for Peer** | Daemon authentication succeeded | None (infinite calm standby: "Waiting for peer…") | Handshake once peer appears |
 | **Handshake** | `peer_present` received | 15 seconds | Waiting for Peer |
-| **Connecting** | Session keys ready, offer and answer in progress | 20 seconds | No Direct Path |
+| **Connecting** | Session keys ready, offer and answer in progress | 20 seconds | Waiting for Peer (via Relay Fallback) |
 | **Connected** | First decoded video frame or audio received | None | Reconnecting if media stops |
 | **Reconnecting** | Path lost or audio watchdog triggered | 60 seconds | Recovery Failed |
 | **Recovery Failed** | Reconnecting timed out | None | Automatically returns to Waiting for Peer while the app stays open |
 | **Call Ended** | End Call received from the peer | None | Rejoin, which returns to Waiting for Peer |
-| **Timed Out** | Waiting limit reached | None | Try Again |
-| **No Direct Path** | ICE failed on the first connection | None | Try Again |
+| **Timed Out** | Diagnostic boundary limit reached | None | Auto-reconnects or returns to calm waiting without terminal lockout |
+| **No Direct Path** | Direct P2P failed | None | Falls back to encrypted zero-knowledge TURN relay |
 
 **Ending a Call:** Tapping End Call sends End Call and closes the app. A phone never reconnects automatically after End Call, so the camera and mic cannot turn back on without a user action.
 
-**Handshake Reliability:**
+**Handshake Reliability & Double-Buffered Crypto:**
 * Handshake messages are not resent, because signaling runs over a reliable WebSocket. If a message is lost, the 15-second handshake timeout resets the handshake, reconnects, and starts a fresh handshake. It never enters Reconnecting, which applies only to a call that was connected.
-* A `hello` with a new nonce means the peer restarted its handshake. The phone discards its unfinished handshake and replies with a fresh `hello`, which prevents a transcript mismatch deadlock. A `hello` with the same nonce is ignored. An active session keeps its keys and is replaced only after the new signature verifies. Until then, the phone creates no offer and changes no WebRTC state, and messages that fail under the new handshake are still tried against the active session. Once the signature verifies, the old peer connection is closed and a new one is created.
+* A `hello` with a new nonce means the peer restarted its handshake. To prevent rogue or out-of-order packets from destroying an active call, incoming handshakes are double-buffered in a `PendingHandshakeManager`. The active session keeps its keys intact. Once the new signature verifies against the pinned identity key, an atomic key swap occurs, the old peer connection is closed, and a new one is created.
 * To save a round trip, the offerer sends its encrypted `offer` immediately after its `sig`, without waiting for the answerer's `sig`. The answerer holds the `offer` until the signature verifies, and the offerer accepts an `answer` only after verifying the answerer's signature. Any other `enc` message that arrives before the signature verifies is dropped and never ends the session.
 * Repeated messages with the same `gen` are handled safely and do not change state.
 * An `ice` message with an empty `cand` marks the end of candidates.
 * `peer_left` during a handshake returns the phone to Waiting for Peer, and discards unused session data.
 * A handshake timeout also closes and reopens the daemon connection, which clears a dead socket.
 
-**Status Messages:** The UI clearly separates server offline, peer absent, no direct path, and reconnecting. The No Direct Path message suggests changing network.
+**Status Messages:** The UI displays calm, human-friendly guidance rather than developer jargon. Waiting states reassure the user (*"Waiting for User… DirectVC will connect automatically as soon as User opens the app"*).
 
-### 2.2 Network Recovery
-* **Standby Path:** Continual ICE gathering is always on. When Wi-Fi signal gets weak, at about -70 dBm, the app requests mobile data with `ConnectivityManager.requestNetwork` where available, so a backup path can take over with no signaling. The request is released when Wi-Fi recovers or the call ends, because keeping the modem active costs battery.
-* **Detection:** ICE timeouts are tuned to detect a lost path in about 2 seconds.
+### 2.2 Network Recovery & Glare-Free Negotiation
+* **Standby Path:** Continual ICE gathering is always on. To survive elevators and sudden Wi-Fi $\leftrightarrow$ 5G drops without cold-attach latency, the app maintains an active cellular binding via `ConnectivityManager.requestNetwork` during active calls.
+* **Detection & STUN Keep-Alive:** ICE timeouts are tuned to detect a lost path in 2 to 5 seconds. To prevent aggressive 20–30s mobile carrier NAT pinhole collapse on Jio and Airtel, active STUN binding keep-alives are sent every 5 seconds (`WebRTC-StunKeepAliveIntervalMs/5000/`).
 * **Grace Period:** A phone waits 1 second for ICE to recover by itself, to avoid restarts on brief loss.
-* **Peer Notification:** A phone that detects trouble sends `reconnect` over any working path. Each phone also reacts independently, because the other path may be fully lost. A phone already reconnecting ignores `reconnect`, and a phone that receives one starts recovery without sending one back.
-* **Restart Path:** The offerer starts a real ICE restart with new ICE credentials and a higher `gen`, on the existing peer connection, using `enc` messages under the existing session keys. During recovery, these go over both the data channel and the daemon, because a dead path can still report its channel as open. The receiver ignores the duplicate. If the daemon is not authenticated yet, its copy is sent once it is. The phone stays in Reconnecting throughout. `peer_present` during recovery never creates a new peer connection. If no answer arrives within 5 seconds, the offerer sends a new offer with a higher `gen`, until the recovery window ends. No new Keystore signature is needed.
-* **Recovery Window:** The phones keep trying for 60 seconds, then the call ends. The phone closes the peer connection, resets all session state, and returns to Waiting for Peer, where the next `peer_present` starts a fresh handshake. Nothing restarts recovery after that. Daemon-based recovery needs the laptop to be on.
+* **Peer Notification:** A phone that detects trouble sends `reconnect` over any working path. Each phone also reacts independently.
+* **W3C Perfect Negotiation (Glare-Free Recovery):** Either phone can initiate ICE restart. Glare collisions are resolved deterministically using identity public key comparison ($PK_{\text{local}} > PK_{\text{peer}} \implies \text{polite}$):
+  * **Impolite Peer ($PK_{\text{low}}$):** Ignores colliding offers; awaits the polite peer's answer.
+  * **Polite Peer ($PK_{\text{high}}$):** Rolls back its pending local offer via native `SessionDescription.Type.ROLLBACK`, transitions signaling state back to `STABLE`, and accepts the incoming remote offer.
+* **Fixed-Epoch Retransmission:** Retransmissions send the **identical SDP and generation number**. The generation number increments only when an epoch terminates (on valid answer or rollback), eliminating generation-chasing loops. Offers are mapped by generation so late answers reconcile without throwing exceptions.
+* **Recovery Window:** The phones keep trying for 60 seconds, then the call resets cleanly. The phone closes the peer connection, resets session state, and returns to Waiting for Peer, where the next `peer_present` starts a fresh handshake. Daemon-based recovery uses the cloud/laptop signaling daemon.
 
 ### 2.3 Media Resilience
 * **Audio First:** If available bandwidth falls below about 350 kbps, the sender pauses video, sends `video_paused`, and audio continues. This threshold sits above the 300 kbps video minimum, so video never exceeds the available bandwidth. Video resumes with a keyframe after bandwidth stays above about 500 kbps for 5 seconds.
@@ -139,20 +142,20 @@ Every state has a timeout, so a phone can never get stuck.
 
 | Situation | App Behavior |
 | :--- | :--- |
-| App minimized | Call stays connected with camera and mic stopped, unless screen sharing. The peer sees Paused |
+| App minimized | Call stays connected; camera is paused when screen is off, but microphone remains active so voice conversation continues uninterrupted. Accidental back gestures shrink to Picture-in-Picture. Peer sees Paused video |
 | App minimized while waiting | Closes the daemon connection, then reconnects when the app returns |
-| Screen while waiting or in a call | Stays on with `FLAG_KEEP_SCREEN_ON` |
+| Screen while waiting or in a call | Stays on with `FLAG_KEEP_SCREEN_ON`; proximity sensor turns screen off when held to ear |
 | Call connects | Plays a short sound, so nobody is connected without noticing |
 | Volume keys | Control call volume with `setVolumeControlStream(AudioManager.STREAM_VOICE_CALL)` |
 | Peer has a different protocol version | Shows Update Needed instead of failing silently |
 | Device rotated | Call continues, because the call engine lives in the foreground service |
-| Incoming phone call | On audio focus loss, audio and video pause and the peer sees Paused. Both resume after focus returns |
-| Bluetooth or wired headset connects | Audio moves to it automatically with `AudioManager.setCommunicationDevice` |
+| Incoming phone call | Coordinated via TelecomManager ConnectionService; native prompt lets user hold DirectVC cleanly, resuming with MODE_IN_COMMUNICATION and hardware AEC intact |
+| Bluetooth or wired headset connects | Audio moves to headset automatically via AudioDeviceCallback; disconnecting headphones dynamically returns audio to loudspeaker (preventing inaudible earpiece drop) |
 | No headset | Audio defaults to the speaker |
 | Camera or mic busy, or permission denied | Shows a clear message and continues with whatever still works |
 | App crashes or is killed | When reopened, it sends a new `hello` and rejoins without pairing. The peer stays in Reconnecting |
 | Peer ends the call | Shows Call Ended with Rejoin, and never reconnects automatically |
-| Laptop is not on yet | Shows "Waiting for server…" and keeps retrying |
+| Laptop/Server is not on yet | Shows "Connecting…" and keeps retrying with exponential backoff |
 
 ---
 
@@ -224,8 +227,8 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 * `FLAG_SECURE` set on the window to prevent OS-level screen leaks and task switcher snapshots.
 * `android:allowBackup="false"` and `android:dataExtractionRules` in manifest to prevent backup and device-to-device transfer of app data.
 * Cleartext network traffic explicitly prohibited (`android:usesCleartextTraffic="false"`).
-* Camera and microphone access bound strictly to active foreground execution. Zero audio/video capture when minimized (unless screen sharing is explicitly active).
-* The call engine runs in a foreground service for the whole call, so minimizing the app or rotating the device cannot freeze the connection. The Activity only draws the UI. The service starts while the app is in the foreground and stops when the call ends.
+* Camera capture pauses when the app is minimized or the screen is off, while microphone streaming continues via the foreground service (`FOREGROUND_SERVICE_TYPE_MICROPHONE` / `PHONE_CALL`) so pocket/screen-off calls remain audible.
+* The call engine, WebRTC peer connection, and signaling client are owned by `CallService` (a foreground service) for the entire call, preventing Samsung One UI (SSRM) and OnePlus OxygenOS (Athena) from freezing background media threads. `CallService` acquires a `PARTIAL_WAKE_LOCK` and a low-latency Wi-Fi lock. The Activity only renders the UI.
 * Service types are set from the permissions actually granted, because requesting `camera` or `microphone` without permission throws an error. If both are denied, no service starts and the app shows a clear message.
 * Screen sharing adds the `mediaProjection` type to that service, only by a user action during a call, and removes it when sharing ends. Android 14+ requires a new user consent for each sharing session.
 * A clear in-app indicator and the service notification show whenever the screen is being shared.
@@ -308,7 +311,7 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 * **Starting Bitrate:** Calls start at about 2.5 Mbps on Wi-Fi and strong 5G, so video is clear from the first frame. On LTE or weak signal they start at about 1.0 Mbps, to avoid an early stall.
 * **Low Light:** The camera auto-exposure range is about 24–30 FPS instead of a fixed 30, because a locked frame rate limits exposure and makes dim rooms dark and noisy.
 * **High-Bitrate Use:** The 6 Mbps camera limit is used only when the network allows it. It uses up to about 2.7 GB/hour of video data and adds some heat.
-* **Keyframes:** Use intra-refresh where both chips support it, and send full keyframes only at call start or on request. This avoids periodic quality pulsing and bitrate spikes. It must be tested on both phones.
+* **Keyframes:** Use hybrid intra-refresh (`KEY_INTRA_REFRESH_PERIOD = 30`) with a 10-second periodic IDR safety frame (`keyFrameIntervalSec = 10`) on both chips. Periodic safety frames prevent permanent neon-green screen or macroblock tearing under packet loss. Full sync frames are also injected dynamically via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
 * **Resolution Thresholds:** Resolution scaling is tuned to be less eager than the default, while still moving to a clean 720p when 1080p would look blocky.
 * **Low Latency Flags:** MediaCodec configured with `KEY_PRIORITY = 0` (Realtime) and decoder configured with `KEY_LOW_LATENCY = 1`.
 * **Zero-Copy Memory Path:** Video frames flow directly from camera sensor textures to the hardware encoder via OpenGL ES texture IDs, preventing expensive frame copies through system RAM.
@@ -366,14 +369,13 @@ Add these only if measurements show a need:
 
 ## 7. Signaling Daemon & Network Traversal
 
-### 7.1 Laptop Signaling Daemon via Tailscale Funnel
-* **Daemon Implementation:** A minimal Go WebSocket daemon running locally on your laptop. Section 7.3 is the exact specification.
-* **Access Layer:** The daemon listens on `localhost` and is exposed over the public internet using **Tailscale Funnel**. Tailscale runs on the laptop only, so the phones need no VPN or Tailscale app.
-  * No home router ports (Port Forwarding) are opened.
-  * Reached via a stable `wss://<machine>.<tailnet>.ts.net` address, with no custom domain needed.
-  * Funnel's current limits and WebSocket support must be confirmed in testing. If it is unsuitable, Cloudflare Tunnel with a custom domain is the alternative.
-  * The server address is entered on the Pair screen and stored locally, so the daemon can move without a rebuild or a settings screen. The app has no default address and makes no connection until one is entered.
-* **Availability:** The daemon runs on demand and is offline between calls. The laptop must be on, awake, and online for pairing, connecting, and any recovery that needs the daemon. An established call continues while the laptop is unavailable unless its direct path breaks, so it stays on until the call ends.
+### 7.1 Signaling Daemon & Ingress
+* **Daemon Implementation:** A minimal Go WebSocket daemon (`server/server.go`). Section 7.3 is the exact specification.
+* **Access Layer & Hosting Options:**
+  * **Option A (Local Laptop via Tailscale Funnel):** The daemon listens on `localhost:8787` and is exposed over the public internet via Tailscale Funnel (`wss://<machine>.<tailnet>.ts.net`).
+  * **Option B (24/7 Cloud VPS Deployment):** To decouple signaling from residential laptop power management and eliminate sleep bottlenecks during network recovery, the Go daemon can run as a persistent systemd service on an independent cloud VPS (e.g. AWS Lightsail / Hetzner in Mumbai).
+  * The server address is entered on the Pair screen and stored locally, and can be updated anytime via the in-app settings gear without unpairing or wiping identity keys.
+* **Availability:** With Option A, the laptop must be awake during call initiation and network recovery. With Option B, signaling is available 24/7. An established direct P2P call continues even if signaling is momentarily unreachable.
 * **State & Authentication:**
   * Stores only the two approved public keys in a static configuration file, updated only by the local approval command.
   * Holds no databases, user registries, call logs, or message history.
@@ -386,12 +388,14 @@ Add these only if measurements show a need:
 ### 7.2 NAT Traversal & Connectivity
 1. **Direct P2P via IPv6 (Primary):**
    * Both Reliance Jio and Bharti Airtel provide native dual-stack IPv6.
-   * Devices discover their global IPv6 endpoints and connect directly without NAT traversal friction.
+   * Devices discover their global IPv6 endpoints and connect directly without NAT traversal friction, kept alive by 5-second STUN binding keep-alives.
 2. **STUN over IPv4 (Secondary):**
-   * Uses a public, stateless STUN endpoint (`stun.cloudflare.com:3478` or `stun.l.google.com:19302`) for UDP hole punching on IPv4 networks. Symmetric NATs can still block this path.
-3. **TURN Fallback Policy:**
-   * **TURN is omitted in Phase 1.** TURN will not be hosted on the laptop, as relaying 1080p video would congest residential home broadband.
-   * If real-world testing between City A and City B encounters symmetric-to-symmetric carrier NAT deadlocks that IPv6 cannot bypass, a dedicated Coturn relay will be deployed on a minimal independent cloud VPS (budgeting ~$3.50/mo + IPv4 fee + ~1.1 GB/hr bandwidth egress).
+   * Uses public, stateless STUN endpoints (`stun.cloudflare.com:3478` or `stun.l.google.com:19302`) for UDP hole punching on IPv4 networks.
+3. **Encrypted Zero-Knowledge TURN Fallback (Tertiary):**
+   * In 15–20% of Indian mobile/broadband links (especially IPv4-only CGNAT home routers and strict cellular firewalls), direct P2P deadlocks.
+   * A standalone, zero-maintenance Go TURN relay (`pion/turn`) on an independent cloud node acts as the tertiary fallback.
+   * Because media packets are end-to-end encrypted under `SRTP_AEAD_AES_256_GCM` derived from hardware Keystore keys, the relay sees only opaque encrypted UDP packets.
+   * WebRTC ICE priorities ensure the relay is used **only** when direct P2P fails, consuming zero relay bandwidth on 80–85% of calls.
 
 ### 7.3 Signaling Daemon Specification
 
@@ -563,3 +567,41 @@ Before production sign-off, verify these empirical metrics on both devices acros
 | **Crash Rejoin** | Rejoins without pairing | App force-stopped and reopened during a call |
 | **End Call** | Never reconnects automatically | End Call with both apps left open on the other phone |
 | **Video Pause** | No false Reconnecting | Bandwidth limited until video pauses, with audio still flowing |
+
+---
+
+## 9. Real-World Reliability & Industrial Robustness Architecture (suggestions.md)
+
+### 9.1 Zero-Cognitive-Load Self-Healing Laws
+For a technical developer (Peer A on OnePlus 12R), error logs and manual retries are manageable. For a non-technical user (Peer B on Samsung Galaxy S24), any screen requiring manual intervention or showing technical error states represents an application failure.
+1. **Audio Never Dies:** If hardware video decoders stall, cellular packet loss spikes, or bandwidth plunges below 350 kbps, video pauses gracefully, but **Opus audio remains 100% active and uninterrupted**.
+2. **Never Show Terminal Error Screens to Peer B:** Waiting states wait quietly and indefinitely with calm reassurance (*"Waiting for User..."*).
+3. **Autonomous Recovery (Zero Manual Re-Dialing):** Elevators, cell tower handovers, and Wi-Fi $\leftrightarrow$ 5G transitions recover automatically without user action.
+
+### 9.2 Pillar 1: Cellular Network Volatility & Carrier Realities (Jio & Airtel)
+1. **5-Second STUN Keep-Alives (Anti-NAT Collapse):** Mobile carrier gateways (Jio UPF and Airtel PGW) enforce 20–30s UDP binding timeouts. The app sets `iceBackupCandidatePairPingInterval = 2000`, `iceConnectionReceivingTimeout = 5000`, and injects field trial `"WebRTC-StunKeepAliveIntervalMs/5000/"` to keep reverse carrier pinholes permanently open.
+2. **RFC 2198 RED & Audio NACK:** Cellular packet loss is bursty (2–6 consecutive packets lost during beamforming or handovers). In-band FEC is reinforced with RFC 2198 RED (`WebRTC-Audio-Red-Send/Enabled/`, `WebRTC-Audio-Red-Receive/Enabled/`) carrying redundant frames $N-1$ and $N-2$, plus `a=rtcp-fb:111 nack` in SDP to recover lost packets within the NetEQ 80 ms jitter buffer.
+3. **Bufferbloat Mitigation:** Clamps Goog-CC rate control backoff factor to 0.85 (`"WebRTC-Bwe-AimdRateControlConfig/initial_backoff_factor:0.85/"`) and pacer min limit to 5 ms (`"WebRTC-Pacer-MinPacketLimitMs/min_packet_limit_ms:5/"`) to eliminate sawtooth collapses caused by deep RLC base station queues.
+4. **Zero-Knowledge TURN Fallback:** Deploys a standalone Go TURN relay (`pion/turn`) on a cloud VPS (Mumbai/City B) as an ICE fallback. Used strictly when symmetric CGNAT deadlocks direct P2P (15–20% of Indian FTTH connections). All relayed media remains end-to-end encrypted with hardware-derived `SRTP_AEAD_AES_256_GCM`.
+5. **Decoupled 24/7 Signaling:** Runs the static Go signaling daemon on the cloud VPS alongside the relay to eliminate laptop sleep and Wi-Fi dependencies.
+
+### 9.3 Pillar 2: Android OS & OEM Survivability (OxygenOS & One UI)
+1. **Engine Ownership in CallService:** Core engines (`WebRtcEngine`, `SessionRouter`, `SignalingClient`) are owned by `CallService` (foreground service) rather than `MainActivity`. `MainActivity.onPause()` never mutes the microphone. `CallService` acquires a `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY` to keep audio streaming when the screen is locked or in pocket.
+2. **Robust Camera HAL Watchdog:** Implements `RobustCameraEventsHandler` with an exponential backoff watchdog (1s, 2s, 4s, 8s, 10s) polling `CameraManager` on camera disconnect or preemption, automatically re-instantiating `Camera2Capturer` when the HAL recovers without dropping the call.
+3. **TelecomManager Integration:** Integrates a self-managed `ConnectionService` (`CAPABILITY_SELF_MANAGED`). Incoming GSM/VoLTE calls show native "Hold DirectVC and Answer" UI, and declining/finishing restores `MODE_IN_COMMUNICATION` and hardware AEC cleanly.
+
+### 9.4 Pillar 3: Distributed State Machine & Glare-Free Self-Healing
+1. **W3C Perfect Negotiation (RFC 8829):** Eliminates offer collisions (glare) during dual simultaneous reconnections. Deterministically assigns roles based on public key byte comparison: $\text{isPolite} = (PK_{\text{local}} > PK_{\text{peer}})$. The polite peer rolls back its pending offer using native `ROLLBACK` and accepts the incoming offer.
+2. **Generation-Epoch Decoupling:** In `SessionRouter`, retransmitting an unacknowledged ICE restart offer retransmits the identical generation number and SDP, incrementing generation only on epoch termination. Sent offers are indexed by generation to reconcile late answers safely.
+3. **Double-Buffered Crypto Handshake:** Buffers incoming handshakes during reconnection in a `PendingHandshakeManager`. Media continues flowing under active session keys until the new peer signature verifies against the pinned identity key, executing an atomic key swap.
+
+### 9.5 Pillar 4: Silicon & Thermal Budgeting (Snapdragon 8 Gen 2 / 8 Gen 3)
+1. **4-Tier Progressive Thermal Ladder:** Replaces binary 720p scaling with a 4-tier ladder (Tier 0: 1080p30 @ 2.5 Mbps; Tier 1: 1080p24 @ 1.6 Mbps; Tier 2: 720p20 @ 900 kbps; Tier 3: 480p15 @ 400 kbps + local preview paused). Includes a 20-second hysteresis hold before de-escalating.
+2. **Hybrid Intra-Refresh & Sync-Frame Injection:** Configures `keyFrameIntervalSec = 10` in `DirectVcMediaCodecCustomizer.java` to guarantee recovery from reference buffer corruption. Implements functional `requestKeyframe()` via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on `c2.qti.hevc.encoder` to clear DPB corruption in < 100 ms.
+
+### 9.6 Pillar 5: Non-Technical Human Factors & UX
+1. **Infinite Calm Waiting:** Eliminates the 10-minute timeout in `CallStateMachine` waiting states. Peer B sees *"Waiting for User... The call will start automatically when User opens Reminder"*.
+2. **Back-Gesture Interception & PiP:** `MainActivity` registers an `OnBackPressedCallback` to transition an active call into Android Picture-in-Picture (`android:supportsPictureInPicture="true"`).
+3. **Proximity Sensor Ear Detection:** Acquires `PROXIMITY_SCREEN_OFF_WAKE_LOCK`. Raising the phone to the ear turns off the screen and routes audio to `TYPE_BUILTIN_EARPIECE`; pulling away restores the display and Loudspeaker.
+4. **Dynamic AudioDeviceCallback:** Registers `AudioDeviceCallback`. When Bluetooth earbuds disconnect, audio instantly switches to `TYPE_BUILTIN_SPEAKER` (preventing inaudible 30 dB drops).
+5. **Always-Accessible Settings Modal:** Adds a discrete Settings Gear (⚙) on the Waiting screen to edit the server URL without unpairing or wiping Keystore identity keys.

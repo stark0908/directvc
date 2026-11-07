@@ -22,6 +22,17 @@ import java.util.Map;
  */
 public class DirectVcMediaCodecCustomizer {
 
+    private static volatile MediaCodec activeEncoderCodec = null;
+
+    public static void requestSyncFrame(Bundle params) {
+        MediaCodec codec = activeEncoderCodec;
+        if (codec != null) {
+            try {
+                codec.setParameters(params);
+            } catch (Throwable ignored) {}
+        }
+    }
+
     public static class DirectVcMediaCodecWrapperFactory implements MediaCodecWrapperFactory {
         private final boolean isEncoder;
 
@@ -43,6 +54,9 @@ public class DirectVcMediaCodecCustomizer {
         public CustomMediaCodecWrapper(MediaCodec codec, boolean isEncoder) {
             this.codec = codec;
             this.isEncoder = isEncoder;
+            if (isEncoder) {
+                activeEncoderCodec = codec;
+            }
         }
 
         @Override
@@ -113,7 +127,12 @@ public class DirectVcMediaCodecCustomizer {
         @Override
         public void stop() { codec.stop(); }
         @Override
-        public void release() { codec.release(); }
+        public void release() {
+            if (isEncoder && activeEncoderCodec == codec) {
+                activeEncoderCodec = null;
+            }
+            codec.release();
+        }
         @Override
         public int dequeueInputBuffer(long timeoutUs) { return codec.dequeueInputBuffer(timeoutUs); }
         @Override
@@ -169,7 +188,7 @@ public class DirectVcMediaCodecCustomizer {
             ? MediaCodecUtils.selectColorFormat(MediaCodecUtils.ENCODER_COLOR_FORMATS, capabilities)
             : 21; // COLOR_FormatYUV420SemiPlanar
 
-        int keyFrameIntervalSec = 3600; // Periodic key frames disabled in favor of on-demand recovery
+        int keyFrameIntervalSec = 10; // 10-second hybrid safety frames (DESIGN.md Section 9.5)
         int forcedKeyFrameIntervalMs = 0;
         BitrateAdjuster bitrateAdjuster = new BaseBitrateAdjuster();
         EglBase14.Context egl14Context = (sharedContext instanceof EglBase14.Context) ? (EglBase14.Context) sharedContext : null;

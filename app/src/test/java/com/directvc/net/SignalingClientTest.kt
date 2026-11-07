@@ -192,8 +192,8 @@ class SignalingClientTest {
             "",
             "   ",
             "plain-text-address",
-            "http://tesla.taild25de0.ts.net/ws",
-            "ws://tesla.taild25de0.ts.net/ws",
+            "http://signal.example.com/ws",
+            "ws://signal.example.com/ws",
             "wss://",
             "wss://   ",
             "wss:///ws"
@@ -221,7 +221,7 @@ class SignalingClientTest {
 
         // Test valid wss address succeeds
         val validListener = TestSignalingListener()
-        val validClient = SignalingClient("wss://tesla.taild25de0.ts.net/ws", identity, "call", validListener, postRunner = { it.run() })
+        val validClient = SignalingClient("wss://signal.example.com/ws", identity, "call", validListener, postRunner = { it.run() })
         validClient.webSocketFactory = { _, _ -> MockWebSocket() }
         validClient.connect()
         assertEquals(SignalingClient.SocketState.CONNECTING, validClient.socketState)

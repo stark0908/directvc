@@ -2,11 +2,14 @@ package com.directvc.call
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioFocusRequest
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 
 interface AudioFocusListener {
     fun onAudioFocusLost()
@@ -20,6 +23,19 @@ class AudioRouter(
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var isDeviceCallbackRegistered = false
+
+    private val audioDeviceCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                routeAudioAutomatically()
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                routeAudioAutomatically()
+            }
+        }
+    } else null
 
     private val afChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -35,6 +51,13 @@ class AudioRouter(
 
     fun requestAudioFocus(): Boolean {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+
+        if (!isDeviceCallbackRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioDeviceCallback != null) {
+            try {
+                audioManager.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
+                isDeviceCallbackRegistered = true
+            } catch (_: Throwable) {}
+        }
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val playbackAttributes = AudioAttributes.Builder()
@@ -60,6 +83,13 @@ class AudioRouter(
     }
 
     fun abandonAudioFocus() {
+        if (isDeviceCallbackRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioDeviceCallback != null) {
+            try {
+                audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+            } catch (_: Throwable) {}
+            isDeviceCallbackRegistered = false
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
             audioFocusRequest = null
@@ -71,18 +101,17 @@ class AudioRouter(
     }
 
     /**
-     * Section 2.4: Bluetooth or wired headset connects -> audio moves to it automatically.
-     * No headset -> audio defaults to the speaker.
+     * Section 2.4 & 6.4: Bluetooth or wired headset connects -> audio moves to it automatically.
+     * Earbuds disconnect -> audio moves to built-in Loudspeaker immediately (avoiding silent earpiece trap).
      */
     fun routeAudioAutomatically() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val availableDevices = audioManager.availableCommunicationDevices
 
-            // Prefer Bluetooth SCO or A2DP/LE
+            // Prefer Bluetooth SCO or BLE_HEADSET (exclude A2DP from communication routing, as A2DP lacks mic)
             val bluetoothDevice = availableDevices.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
             }
             // Next prefer wired headset/headphones
             val wiredDevice = availableDevices.firstOrNull {
