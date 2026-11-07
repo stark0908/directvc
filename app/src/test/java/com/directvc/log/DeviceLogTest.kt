@@ -282,4 +282,25 @@ class DeviceLogTest {
         DeviceLog.pruneOldEntries(now - DeviceLog.MAX_AGE_MS)
         assertFalse("Pruning must delete directvc-diagnostics.txt older than 7 days", diagFile.exists())
     }
+
+    @Test
+    fun testDeviceCapabilityLoggingEvents() {
+        DeviceLog.logDeviceSecurity(34, true, "STRONGBOX")
+        DeviceLog.logDeviceCodecs(
+            "c2.qti.hevc.encoder",
+            "c2.qti.hevc.decoder",
+            "c2.qti.avc.encoder",
+            "c2.qti.avc.decoder"
+        )
+        DeviceLog.logDeviceSizes(1920, 1080, 1920, 886, 60)
+        DeviceLog.flush()
+
+        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        assertTrue(activeFile.exists())
+        val content = activeFile.readText()
+
+        assertTrue(content.contains("[DEVICE] sdk=34 strongbox=true key_level=STRONGBOX"))
+        assertTrue(content.contains("[DEVICE] encoder_hevc=c2.qti.hevc.encoder decoder_hevc=c2.qti.hevc.decoder encoder_avc=c2.qti.avc.encoder decoder_avc=c2.qti.avc.decoder"))
+        assertTrue(content.contains("[DEVICE] camera_size=1920x1080 screen_size=1920x886 screen_fps=60"))
+    }
 }

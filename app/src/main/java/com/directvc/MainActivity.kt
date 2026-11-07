@@ -187,6 +187,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         bindViews()
         initVideoRenderers()
+        logDeviceCapabilities()
         checkPermissionsAndStart()
     }
 
@@ -992,11 +993,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
         startService(serviceIntent)
 
-        // 2. Calculate dimensions (Section 4.3: 1920x874 on 12R, 1920x886 on S24, even dims)
+        // 2. Calculate dimensions using maximumWindowMetrics (Section 3.5)
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val bounds = windowManager.maximumWindowMetrics.bounds
         val (targetW, targetH) = ScreenShareConfig.calculateDimensions(
-            resources.displayMetrics.widthPixels,
-            resources.displayMetrics.heightPixels,
+            bounds.width(),
+            bounds.height(),
             isLandscape
         )
 
@@ -1155,12 +1157,47 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             else org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL
         )
         if (isScreenSharing) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
             val (w, h) = ScreenShareConfig.calculateDimensions(
-                resources.displayMetrics.widthPixels,
-                resources.displayMetrics.heightPixels,
+                bounds.width(),
+                bounds.height(),
                 isLandscape
             )
             webRtcEngine?.updateScreenShareResolution(w, h)
+        }
+    }
+
+    private fun logDeviceCapabilities() {
+        try {
+            val sdk = Build.VERSION.SDK_INT
+            val hasStrongBox = packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+            val keyLevel = if (hasStrongBox) "STRONGBOX" else "TEE"
+            com.directvc.log.DeviceLog.logDeviceSecurity(sdk, hasStrongBox, keyLevel)
+
+            val codecs = com.directvc.media.CodecUtils.getDeviceSupportedCodecs()
+            com.directvc.log.DeviceLog.logDeviceCodecs(
+                codecs.h265EncoderName,
+                codecs.h265DecoderName,
+                codecs.h264EncoderName,
+                codecs.h264DecoderName
+            )
+
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val (targetW, targetH) = com.directvc.media.ScreenShareConfig.calculateDimensions(
+                bounds.width(),
+                bounds.height(),
+                isLandscape
+            )
+            com.directvc.log.DeviceLog.logDeviceSizes(
+                com.directvc.media.VideoConfig.CAMERA_WIDTH,
+                com.directvc.media.VideoConfig.CAMERA_HEIGHT,
+                targetW,
+                targetH,
+                com.directvc.media.ScreenShareConfig.FPS_MOTION
+            )
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("MainActivity", t.javaClass.simpleName)
         }
     }
 

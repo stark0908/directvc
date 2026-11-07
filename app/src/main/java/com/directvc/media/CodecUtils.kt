@@ -111,4 +111,55 @@ object CodecUtils {
             SupportedHardwareCodecs(false, false, null, null, null, null)
         }
     }
+
+    fun selectCameraResolution(encoderName: String?): Triple<Int, Int, Int> {
+        if (encoderName != null) {
+            try {
+                val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                val info = list.codecInfos.firstOrNull { it.name.equals(encoderName, ignoreCase = true) }
+                val mime = if (encoderName.contains("hevc", ignoreCase = true)) H265_MIME else H264_MIME
+                val caps = info?.getCapabilitiesForType(mime)?.videoCapabilities
+                if (caps != null) {
+                    if (caps.areSizeAndRateSupported(1920, 1080, 30.0)) {
+                        return Triple(1920, 1080, 30)
+                    }
+                    if (caps.areSizeAndRateSupported(1280, 720, 30.0)) {
+                        return Triple(1280, 720, 30)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return Triple(VideoConfig.CAMERA_WIDTH, VideoConfig.CAMERA_HEIGHT, VideoConfig.CAMERA_FPS_TARGET)
+    }
+
+    fun selectScreenShareResolution(
+        encoderName: String?,
+        targetW: Int,
+        targetH: Int
+    ): Triple<Int, Int, Int> {
+        if (encoderName != null) {
+            try {
+                val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                val info = list.codecInfos.firstOrNull { it.name.equals(encoderName, ignoreCase = true) }
+                val mime = if (encoderName.contains("hevc", ignoreCase = true)) H265_MIME else H264_MIME
+                val caps = info?.getCapabilitiesForType(mime)?.videoCapabilities
+                if (caps != null) {
+                    // 1. Full size @ 60 FPS
+                    if (caps.areSizeAndRateSupported(targetW, targetH, 60.0)) {
+                        return Triple(targetW, targetH, 60)
+                    }
+                    // 2. Full size @ 30 FPS
+                    if (caps.areSizeAndRateSupported(targetW, targetH, 30.0)) {
+                        return Triple(targetW, targetH, 30)
+                    }
+                    // 3. 1280-pixel longer side @ 30 FPS
+                    val (w1280, h1280) = ScreenShareConfig.calculateDimensions(targetW, targetH, targetW >= targetH, maxDim = 1280)
+                    if (caps.areSizeAndRateSupported(w1280, h1280, 30.0)) {
+                        return Triple(w1280, h1280, 30)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return Triple(targetW, targetH, ScreenShareConfig.FPS_MOTION)
+    }
 }

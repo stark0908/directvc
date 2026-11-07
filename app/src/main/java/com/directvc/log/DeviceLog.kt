@@ -252,6 +252,25 @@ object DeviceLog {
     }
 
     /**
+     * Section 3.7: Safe device diagnostic events for hardware capability reporting
+     */
+    fun logDeviceSecurity(sdk: Int, strongbox: Boolean, keyLevel: String) {
+        logEntry("DEVICE", "sdk=$sdk strongbox=$strongbox key_level=$keyLevel")
+    }
+
+    fun logDeviceCodecs(encHevc: String?, decHevc: String?, encAvc: String?, decAvc: String?) {
+        val eh = encHevc ?: "none"
+        val dh = decHevc ?: "none"
+        val ea = encAvc ?: "none"
+        val da = decAvc ?: "none"
+        logEntry("DEVICE", "encoder_hevc=$eh decoder_hevc=$dh encoder_avc=$ea decoder_avc=$da")
+    }
+
+    fun logDeviceSizes(cameraW: Int, cameraH: Int, screenW: Int, screenH: Int, screenFps: Int) {
+        logEntry("DEVICE", "camera_size=${cameraW}x${cameraH} screen_size=${screenW}x${screenH} screen_fps=$screenFps")
+    }
+
+    /**
      * Requirement 5: Log error type plus top com.directvc class, method and line.
      * Never log the exception message.
      */

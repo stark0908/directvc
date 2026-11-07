@@ -68,4 +68,32 @@ class ScreenShareConfigTest {
             assertTrue("Portrait height must be even: $ph", ph % 2 == 0)
         }
     }
+
+    @Test
+    fun testSmallScreenNeverScalesUp() {
+        // Screen with longer dimension 1600 px (smaller than 1920) must stay at 1600
+        val landscape = ScreenShareConfig.calculateDimensions(1600, 900, isLandscape = true)
+        assertEquals(1600, landscape.first)
+        assertEquals(900, landscape.second)
+        assertTrue(landscape.first <= 1600)
+
+        val portrait = ScreenShareConfig.calculateDimensions(900, 1600, isLandscape = false)
+        assertEquals(900, portrait.first)
+        assertEquals(1600, portrait.second)
+        assertTrue(portrait.second <= 1600)
+    }
+
+    @Test
+    fun testFoldableAnd16x9Shapes() {
+        // 16:9 1080p screen
+        val fhd = ScreenShareConfig.calculateDimensions(1920, 1080, isLandscape = true)
+        assertEquals(1920, fhd.first)
+        assertEquals(1080, fhd.second)
+
+        // Foldable inner screen (e.g. 2176 x 1812)
+        val fold = ScreenShareConfig.calculateDimensions(2176, 1812, isLandscape = true)
+        assertEquals(1920, fold.first)
+        assertTrue("Foldable height must be even", fold.second % 2 == 0)
+        assertTrue("Foldable height must be proportional", fold.second in 1590..1610)
+    }
 }

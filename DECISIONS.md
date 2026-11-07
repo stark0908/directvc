@@ -168,3 +168,11 @@ This document records technical and design decisions made during the implementat
   3. **Safe Feature Checking & Reset Retry:** `FEATURE_IntraRefresh` and `FEATURE_LowLatency` are set only if supported by the VPU. If `codec.configure()` fails, the codec is reset and retried without optional parameters.
   4. **Encoder/Decoder Restart Re-initialization:** When an encoder or decoder crashes, it restarts through the custom factory and immediately calls `initEncode`/`initDecode` with saved settings and callbacks.
 * **Rationale:** Satisfies Section 4.2 and robust.md Phase 2 requirements, ensuring reliable operation across Qualcomm, Samsung Exynos, Google Tensor, and MediaTek SoCs while preventing black screens and software fallback.
+
+### 32. Universal Screen Alignment, Window Metrics, and Device Diagnostic Logging
+* **Decision:** Implemented Phase 3 robustness features:
+  1. **Universal Aspect-Ratio & Alignment:** Removed OnePlus 12R (874) and Galaxy S24 (886) hardcoded branches in `ScreenShareConfig.calculateDimensions()`. General scaling arithmetic naturally produces 874 and 886 for those aspect ratios while guaranteeing even/alignment dimensions for any screen shape. Small screens (< 1920 px) are never upscaled.
+  2. **Full Window Metrics:** Read screen dimensions via `windowManager.maximumWindowMetrics` rather than `resources.displayMetrics` to avoid exclusions from system bars or multi-window bounds.
+  3. **Capture Capability Pre-checks & Logging:** `CodecUtils.selectCameraResolution()` and `CodecUtils.selectScreenShareResolution()` query `videoCapabilities.areSizeAndRateSupported()` prior to capture start, and `startCameraCapture()` logs errors via `DeviceLog.logError("CameraCapture", error)`.
+  4. **Safe Device Diagnostic Events:** Added fixed safe `[DEVICE]` log events recording SDK level, StrongBox presence, Keystore security level, hardware encoder/decoder names, and stream dimensions on app start.
+* **Rationale:** Satisfies Section 3.5 and 3.7 of robust.md, eliminating green line macroblock artifacts and enabling headless diagnostics from shared log files without tethering adb.

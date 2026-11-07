@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import com.directvc.media.AudioConfig
 import com.directvc.media.CodecErrorHandler
+import com.directvc.media.CodecUtils
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
 import com.directvc.media.ScreenShareConfig
@@ -364,15 +365,16 @@ class WebRtcEngine(
                         surfaceTextureHelper = SurfaceTextureHelper.create("DirectVCCaptureThread", eglBase.eglBaseContext)
                     }
                     videoCapturer?.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
-                    videoCapturer?.startCapture(
-                        VideoConfig.CAMERA_WIDTH,
-                        VideoConfig.CAMERA_HEIGHT,
-                        VideoConfig.CAMERA_FPS_TARGET
-                    )
+
+                    val activeEncoder = encoderFactory.supportedHardware.let {
+                        if (it.hasH265) it.h265EncoderName else it.h264EncoderName
+                    }
+                    val (camW, camH, camFps) = CodecUtils.selectCameraResolution(activeEncoder)
+                    videoCapturer?.startCapture(camW, camH, camFps)
                 }
             }
-        } catch (_: Throwable) {
-            // Safe fallback in unit tests
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("CameraCapture", t.javaClass.simpleName)
         }
     }
 
@@ -426,7 +428,16 @@ class WebRtcEngine(
                 surfaceTextureHelper = SurfaceTextureHelper.create("DirectVCCaptureThread", eglBase.eglBaseContext)
             }
             capturer.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
-            capturer.startCapture(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
+            val activeEncoder = encoderFactory.supportedHardware.let {
+                if (it.hasH265) it.h265EncoderName else it.h264EncoderName
+            }
+            val (finalW, finalH, finalFps) = CodecUtils.selectScreenShareResolution(
+                activeEncoder,
+                targetWidth,
+                targetHeight
+            )
+
+            capturer.startCapture(finalW, finalH, finalFps)
             screenCapturer = capturer
             isScreenSharing = true
 
@@ -445,7 +456,7 @@ class WebRtcEngine(
                     for (encoding in params.encodings) {
                         encoding.minBitrateBps = ScreenShareConfig.BITRATE_MIN_BPS
                         encoding.maxBitrateBps = ScreenShareConfig.BITRATE_MAX_BPS
-                        encoding.maxFramerate = ScreenShareConfig.FPS_MOTION
+                        encoding.maxFramerate = finalFps
                     }
                     sender.parameters = params
                 }

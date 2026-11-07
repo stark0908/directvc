@@ -1,13 +1,15 @@
 package com.directvc.media
 
 import org.webrtc.RtpParameters
+import kotlin.math.roundToInt
 
 /**
- * Section 3.4 & 4.3: Screen Sharing Configuration:
+ * Section 3.4, 3.5 & 4.3: Screen Sharing Configuration:
  * - Target FPS: 60 FPS (motion) / 15 FPS (static)
  * - Bitrate: Target 4.0 Mbps (range 0.5 to 6.0 Mbps)
  * - Priority: MAINTAIN_RESOLUTION (preserves resolution over frame rate to keep text razor-sharp)
- * - Dimensions: OnePlus 12R (1920x874), Samsung S24 (1920x886) clamped to even dimensions.
+ * - Dimensions: Universal 16-pixel / even macroblock alignment without phone-model specific branches.
+ * - Never scales up smaller displays.
  * - Recalculated on rotation.
  */
 object ScreenShareConfig {
@@ -20,25 +22,26 @@ object ScreenShareConfig {
 
     val DEGRADATION_PREFERENCE = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
 
-    fun calculateDimensions(screenWidth: Int, screenHeight: Int, isLandscape: Boolean): Pair<Int, Int> {
+    fun calculateDimensions(
+        screenWidth: Int,
+        screenHeight: Int,
+        isLandscape: Boolean,
+        maxDim: Int = 1920,
+        alignment: Int = 2
+    ): Pair<Int, Int> {
         val longer = maxOf(screenWidth, screenHeight).coerceAtLeast(1)
         val shorter = minOf(screenWidth, screenHeight).coerceAtLeast(1)
-        val aspectRatio = longer.toDouble() / shorter.toDouble()
 
-        val targetLonger = 1920
-        var targetShorter = when {
-            // Section 4.3: OnePlus 12R (19.8:9) -> 1920 x 874
-            aspectRatio in 2.18..2.21 -> 874
-            // Section 4.3: Samsung S24 (19.5:9) -> 1920 x 886
-            aspectRatio in 2.15..2.18 -> 886
-            else -> {
-                var s = Math.round(targetLonger / aspectRatio).toInt()
-                if (s % 2 != 0) s -= 1
-                s
-            }
-        }
-        if (targetShorter % 2 != 0) {
-            targetShorter -= 1
+        // Section 3.5: Never scale up. Screen smaller than maxDim stays at native size or below.
+        val targetLonger = minOf(longer, maxDim)
+        val scale = targetLonger.toDouble() / longer.toDouble()
+        val rawShorter = (shorter.toDouble() * scale).roundToInt()
+
+        // Round to even dimensions (or alignment if specified)
+        val targetShorter = if (rawShorter % alignment != 0) {
+            rawShorter + (alignment - (rawShorter % alignment))
+        } else {
+            rawShorter
         }
 
         return if (isLandscape) {
