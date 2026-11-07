@@ -14,9 +14,9 @@ This document records technical and design decisions made during the implementat
 * **Decision:** Release signing configuration is read from uncommitted `keystore.properties`. If absent, `signingConfig` is set to null, producing unsigned release artifacts and strictly preventing debug key fallback (Section 3.5).
 * **Rationale:** Adheres to Section 3.5 security policy requiring dedicated offline release signing without storing credentials or falling back to debug keys.
 
-### 3. WebRTC Build and Dependency Strategy
-* **Decision:** As specified in the CHECKLIST.md Phase 1 preamble, since the build machine has 18 GB disk space (below the ~40+ GB required to check out the entire Chromium WebRTC source tree with depot_tools), the custom build items are marked `[!]`, `scripts/build_webrtc_custom.sh` is provided for the standalone build, and `io.getstream:stream-webrtc-android:1.3.8` is used for development.
-* **Rationale:** Follows explicit instructions in CHECKLIST.md Phase 1 preamble to ensure development proceeds unblocked while maintaining strict production specs.
+### 3. Custom WebRTC Native Build and H.265 Production Engine
+* **Decision:** Compiled custom WebRTC native library for `arm64-v8a` (`libjingle_peerconnection_so.so` and `libwebrtc.jar`) from Chromium WebRTC source with `rtc_use_h265 = true`, `rtc_use_h264 = true`, minimal codecs, and `--release 17` Java bytecode compatibility. Packaged into `app/libs/libwebrtc.aar` and integrated directly into `app/build.gradle` (`implementation files('libs/libwebrtc.aar')`), replacing prebuilt development dependencies. Stripped 32-bit ARM, x86, and unnecessary software codecs.
+* **Rationale:** Satisfies Section 4.2 custom build requirements, guaranteeing native H.265 enablement, arm64-only optimization, and zero third-party prebuilt reliance.
 
 ### 4. Custom Hardware Video Codec Factories
 * **Decision:** Implemented `CustomHardwareVideoEncoderFactory` and `CustomHardwareVideoDecoderFactory` wrapping Qualcomm hardware codecs (`c2.qti.hevc.encoder` and `c2.qti.hevc.decoder`) with H.264 fallback. Software codecs (VP8, VP9, AV1) are strictly omitted from `getSupportedCodecs()` and rejected in `createEncoder`/`createDecoder`. Includes a one-time reinitialization wrapper that preserves audio transmission on permanent video failure.
