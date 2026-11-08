@@ -175,8 +175,25 @@ class PairingManager(
         // Pin exactly one peer key and lock pairing in protected storage
         storage.setPinnedPeerKey(peerKey)
         storage.setPairingLocked(true)
+        storage.setServerApproved(false)
+        storage.setPendingApprovalCode(derivedCode)
 
         state = PairingState.PAIRED
+    }
+
+    /**
+     * Clear pairing lock and pinned peer from storage without deleting local identity key.
+     */
+    fun resetPairing() {
+        storage.clearPinnedPeer()
+        state = PairingState.IDLE
+        failureReason = null
+        localNonce = ByteArray(0)
+        localCommitment = ByteArray(0)
+        peerCommitment = null
+        peerPublicKey = null
+        peerNonce = null
+        derivedCode = null
     }
 
     /**

@@ -9,6 +9,10 @@ interface AppStorage {
     fun setPinnedPeerKey(key: ByteArray)
     fun isPairingLocked(): Boolean
     fun setPairingLocked(locked: Boolean)
+    fun isServerApproved(): Boolean
+    fun setServerApproved(approved: Boolean)
+    fun getPendingApprovalCode(): String?
+    fun setPendingApprovalCode(code: String?)
     fun getServerUrl(): String
     fun setServerUrl(url: String)
     fun clearPinnedPeer()
@@ -24,6 +28,8 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         private const val PREFS_NAME = "directvc_secure_prefs"
         private const val KEY_PINNED_PEER = "pinned_peer_key"
         private const val KEY_PAIRING_LOCKED = "pairing_locked"
+        private const val KEY_SERVER_APPROVED = "is_server_approved"
+        private const val KEY_PENDING_APPROVAL_CODE = "pending_approval_code"
         private const val KEY_SERVER_URL = "server_url"
         private const val DEFAULT_SERVER_URL = ""
     }
@@ -52,6 +58,26 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         prefs.edit().putBoolean(KEY_PAIRING_LOCKED, locked).apply()
     }
 
+    override fun isServerApproved(): Boolean {
+        return prefs.getBoolean(KEY_SERVER_APPROVED, false)
+    }
+
+    override fun setServerApproved(approved: Boolean) {
+        prefs.edit().putBoolean(KEY_SERVER_APPROVED, approved).apply()
+    }
+
+    override fun getPendingApprovalCode(): String? {
+        return prefs.getString(KEY_PENDING_APPROVAL_CODE, null)
+    }
+
+    override fun setPendingApprovalCode(code: String?) {
+        if (code != null) {
+            prefs.edit().putString(KEY_PENDING_APPROVAL_CODE, code).apply()
+        } else {
+            prefs.edit().remove(KEY_PENDING_APPROVAL_CODE).apply()
+        }
+    }
+
     override fun getServerUrl(): String {
         return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
     }
@@ -64,6 +90,8 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         prefs.edit()
             .remove(KEY_PINNED_PEER)
             .putBoolean(KEY_PAIRING_LOCKED, false)
+            .putBoolean(KEY_SERVER_APPROVED, false)
+            .remove(KEY_PENDING_APPROVAL_CODE)
             .apply()
     }
 
@@ -80,19 +108,29 @@ class InMemoryAppStorage(
 ) : AppStorage {
     private var pinnedKey: ByteArray? = null
     private var locked: Boolean = false
+    private var approved: Boolean = false
+    private var pendingCode: String? = null
 
     override fun getPinnedPeerKey(): ByteArray? = pinnedKey
     override fun setPinnedPeerKey(key: ByteArray) { pinnedKey = key }
     override fun isPairingLocked(): Boolean = locked
     override fun setPairingLocked(locked: Boolean) { this.locked = locked }
+    override fun isServerApproved(): Boolean = approved
+    override fun setServerApproved(approved: Boolean) { this.approved = approved }
+    override fun getPendingApprovalCode(): String? = pendingCode
+    override fun setPendingApprovalCode(code: String?) { this.pendingCode = code }
     override fun getServerUrl(): String = serverUrl
     override fun setServerUrl(url: String) { serverUrl = url }
     override fun clearPinnedPeer() {
         pinnedKey = null
         locked = false
+        approved = false
+        pendingCode = null
     }
     override fun clearAll() {
         pinnedKey = null
         locked = false
+        approved = false
+        pendingCode = null
     }
 }

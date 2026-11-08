@@ -513,6 +513,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             return
         }
 
+        if (!storage.isServerApproved()) {
+            val pendingCode = storage.getPendingApprovalCode() ?: ""
+            setUiState(UiState.Pairing.AwaitingApproval(pendingCode))
+            tvAwaitingApproval.text = "Waiting for terminal approval (directvc approve $pendingCode)… Retrying in 4s"
+            startCallFlow()
+            scheduleApprovalCheck()
+            return
+        }
+
         // Section 3.1 & Phase 15.1 Gap 1: Reattach to existing active call rather than destroying it
         val existingEngine = CallService.activeEngine
         if (existingEngine != null && !existingEngine.isClosed) {
@@ -1388,6 +1397,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         requestBatteryOptimizationExemptionIfNeeded()
         if (!ensureIdentityKeyOrHandleMissing()) return
 
+        if (pairingManager.isPairedAndLocked()) {
+            if (!storage.isServerApproved()) {
+                pairingManager.resetPairing()
+            } else {
+                requestResetWithScreenLock()
+                return
+            }
+        }
+
         val serverUrl = storage.getServerUrl()
         if (!ServerAddress.isValid(serverUrl)) {
             showServerSettingsDialog()
@@ -1744,6 +1762,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         updatePresenceDots(serverConnected = true, peerOnline = false)
         runOnUiThread {
             cancelApprovalCheck()
+            storage.setServerApproved(true)
+            storage.setPendingApprovalCode(null)
             if (currentUiState is UiState.Pairing.AwaitingApproval) {
                 Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
             }
@@ -1825,11 +1845,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     return@runOnUiThread
                 }
                 showErrorState("Key Not Approved", "This device is not approved by server.", "Pair Again") {
+                    pairingManager.resetPairing()
                     showPairingUi()
                 }
                 return@runOnUiThread
             }
             showErrorState("Authentication Failed", reason, "Pair Again") {
+                pairingManager.resetPairing()
                 showPairingUi()
             }
         }
@@ -1837,13 +1859,21 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onPairReady() {
         runOnUiThread {
-            val commitBytes = pairingManager.startPairing()
-            val commitJson = JSONObject().apply {
-                put("t", "commit")
-                put("c", CryptoUtils.toBase64Url(commitBytes))
+            try {
+                if (pairingManager.isPairedAndLocked()) {
+                    pairingManager.resetPairing()
+                }
+                val commitBytes = pairingManager.startPairing()
+                val commitJson = JSONObject().apply {
+                    put("t", "commit")
+                    put("c", CryptoUtils.toBase64Url(commitBytes))
+                }
+                val dataB64 = CryptoUtils.toBase64Url(commitJson.toString().toByteArray(Charsets.UTF_8))
+                signalingClient?.sendRelay(dataB64)
+            } catch (e: Exception) {
+                com.directvc.log.DeviceLog.logError("MainActivity", "PairReady: ${e.message}")
+                setUiState(UiState.Pairing.Failed(e.message ?: "Pairing initialization failed"))
             }
-            val dataB64 = CryptoUtils.toBase64Url(commitJson.toString().toByteArray(Charsets.UTF_8))
-            signalingClient?.sendRelay(dataB64)
         }
     }
 
