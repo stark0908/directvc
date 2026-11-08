@@ -13,6 +13,7 @@ object CallDiagnosticsCollector {
     data class Snapshot(
         val path: String = "UNKNOWN", // DIRECT P2P / TURN RELAY / UNKNOWN
         val rttMs: Int = 0,
+        val bweKbps: Int = 0,
         val txVideoMbps: Double = 0.0,
         val rxVideoMbps: Double = 0.0,
         val videoLossPct: Double = 0.0,
@@ -284,6 +285,7 @@ object CallDiagnosticsCollector {
         latestSnapshot = Snapshot(
             path = selectedPath,
             rttMs = rttMs,
+            bweKbps = bweKbps,
             txVideoMbps = txMbps,
             rxVideoMbps = rxMbps,
             videoLossPct = videoLossPct,

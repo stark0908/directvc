@@ -10,6 +10,7 @@ import android.media.MediaCrypto;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Map;
+import com.directvc.media.VideoConfig;
 
 /**
  * DirectVC MediaCodec Customizer.
@@ -87,9 +88,15 @@ public class DirectVcMediaCodecCustomizer {
                 format.setInteger(MediaFormat.KEY_PRIORITY, 0);
             } catch (Throwable ignored) {}
 
-            if (canIntraRefresh) {
+            if (isEncoder) {
                 try {
-                    format.setInteger(MediaFormat.KEY_INTRA_REFRESH_PERIOD, 30);
+                    format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, VideoConfig.KEYFRAME_INTERVAL_SEC);
+                } catch (Throwable ignored) {}
+            }
+
+            if (canIntraRefresh && VideoConfig.INTRA_REFRESH_PERIOD_FRAMES > 0) {
+                try {
+                    format.setInteger(MediaFormat.KEY_INTRA_REFRESH_PERIOD, VideoConfig.INTRA_REFRESH_PERIOD_FRAMES);
                 } catch (Throwable ignored) {}
             }
 

@@ -138,6 +138,58 @@ class CallEngineTest {
     }
 
     @Test
+    fun testMediaWatchdogMultiCallResetPreventsPrematureReconnect() {
+        var audioReconnectTriggered = false
+        val listener = object : MediaWatchdogListener {
+            override fun onAudioLostTriggerReconnect() { audioReconnectTriggered = true }
+            override fun onRequestKeyframe() {}
+            override fun onDecoderStallReinit() {}
+            override fun onBandwidthLowPauseVideo() {}
+            override fun onBandwidthRecoveredResumeVideo() {}
+        }
+
+        val watchdog = MediaWatchdog(listener)
+
+        // Call 1 ends with 3700 audio packets
+        watchdog.onStatsSample(3700, 3000, 1500, 2000)
+
+        // Call 2 starts! Reset is called.
+        watchdog.reset()
+
+        // Call 2 starts with new PeerConnection starting from 50 packets, then 100, 150
+        watchdog.onStatsSample(50, 50, 25, 2000)
+        watchdog.onStatsSample(100, 100, 50, 2000)
+        watchdog.onStatsSample(150, 150, 75, 2000)
+
+        // Must NOT trigger reconnect!
+        assertFalse("Watchdog reset must prevent false 3-second abort on subsequent calls", audioReconnectTriggered)
+    }
+
+    @Test
+    fun testMediaWatchdogHandlesPacketCounterWrapWithoutReset() {
+        var audioReconnectTriggered = false
+        val listener = object : MediaWatchdogListener {
+            override fun onAudioLostTriggerReconnect() { audioReconnectTriggered = true }
+            override fun onRequestKeyframe() {}
+            override fun onDecoderStallReinit() {}
+            override fun onBandwidthLowPauseVideo() {}
+            override fun onBandwidthRecoveredResumeVideo() {}
+        }
+
+        val watchdog = MediaWatchdog(listener)
+
+        // Call 1 had 5000 packets
+        watchdog.onStatsSample(5000, 5000, 2500, 2000)
+
+        // Without manual reset, PeerConnection drops and restarts at 0
+        watchdog.onStatsSample(10, 10, 5, 2000)
+        watchdog.onStatsSample(20, 20, 10, 2000)
+        watchdog.onStatsSample(30, 30, 15, 2000)
+
+        assertFalse("Counter reset to lower value must be handled gracefully without triggering reconnect", audioReconnectTriggered)
+    }
+
+    @Test
     fun testDataChannelMessageFormats() {
         var endCallReceived = false
         var cameraState: Boolean? = null
@@ -171,6 +223,14 @@ class CallEngineTest {
 
         val msgReconnect = JSONObject().apply { put("t", "reconnect") }
         assertEquals("reconnect", msgReconnect.getString("t"))
+
+        val msgQuality1080p = JSONObject().apply { put("t", "quality_pref"); put("pref", "1080p") }
+        assertEquals("quality_pref", msgQuality1080p.getString("t"))
+        assertEquals("1080p", msgQuality1080p.getString("pref"))
+
+        val msgQuality720p = JSONObject().apply { put("t", "quality_pref"); put("pref", "720p") }
+        assertEquals("quality_pref", msgQuality720p.getString("t"))
+        assertEquals("720p", msgQuality720p.getString("pref"))
     }
 
     @Test

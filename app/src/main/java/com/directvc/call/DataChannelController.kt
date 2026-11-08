@@ -12,6 +12,8 @@ interface DataChannelListener {
     fun onReconnectRequested()
     fun onEncryptedMessageReceived(encJson: JSONObject)
     fun onKeyframeRequested()
+    fun onQualityPreferenceReceived(is1080p: Boolean) {}
+    fun onDataChannelOpen() {}
 }
 
 interface IDataChannelWrapper {
@@ -38,6 +40,9 @@ class DataChannelController(
         set(value) {
             field = value
             value?.registerObserver(this)
+            if (value?.state() == DataChannel.State.OPEN) {
+                listener.onDataChannelOpen()
+            }
         }
 
     var dataChannel: DataChannel?
@@ -89,6 +94,15 @@ class DataChannelController(
         sendMessage(json)
     }
 
+    fun sendQualityPreference(is1080p: Boolean): Boolean {
+        val json = JSONObject().apply {
+            put("t", "quality_pref")
+            put("pref", if (is1080p) "1080p" else "720p")
+            put("ts", System.currentTimeMillis())
+        }
+        return sendMessage(json)
+    }
+
     fun sendEncryptedPayload(encJson: JSONObject): Boolean {
         return sendMessage(encJson)
     }
@@ -104,7 +118,11 @@ class DataChannelController(
 
     override fun onBufferedAmountChange(previousAmount: Long) {}
 
-    override fun onStateChange() {}
+    override fun onStateChange() {
+        if (channelWrapper?.state() == DataChannel.State.OPEN) {
+            listener.onDataChannelOpen()
+        }
+    }
 
     override fun onMessage(buffer: DataChannel.Buffer) {
         val bytes = ByteArray(buffer.data.remaining())
@@ -120,6 +138,10 @@ class DataChannelController(
                 "video_paused" -> listener.onVideoPausedStateChanged(json.optBoolean("on", false))
                 "reconnect" -> listener.onReconnectRequested()
                 "request_keyframe" -> listener.onKeyframeRequested()
+                "quality_pref" -> {
+                    val is1080p = json.optString("pref", "720p").equals("1080p", ignoreCase = true)
+                    listener.onQualityPreferenceReceived(is1080p)
+                }
                 "enc" -> listener.onEncryptedMessageReceived(json)
             }
         } catch (_: Exception) {}

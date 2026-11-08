@@ -13,18 +13,26 @@ class VideoQualityTest {
 
     @Test
     fun testVideoConfigTargets() {
-        assertEquals(1920, VideoConfig.CAMERA_WIDTH)
-        assertEquals(1080, VideoConfig.CAMERA_HEIGHT)
+        assertEquals(1280, VideoConfig.CAMERA_WIDTH)
+        assertEquals(720, VideoConfig.CAMERA_HEIGHT)
+        assertEquals(1280, VideoConfig.CAMERA_WIDTH_720P)
+        assertEquals(720, VideoConfig.CAMERA_HEIGHT_720P)
+        assertEquals(1920, VideoConfig.CAMERA_WIDTH_1080P)
+        assertEquals(1080, VideoConfig.CAMERA_HEIGHT_1080P)
         assertEquals(30, VideoConfig.CAMERA_FPS_TARGET)
         assertEquals(24, VideoConfig.CAMERA_FPS_MIN)
 
-        assertEquals(300_000, VideoConfig.BITRATE_MIN_BPS)
-        assertEquals(2_500_000, VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
-        assertEquals(1_000_000, VideoConfig.BITRATE_TARGET_LTE_BPS)
-        assertEquals(6_000_000, VideoConfig.BITRATE_MAX_BPS)
+        assertEquals(600_000, VideoConfig.BITRATE_720P_MIN)
+        assertEquals(1_500_000, VideoConfig.BITRATE_720P_TARGET)
+        assertEquals(2_500_000, VideoConfig.BITRATE_720P_MAX)
 
-        assertEquals(28, VideoConfig.QP_SCALE_LOW)
-        assertEquals(42, VideoConfig.QP_SCALE_HIGH)
+        assertEquals(1_500_000, VideoConfig.BITRATE_1080P_MIN)
+        assertEquals(3_500_000, VideoConfig.BITRATE_1080P_TARGET)
+        assertEquals(6_000_000, VideoConfig.BITRATE_1080P_MAX)
+
+        assertEquals(24, VideoConfig.QP_SCALE_LOW)
+        assertEquals(36, VideoConfig.QP_SCALE_HIGH)
+        assertEquals(8, VideoConfig.KEYFRAME_INTERVAL_SEC)
         assertEquals(RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE, VideoConfig.CAMERA_DEGRADATION_PREFERENCE)
     }
 

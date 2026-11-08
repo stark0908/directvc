@@ -148,6 +148,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var dividerSheetDanger: View
     private lateinit var btnSheetResetPairing: Button
     private lateinit var btnSheetDiagnostics: Button
+    private lateinit var rowSheetVideoQuality: LinearLayout
+    private lateinit var drawerSheetVideoQuality: LinearLayout
+    private lateinit var viewNetworkAdvisoryDot: View
+    private lateinit var tvSheetQualityCurrent: TextView
+    private lateinit var btnBoxQualityHd: Button
+    private lateinit var btnBoxQualityFhd: Button
+
+    // HD Quality & Network Advisory State
+    private val networkHealthEvaluator = com.directvc.media.NetworkHealthEvaluator()
+    private var remoteHdEnabled: Boolean = false
+    private var currentEffective1080p: Boolean = false
 
     // UI State & Infrastructure
     private var currentUiState: UiState = UiState.ConnectingToServer(0, "")
@@ -352,6 +363,25 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         dividerSheetDanger = findViewById(R.id.divider_sheet_danger)
         btnSheetResetPairing = findViewById(R.id.btn_sheet_reset_pairing)
         btnSheetDiagnostics = findViewById(R.id.btn_sheet_diagnostics)
+        rowSheetVideoQuality = findViewById(R.id.row_sheet_video_quality)
+        drawerSheetVideoQuality = findViewById(R.id.drawer_sheet_video_quality)
+        viewNetworkAdvisoryDot = findViewById(R.id.view_network_advisory_dot)
+        tvSheetQualityCurrent = findViewById(R.id.tv_sheet_quality_current)
+        btnBoxQualityHd = findViewById(R.id.btn_box_quality_hd)
+        btnBoxQualityFhd = findViewById(R.id.btn_box_quality_fhd)
+
+        rowSheetVideoQuality.setOnClickListener {
+            val isExpanded = drawerSheetVideoQuality.visibility == View.VISIBLE
+            drawerSheetVideoQuality.visibility = if (isExpanded) View.GONE else View.VISIBLE
+        }
+
+        btnBoxQualityHd.setOnClickListener {
+            setVideoQualityFromSheet(false)
+        }
+
+        btnBoxQualityFhd.setOnClickListener {
+            setVideoQualityFromSheet(true)
+        }
 
         settingsModalBackdrop.setOnClickListener { hideSettingsBottomSheet() }
         settingsModalSheet.setOnClickListener { /* prevent dismissal on sheet tap */ }
@@ -1230,6 +1260,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             settingsInCallSection.visibility = View.VISIBLE
             settingsStandbySection.visibility = View.GONE
             updateSheetAudioRoutingUI()
+            updateNetworkAdvisoryUI(networkHealthEvaluator.currentState)
         } else {
             settingsInCallSection.visibility = View.GONE
             settingsStandbySection.visibility = View.VISIBLE
@@ -1247,15 +1278,72 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             inputSheetServerUrl.setText(storage.getServerUrl())
             dividerSheetDanger.visibility = if (isPaired) View.VISIBLE else View.GONE
             btnSheetResetPairing.visibility = if (isPaired) View.VISIBLE else View.GONE
+
+            val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
+            val standbyState = if (startingBitrate >= 2_500_000) {
+                com.directvc.media.NetworkAdvisoryState.GREEN
+            } else {
+                com.directvc.media.NetworkAdvisoryState.YELLOW
+            }
+            updateNetworkAdvisoryUI(standbyState)
         }
+
+        updateSheetVideoQualityUI()
+        drawerSheetVideoQuality.visibility = View.GONE
 
         settingsModalBackdrop.visibility = View.VISIBLE
         settingsModalSheet.translationY = 600f
         settingsModalSheet.animate().translationY(0f).setDuration(250).start()
     }
 
+    private fun setVideoQualityFromSheet(is1080p: Boolean) {
+        storage.setHdVideoEnabled(is1080p)
+        updateSheetVideoQualityUI()
+        if (dataChannelController.isDataChannelOpen()) {
+            dataChannelController.sendQualityPreference(is1080p)
+        }
+        evaluateVideoQualityMode()
+    }
+
+    private fun updateSheetVideoQualityUI() {
+        val is1080p = storage.isHdVideoEnabled()
+        tvSheetQualityCurrent.text = if (is1080p) "FHD" else "HD"
+
+        if (is1080p) {
+            btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_quality_box_active)
+            btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.white))
+            btnBoxQualityHd.setBackgroundResource(R.drawable.bg_quality_box_inactive)
+            btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        } else {
+            btnBoxQualityHd.setBackgroundResource(R.drawable.bg_quality_box_active)
+            btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.white))
+            btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_quality_box_inactive)
+            btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        }
+    }
+
+    private fun evaluateVideoQualityMode() {
+        val localHd = storage.isHdVideoEnabled()
+        val effective1080p = localHd && remoteHdEnabled
+        if (effective1080p != currentEffective1080p) {
+            currentEffective1080p = effective1080p
+            webRtcEngine?.setVideoQualityMode(effective1080p)
+        }
+    }
+
+    private fun updateNetworkAdvisoryUI(state: com.directvc.media.NetworkAdvisoryState) {
+        val dotRes = when (state) {
+            com.directvc.media.NetworkAdvisoryState.RED -> R.drawable.bg_dot_advisory_red
+            com.directvc.media.NetworkAdvisoryState.YELLOW -> R.drawable.bg_dot_advisory_yellow
+            com.directvc.media.NetworkAdvisoryState.GREEN -> R.drawable.bg_dot_advisory_green
+            com.directvc.media.NetworkAdvisoryState.DARK_GREEN -> R.drawable.bg_dot_advisory_dark_green
+        }
+        viewNetworkAdvisoryDot.setBackgroundResource(dotRes)
+    }
+
     private fun hideSettingsBottomSheet() {
         if (settingsModalBackdrop.visibility != View.VISIBLE) return
+        drawerSheetVideoQuality.visibility = View.GONE
         settingsModalSheet.animate().translationY(settingsModalSheet.height.toFloat().coerceAtLeast(600f))
             .setDuration(200)
             .withEndAction {
@@ -1654,6 +1742,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine?.close()
         webRtcEngine = null
         dataChannelController.channelWrapper = null
+        remoteHdEnabled = false
+        currentEffective1080p = false
     }
 
     // CallStateListener implementation
@@ -2353,6 +2443,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine?.requestKeyframe()
     }
 
+    override fun onQualityPreferenceReceived(is1080p: Boolean) {
+        remoteHdEnabled = is1080p
+        runOnUiThread {
+            evaluateVideoQualityMode()
+        }
+    }
+
+    override fun onDataChannelOpen() {
+        dataChannelController.sendQualityPreference(storage.isHdVideoEnabled())
+    }
+
     // MediaWatchdogListener implementation
     override fun onAudioLostTriggerReconnect() {
         onConnectionLostTriggerReconnect()
@@ -2509,6 +2610,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         tvScreenShareIndicator.visibility = View.GONE
         thermalMonitor.stop()
         mediaWatchdog.stop()
+        mediaWatchdog.reset()
+        networkHealthEvaluator.reset()
+        remoteHdEnabled = false
+        currentEffective1080p = false
         networkMonitor.releaseAll()
         audioRouter.abandonAudioFocus()
 
@@ -2617,6 +2722,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun startStatsLogging() {
         stopStatsLogging()
         var secondsCount = 0
+        mediaWatchdog.reset()
+        networkHealthEvaluator.reset()
         CallDiagnosticsCollector.reset()
         val runnable = object : Runnable {
             override fun run() {
@@ -2629,9 +2736,20 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                             mediaWatchdog,
                             secondsCount
                         )
+                        val advisoryState = networkHealthEvaluator.update(
+                            bweKbps = snapshot.bweKbps.coerceAtLeast((snapshot.txVideoMbps * 1000).toInt()),
+                            rttMs = snapshot.rttMs,
+                            lossPct = snapshot.videoLossPct,
+                            jitterMs = snapshot.videoJitterMs
+                        )
                         if (diagnosticsContainer.visibility == View.VISIBLE) {
                             runOnUiThread {
                                 tvDiagText.text = CallDiagnosticsCollector.formatTelemetryText(snapshot)
+                            }
+                        }
+                        if (settingsModalBackdrop.visibility == View.VISIBLE) {
+                            runOnUiThread {
+                                updateNetworkAdvisoryUI(advisoryState)
                             }
                         }
                     }

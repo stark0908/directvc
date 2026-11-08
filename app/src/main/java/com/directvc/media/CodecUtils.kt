@@ -112,7 +112,7 @@ object CodecUtils {
         }
     }
 
-    fun selectCameraResolution(encoderName: String?): Triple<Int, Int, Int> {
+    fun selectCameraResolution(encoderName: String?, prefer1080p: Boolean = false): Triple<Int, Int, Int> {
         if (encoderName != null) {
             try {
                 val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
@@ -120,16 +120,21 @@ object CodecUtils {
                 val mime = if (encoderName.contains("hevc", ignoreCase = true)) H265_MIME else H264_MIME
                 val caps = info?.getCapabilitiesForType(mime)?.videoCapabilities
                 if (caps != null) {
-                    if (caps.areSizeAndRateSupported(1920, 1080, 30.0)) {
+                    if (prefer1080p && caps.areSizeAndRateSupported(1920, 1080, 30.0)) {
                         return Triple(1920, 1080, 30)
                     }
                     if (caps.areSizeAndRateSupported(1280, 720, 30.0)) {
                         return Triple(1280, 720, 30)
                     }
+                    if (caps.areSizeAndRateSupported(1920, 1080, 30.0)) {
+                        return Triple(1920, 1080, 30)
+                    }
                 }
             } catch (_: Throwable) {}
         }
-        return Triple(VideoConfig.CAMERA_WIDTH, VideoConfig.CAMERA_HEIGHT, VideoConfig.CAMERA_FPS_TARGET)
+        val defaultW = if (prefer1080p) VideoConfig.CAMERA_WIDTH_1080P else VideoConfig.CAMERA_WIDTH_720P
+        val defaultH = if (prefer1080p) VideoConfig.CAMERA_HEIGHT_1080P else VideoConfig.CAMERA_HEIGHT_720P
+        return Triple(defaultW, defaultH, VideoConfig.CAMERA_FPS_TARGET)
     }
 
     fun selectScreenShareResolution(

@@ -4,27 +4,47 @@ import org.webrtc.RtpParameters
 
 /**
  * Section 4.3: Resolution, Bitrate, and Framing Specifications:
- * - Camera: 1080p (1920x1080) at 24-30 FPS, 0.3 to 6.0 Mbps, target 2.5 Mbps.
- * - Degradation preference: MAINTAIN_FRAMERATE (preserve frame rate for camera,
- *   stepping down to 720p and 540p only under real congestion).
- * - QP thresholds tuned to be less eager than default: low=28, high=42.
- * - Intra-refresh enabled; full keyframes sent only at start or on explicit request.
+ * - Baseline Camera: 720p (1280x720) at 30 FPS, 0.6 to 2.5 Mbps, target 1.5 Mbps (0.054 bpp).
+ * - High-Definition Camera: 1080p (1920x1080) at 30 FPS, 1.5 to 6.0 Mbps, target 3.5 Mbps (0.056 bpp).
+ * - Degradation preference: MAINTAIN_FRAMERATE (preserve frame rate for camera).
+ * - Keyframe interval: 8 seconds (recovers from cellular burst packet loss without bufferbloat).
+ * - QP thresholds tuned for cellular HEVC rate-control.
  */
 object VideoConfig {
-    const val CAMERA_WIDTH = 1920
-    const val CAMERA_HEIGHT = 1080
+    // 720p Baseline Resolution
+    const val CAMERA_WIDTH_720P = 1280
+    const val CAMERA_HEIGHT_720P = 720
+
+    // 1080p HD Resolution
+    const val CAMERA_WIDTH_1080P = 1920
+    const val CAMERA_HEIGHT_1080P = 1080
+
+    // Default capture format starts at 720p baseline
+    const val CAMERA_WIDTH = CAMERA_WIDTH_720P
+    const val CAMERA_HEIGHT = CAMERA_HEIGHT_720P
     const val CAMERA_FPS_TARGET = 30
     const val CAMERA_FPS_MIN = 24
 
-    const val BITRATE_MIN_BPS = 300_000       // 0.3 Mbps
-    const val BITRATE_TARGET_WIFI_5G_BPS = 2_500_000 // 2.5 Mbps
-    const val BITRATE_TARGET_LTE_BPS = 1_000_000    // 1.0 Mbps
-    const val BITRATE_MAX_BPS = 6_000_000       // 6.0 Mbps
+    // 720p Profile (0.054 bpp @ 1.5 Mbps)
+    const val BITRATE_720P_MIN = 600_000       // 0.6 Mbps
+    const val BITRATE_720P_TARGET = 1_500_000  // 1.5 Mbps
+    const val BITRATE_720P_MAX = 2_500_000     // 2.5 Mbps
 
-    const val QP_SCALE_LOW = 28
-    const val QP_SCALE_HIGH = 42
-    const val INTRA_REFRESH_PERIOD_FRAMES = 30
-    const val KEYFRAME_INTERVAL_SEC = 3600
+    // 1080p Profile (0.056 bpp @ 3.5 Mbps)
+    const val BITRATE_1080P_MIN = 1_500_000    // 1.5 Mbps
+    const val BITRATE_1080P_TARGET = 3_500_000 // 3.5 Mbps
+    const val BITRATE_1080P_MAX = 6_000_000    // 6.0 Mbps
+
+    // Default starting bounds
+    const val BITRATE_MIN_BPS = BITRATE_720P_MIN
+    const val BITRATE_TARGET_WIFI_5G_BPS = BITRATE_720P_TARGET
+    const val BITRATE_TARGET_LTE_BPS = 1_000_000
+    const val BITRATE_MAX_BPS = BITRATE_1080P_MAX
+
+    const val QP_SCALE_LOW = 24
+    const val QP_SCALE_HIGH = 36
+    const val INTRA_REFRESH_PERIOD_FRAMES = 0
+    const val KEYFRAME_INTERVAL_SEC = 8
 
     val CAMERA_DEGRADATION_PREFERENCE = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
 }

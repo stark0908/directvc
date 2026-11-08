@@ -58,13 +58,20 @@ class MediaWatchdog(
     fun start() {
         if (isRunning) return
         isRunning = true
-        resetCounters()
+        reset()
         handler?.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
     }
 
     fun stop() {
         isRunning = false
         handler?.removeCallbacks(checkRunnable)
+    }
+
+    fun reset() {
+        resetCounters()
+        lastAudioPacketsReceived = 0L
+        lastVideoPacketsReceived = 0L
+        lastFramesDecoded = 0L
     }
 
     fun updatePeerState(cameraOn: Boolean, paused: Boolean, videoPaused: Boolean) {
@@ -84,7 +91,10 @@ class MediaWatchdog(
     ) {
         // 1. Audio Liveness Watchdog (Section 2.3)
         if (!isPeerAudioPaused) {
-            if (audioPacketsReceived > lastAudioPacketsReceived) {
+            if (audioPacketsReceived < lastAudioPacketsReceived) {
+                lastAudioPacketsReceived = audioPacketsReceived
+                secondsWithoutAudio = 0
+            } else if (audioPacketsReceived > lastAudioPacketsReceived) {
                 secondsWithoutAudio = 0
                 lastAudioPacketsReceived = audioPacketsReceived
             } else {
@@ -100,14 +110,19 @@ class MediaWatchdog(
 
         // 2. Video Missing Watchdog (Section 2.3)
         if (isPeerCameraOn && !isPeerVideoPaused) {
-            val newPacketsArrived = videoPacketsReceived > lastVideoPacketsReceived
-            if (newPacketsArrived) {
+            if (videoPacketsReceived < lastVideoPacketsReceived) {
+                lastVideoPacketsReceived = videoPacketsReceived
+                secondsWithoutVideo = 0
+            } else if (videoPacketsReceived > lastVideoPacketsReceived) {
                 secondsWithoutVideo = 0
                 lastVideoPacketsReceived = videoPacketsReceived
 
                 // 3. Decoder Stall Watchdog (Section 2.3)
                 // Video packets arriving, but no frames decoding
-                if (framesDecoded > lastFramesDecoded) {
+                if (framesDecoded < lastFramesDecoded) {
+                    lastFramesDecoded = framesDecoded
+                    secondsDecoderStalled = 0
+                } else if (framesDecoded > lastFramesDecoded) {
                     secondsDecoderStalled = 0
                     lastFramesDecoded = framesDecoded
                 } else {

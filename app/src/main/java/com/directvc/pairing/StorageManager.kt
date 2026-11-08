@@ -15,6 +15,8 @@ interface AppStorage {
     fun setPendingApprovalCode(code: String?)
     fun getServerUrl(): String
     fun setServerUrl(url: String)
+    fun isHdVideoEnabled(): Boolean
+    fun setHdVideoEnabled(enabled: Boolean)
     fun clearPinnedPeer()
     fun clearAll()
 }
@@ -31,6 +33,7 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         private const val KEY_SERVER_APPROVED = "is_server_approved"
         private const val KEY_PENDING_APPROVAL_CODE = "pending_approval_code"
         private const val KEY_SERVER_URL = "server_url"
+        private const val KEY_HD_VIDEO_ENABLED = "hd_video_enabled"
         private const val DEFAULT_SERVER_URL = ""
     }
 
@@ -86,6 +89,14 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         prefs.edit().putString(KEY_SERVER_URL, url).apply()
     }
 
+    override fun isHdVideoEnabled(): Boolean {
+        return prefs.getBoolean(KEY_HD_VIDEO_ENABLED, false)
+    }
+
+    override fun setHdVideoEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HD_VIDEO_ENABLED, enabled).apply()
+    }
+
     override fun clearPinnedPeer() {
         prefs.edit()
             .remove(KEY_PINNED_PEER)
@@ -110,6 +121,7 @@ class InMemoryAppStorage(
     private var locked: Boolean = false
     private var approved: Boolean = false
     private var pendingCode: String? = null
+    private var hdVideoEnabled: Boolean = false
 
     override fun getPinnedPeerKey(): ByteArray? = pinnedKey
     override fun setPinnedPeerKey(key: ByteArray) { pinnedKey = key }
@@ -121,6 +133,8 @@ class InMemoryAppStorage(
     override fun setPendingApprovalCode(code: String?) { this.pendingCode = code }
     override fun getServerUrl(): String = serverUrl
     override fun setServerUrl(url: String) { serverUrl = url }
+    override fun isHdVideoEnabled(): Boolean = hdVideoEnabled
+    override fun setHdVideoEnabled(enabled: Boolean) { hdVideoEnabled = enabled }
     override fun clearPinnedPeer() {
         pinnedKey = null
         locked = false
@@ -132,5 +146,7 @@ class InMemoryAppStorage(
         locked = false
         approved = false
         pendingCode = null
+        serverUrl = ""
+        hdVideoEnabled = false
     }
 }

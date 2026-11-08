@@ -133,7 +133,7 @@ Every state has a timeout or continuous self-healing logic, so a phone can never
 
 ### 2.3 Media Resilience
 * **Audio First:** If available bandwidth falls below about 350 kbps, the sender pauses video, sends `video_paused`, and audio continues. This threshold sits above the 300 kbps video minimum, so video never exceeds the available bandwidth. Video resumes with a keyframe after bandwidth stays above about 500 kbps for 5 seconds.
-* **Media Watchdog:** Connection state alone does not prove media is flowing, so the app checks WebRTC stats every second.
+* **Media Watchdog:** Connection state alone does not prove media is flowing, so the app checks WebRTC stats every second. Watchdog state and packet counters are explicitly reset (`mediaWatchdog.reset()`) on connection and re-establishment, with wrap-around protection guarding against counter decreases between subsequent calls.
 * **Audio Liveness:** DTX is off, so audio packets flow constantly. Missing audio is the only sign of a lost connection. No audio packets for 3 seconds moves the phone to Reconnecting, unless the peer has reported a pause.
 * **Missing Video:** If the peer's camera is on, video is not paused, and no video data arrives for 3 seconds, the phone requests a keyframe, at most once every 2 seconds.
 * **Decoder Stall:** If video data arrives but no frame decodes for 3 seconds, the phone reinitializes the decoder and requests a keyframe.
@@ -300,19 +300,27 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 
 | Stream Mode | Resolution | Target FPS | Bitrate Target | Bitrate Range | Priority Rule |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Camera Feed** | 1920 × 1080 | 24–30 FPS | 2.5 Mbps | 0.3 – 6.0 Mbps | Preserves frame rate; holds 1080p as long as quality allows, then steps down to 720p/540p under real congestion |
+| **Camera Feed (720p Baseline)** | 1280 × 720 | 30 FPS (24–30 low-light) | 1.5 Mbps (0.054 bpp) | 0.6 – 2.5 Mbps | Preserves frame rate; resilient baseline on cellular data and variable networks |
+| **Camera Feed (1080p HD)** | 1920 × 1080 | 30 FPS (24–30 low-light) | 3.5 Mbps (0.056 bpp) | 1.5 – 6.0 Mbps | High-definition profile; dynamically active when negotiated by both peers |
 | **Screen Share** | Native Aspect Ratio (Even dims) | 60 FPS (motion) / 15 FPS (static) | 4.0 Mbps | 0.5 – 6.0 Mbps | Preserves resolution over frame rate to keep text razor-sharp |
 
+* **Dynamic Quality Negotiation ($\min(A, B)$ Consensus):**
+  * Baseline capture always initializes at 720p @ 30 FPS.
+  * When peers connect, preferences are exchanged silently over WebRTC DataChannel (`{"t": "quality_pref", "pref": "720p" | "1080p"}`).
+  * 1080p transmission is engaged only if both peers prefer 1080p ($\min(\text{Local}, \text{Remote}) == 1080p$). If either peer selects 720p or if network degrades, transmission reverts cleanly to 720p with zero popups or banners.
+  * Quality adjustments dynamically reconfigure camera capture format (`changeCaptureFormat`) and encoder bitrate bounds without SDP renegotiation, followed by an immediate IDR keyframe dispatch.
 * **Screen Share Dimensions:**
   * OnePlus 12R (19.8:9): Rendered at **1920 × 874**
   * Samsung S24 (19.5:9): Rendered at **1920 × 886**
   * Display dimensions are clamped to even numbers to prevent macroblock boundary artifacts on the VPU. WebRTC may round further, such as to multiples of 16, so the final output size must be verified on both phones.
 * **Rotation:** Camera and screen-share streams handle portrait and landscape, with resolution recalculated for screen share when the device rotates.
-* **Starting Bitrate:** Calls start at about 2.5 Mbps on Wi-Fi and strong 5G, so video is clear from the first frame. On LTE or weak signal they start at about 1.0 Mbps, to avoid an early stall.
+* **Starting Bitrate:** Calls start at about 1.5 Mbps on Wi-Fi and strong 5G, or 1.0 Mbps on LTE/weak signal, ramping according to Google Congestion Control (GCC).
 * **Low Light:** The camera auto-exposure range is about 24–30 FPS instead of a fixed 30, because a locked frame rate limits exposure and makes dim rooms dark and noisy.
-* **High-Bitrate Use:** The 6 Mbps camera limit is used only when the network allows it. It uses up to about 2.7 GB/hour of video data and adds some heat.
-* **Keyframes:** Use hybrid intra-refresh (`KEY_INTRA_REFRESH_PERIOD = 30`) with a 10-second periodic IDR safety frame (`keyFrameIntervalSec = 10`) on both chips. Periodic safety frames prevent permanent neon-green screen or macroblock tearing under packet loss. Full sync frames are also injected dynamically via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
-* **Resolution Thresholds:** Resolution scaling is tuned to be less eager than the default, while still moving to a clean 720p when 1080p would look blocky.
+* **High-Bitrate Use:** The 6 Mbps camera limit is used only when the network allows it in 1080p mode. It uses up to about 2.7 GB/hour of video data and adds some heat.
+* **Keyframes & Rate Control:**
+  * Uses an 8-second periodic IDR keyframe interval (`KEY_I_FRAME_INTERVAL = 8`, `KEYFRAME_INTERVAL_SEC = 8`) to guarantee recovery from burst packet loss without bufferbloat.
+  * Intra-refresh is explicitly disabled (`INTRA_REFRESH_PERIOD_FRAMES = 0`) to prevent hardware rate-controller macroblocking on Qualcomm Snapdragon and Exynos SoCs. Full sync frames are injected dynamically via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
+  * Rate-control QP thresholds tuned for cellular HEVC: `QP_SCALE_LOW = 24`, `QP_SCALE_HIGH = 36`.
 * **Low Latency Flags:** MediaCodec configured with `KEY_PRIORITY = 0` (Realtime) and decoder configured with `KEY_LOW_LATENCY = 1`.
 * **Zero-Copy Memory Path:** Video frames flow directly from camera sensor textures to the hardware encoder via OpenGL ES texture IDs, preventing expensive frame copies through system RAM.
 
@@ -326,7 +334,8 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 * **DTX Disabled (Traffic Analysis Defense):** Discontinuous Transmission is turned **OFF**. At 32 kbps, constant audio transmission costs only ~14 MB/hour while hiding conversational cadence in the audio stream from network eavesdroppers. Video traffic can still reveal general activity.
 * **Framing & Algorithmic Delay:** 20 ms audio packets (~26.5 ms total algorithmic delay including lookahead).
 * **In-Band FEC:** Enabled. Isolated packet losses can be reconstructed using predictive redundancy without requesting retransmissions. Burst losses may still be audible.
-* **Echo Cancellation:** Platform hardware AEC (`android.media.audiofx.AcousticEchoCanceler`) will be benchmarked against WebRTC software `AEC3`. Exactly one implementation will be retained; dual-cancellation is strictly disabled.
+* **Echo Cancellation & Noise Suppression:** Master constraints `googEchoCancellation` and `googNoiseSuppression` are set to `true`. WebRTC automatically delegates to platform hardware AEC/NS through `JavaAudioDeviceModule` when hardware effects are available, and falls back cleanly to software APM (`AEC3`) without duplicate cancellation or howling.
+* **Hardware Sidetone Elimination:** Muting the microphone mutes both the WebRTC `AudioTrack` and cuts hardware Qualcomm HAL sidetone by invoking `JavaAudioDeviceModule.setMicrophoneMute(true)` and `AudioManager.isMicrophoneMute = true`. Both are safely restored on call termination.
 * **Bandwidth Hierarchy:** During severe packet congestion, video bitrate steps down first; audio allocation (32 kbps) is strictly protected.
 
 ---
@@ -648,3 +657,14 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 * Priority 5: Incoming Call Ringing $\rightarrow$ Decline Call.
 * Priority 6: Pairing Steps in Progress $\rightarrow$ Return to Step 1.
 * Priority 7: Standby, Permissions, or Idle $\rightarrow$ Minimize to Home (`moveTaskToBack`).
+
+### 10.7 Minimalist Video Quality Selector & Network Telemetry Dot
+* **Header Row:** Positioned inside the Settings Bottom Sheet, displaying `Video Quality` on the left, followed by the current mode label (`HD` or `FHD`) and a single colored advisory dot (`●`) on the right. Down-arrows, chevrons, ticks, and explanatory text are strictly omitted to maintain a clean aesthetic.
+* **Side-by-Side Dual-Box Control:** Tapping the row expands a horizontal container with two side-by-side buttons `[  HD  ]` and `[  FHD  ]` in the same row.
+  * **Selected Option:** Lights up in **Accent Green** (`#16A34A`) with bold white text.
+  * **Unselected Option:** Elevated white card box (`#FFFFFF` background, `#DCD9D2` crisp border, `#18181B` bold dark text) to ensure neither option ever looks disabled or unsupported.
+* **Real-Time Network Advisory Dot:** Evaluated at 1 Hz by `NetworkHealthEvaluator` applying Liebig's Law of the Minimum across 4 sub-scores (BWE, Loss, RTT, Jitter), smoothed with dual-rate asymmetric EMA and 4-point deadband hysteresis:
+  * 🔴 **Red:** Degraded / Unsuitable for 1080p (< 1.8 Mbps, $\ge 5\%$ loss, $\ge 250$ ms RTT, $\ge 60$ ms jitter, or circuit-breaker emergency).
+  * 🟡 **Yellow:** Borderline (1.8–3.2 Mbps, 2–5% loss, 120–250 ms RTT, 30–60 ms jitter).
+  * 🟢 **Green:** Good / Recommended for 1080p (3.2–6.0 Mbps, < 2% loss, < 120 ms RTT, < 30 ms jitter).
+  * 🟢 **Dark Green:** Pristine / Broadcast-grade ($\ge 6.0$ Mbps, < 0.5% loss, < 60 ms RTT, < 12 ms jitter).
