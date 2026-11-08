@@ -131,6 +131,24 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var btnDiagClose: Button
     private lateinit var tvDiagText: TextView
 
+    // 6. Settings Bottom Sheet (Screen 8)
+    private lateinit var settingsModalBackdrop: FrameLayout
+    private lateinit var settingsModalSheet: LinearLayout
+    private lateinit var btnCloseSettings: TextView
+    private lateinit var settingsInCallSection: LinearLayout
+    private lateinit var btnSheetAudioSpeaker: Button
+    private lateinit var btnSheetAudioEarpiece: Button
+    private lateinit var btnSheetAudioBluetooth: Button
+    private lateinit var settingsStandbySection: LinearLayout
+    private lateinit var tvSheetAvatarInitial: TextView
+    private lateinit var tvSheetPairedTitle: TextView
+    private lateinit var tvSheetPairedKey: TextView
+    private lateinit var inputSheetServerUrl: EditText
+    private lateinit var btnSheetSaveServer: Button
+    private lateinit var dividerSheetDanger: View
+    private lateinit var btnSheetResetPairing: Button
+    private lateinit var btnSheetDiagnostics: Button
+
     // UI State & Infrastructure
     private var currentUiState: UiState = UiState.ConnectingToServer(0, "")
     private var currentSettingsDialog: androidx.appcompat.app.AlertDialog? = null
@@ -316,6 +334,40 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         btnDiagShare = findViewById(R.id.btn_diag_share)
         btnDiagClose = findViewById(R.id.btn_diag_close)
         tvDiagText = findViewById(R.id.tv_diag_text)
+
+        // Settings Bottom Sheet (Screen 8)
+        settingsModalBackdrop = findViewById(R.id.settings_modal_backdrop)
+        settingsModalSheet = findViewById(R.id.settings_modal_sheet)
+        btnCloseSettings = findViewById(R.id.btn_close_settings)
+        settingsInCallSection = findViewById(R.id.settings_in_call_section)
+        btnSheetAudioSpeaker = findViewById(R.id.btn_sheet_audio_speaker)
+        btnSheetAudioEarpiece = findViewById(R.id.btn_sheet_audio_earpiece)
+        btnSheetAudioBluetooth = findViewById(R.id.btn_sheet_audio_bluetooth)
+        settingsStandbySection = findViewById(R.id.settings_standby_section)
+        tvSheetAvatarInitial = findViewById(R.id.tv_sheet_avatar_initial)
+        tvSheetPairedTitle = findViewById(R.id.tv_sheet_paired_title)
+        tvSheetPairedKey = findViewById(R.id.tv_sheet_paired_key)
+        inputSheetServerUrl = findViewById(R.id.input_sheet_server_url)
+        btnSheetSaveServer = findViewById(R.id.btn_sheet_save_server)
+        dividerSheetDanger = findViewById(R.id.divider_sheet_danger)
+        btnSheetResetPairing = findViewById(R.id.btn_sheet_reset_pairing)
+        btnSheetDiagnostics = findViewById(R.id.btn_sheet_diagnostics)
+
+        settingsModalBackdrop.setOnClickListener { hideSettingsBottomSheet() }
+        settingsModalSheet.setOnClickListener { /* prevent dismissal on sheet tap */ }
+        btnCloseSettings.setOnClickListener { hideSettingsBottomSheet() }
+        btnSheetAudioSpeaker.setOnClickListener { setAudioRouteFromSheet(UiState.AudioDevice.SPEAKER) }
+        btnSheetAudioEarpiece.setOnClickListener { setAudioRouteFromSheet(UiState.AudioDevice.EARPIECE) }
+        btnSheetAudioBluetooth.setOnClickListener { setAudioRouteFromSheet(UiState.AudioDevice.BLUETOOTH) }
+        btnSheetSaveServer.setOnClickListener { saveServerUrlFromSheet() }
+        btnSheetResetPairing.setOnClickListener {
+            hideSettingsBottomSheet()
+            requestResetWithScreenLock()
+        }
+        btnSheetDiagnostics.setOnClickListener {
+            hideSettingsBottomSheet()
+            toggleDiagnosticsOverlay(show = true)
+        }
 
         // Listeners
         btnStartPairing.setOnClickListener { startPairingFlow() }
@@ -658,8 +710,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_subtle)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_red)
+                tvPeerAvatarInitial.text = "U"
 
                 tvWaitingText.text = "DirectVC Setup"
                 tvWaitingSubtext.text = "Connect with User using hardware-accelerated encrypted P2P."
@@ -683,8 +735,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
+                tvPeerAvatarInitial.text = "U"
 
                 pbConnecting.visibility = View.VISIBLE
                 tvWaitingText.text = "Connecting to Server…"
@@ -710,8 +762,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
+                tvPeerAvatarInitial.text = "U"
 
                 tvWaitingText.text = "Verify Security Code"
                 tvWaitingSubtext.text = "Ensure this 8-digit code matches the code on User's phone."
@@ -743,8 +795,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
+                tvPeerAvatarInitial.text = "U"
 
                 tvWaitingText.text = "Codes Matched!"
                 tvWaitingSubtext.text = "Run approval command on your VM terminal."
@@ -796,8 +848,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
+                tvPeerAvatarInitial.text = "U"
 
                 pbConnecting.visibility = View.VISIBLE
                 tvWaitingText.text = "Connecting to Server…"
@@ -819,9 +871,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 peerAvatarContainer.visibility = View.VISIBLE
                 peerPresenceRing.setBackgroundResource(
-                    if (state.isPeerOnline) R.drawable.bg_presence_ring_green else R.drawable.bg_presence_ring_subtle
+                    if (state.isPeerOnline) R.drawable.bg_presence_badge_green else R.drawable.bg_presence_badge_red
                 )
-                tvPeerAvatarInitial.text = state.peerLabel.firstOrNull()?.uppercase() ?: "S"
+                tvPeerAvatarInitial.text = state.peerLabel.firstOrNull()?.uppercase() ?: "U"
 
                 tvWaitingText.text = if (state.isPeerOnline) "User is Online" else state.peerLabel
                 tvWaitingSubtext.text = if (state.isPeerOnline) {
@@ -846,8 +898,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_green)
-                tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_green)
+                tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "U"
 
                 tvWaitingText.text = "Calling ${state.peerName}…"
                 tvWaitingSubtext.text = "Waiting for ${state.peerName} to accept…"
@@ -868,8 +920,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_green)
-                tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_green)
+                tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "U"
 
                 tvWaitingText.text = "${state.peerName} is Calling"
                 tvWaitingSubtext.text = "Incoming encrypted 1080p video call"
@@ -893,8 +945,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
+                tvPeerAvatarInitial.text = "U"
 
                 pbConnecting.visibility = View.VISIBLE
                 tvWaitingText.text = "Connecting to Peer…"
@@ -928,12 +980,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 if (state.isRemoteOnHold) {
                     remoteVideoPausedOverlay.visibility = View.VISIBLE
-                    tvPausedAvatarInitial.text = "S"
+                    tvPausedAvatarInitial.text = "U"
                     tvRemotePausedTitle.text = "Call on Hold"
                     tvRemotePausedSubtext.text = "Peer received a cellular phone call."
                 } else if (state.isRemoteVideoPaused) {
                     remoteVideoPausedOverlay.visibility = View.VISIBLE
-                    tvPausedAvatarInitial.text = "S"
+                    tvPausedAvatarInitial.text = "U"
                     tvRemotePausedTitle.text = "Peer's Video Paused"
                     tvRemotePausedSubtext.text = "Audio continuing. Screen locked or phone in pocket."
                 } else {
@@ -951,15 +1003,35 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     scheduleControlsAutoHide()
                 }
 
-                btnMute.setImageResource(
-                    if (state.isMicMuted) R.drawable.ic_mic_off
-                    else R.drawable.ic_mic_on
-                )
-                btnCameraToggle.setImageResource(
-                    if (state.isCameraOff) R.drawable.ic_camera_off
-                    else R.drawable.ic_camera_on
-                )
-                btnScreenShare.setImageResource(R.drawable.ic_screen_share)
+                if (state.isMicMuted) {
+                    btnMute.setImageResource(R.drawable.ic_mic_off)
+                    btnMute.setBackgroundResource(R.drawable.bg_segmented_active)
+                    btnMute.setColorFilter(0xFFFFFFFF.toInt())
+                } else {
+                    btnMute.setImageResource(R.drawable.ic_mic_on)
+                    btnMute.setBackgroundResource(R.drawable.bg_call_button)
+                    btnMute.setColorFilter(ContextCompat.getColor(this, R.color.text_primary))
+                }
+
+                if (state.isCameraOff) {
+                    btnCameraToggle.setImageResource(R.drawable.ic_camera_off)
+                    btnCameraToggle.setBackgroundResource(R.drawable.bg_segmented_active)
+                    btnCameraToggle.setColorFilter(0xFFFFFFFF.toInt())
+                } else {
+                    btnCameraToggle.setImageResource(R.drawable.ic_camera_on)
+                    btnCameraToggle.setBackgroundResource(R.drawable.bg_call_button)
+                    btnCameraToggle.setColorFilter(ContextCompat.getColor(this, R.color.text_primary))
+                }
+
+                if (state.isScreenSharing) {
+                    btnScreenShare.setImageResource(R.drawable.ic_screen_share)
+                    btnScreenShare.setBackgroundResource(R.drawable.bg_start_call_green)
+                    btnScreenShare.setColorFilter(0xFFFFFFFF.toInt())
+                } else {
+                    btnScreenShare.setImageResource(R.drawable.ic_screen_share)
+                    btnScreenShare.setBackgroundResource(R.drawable.bg_call_button)
+                    btnScreenShare.setColorFilter(ContextCompat.getColor(this, R.color.text_primary))
+                }
             }
 
             is UiState.CallEnded -> {
@@ -974,8 +1046,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
-                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_subtle)
-                tvPeerAvatarInitial.text = "S"
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_red)
+                tvPeerAvatarInitial.text = "U"
 
                 tvWaitingText.text = state.title
                 tvWaitingSubtext.text = state.substatus
@@ -1024,7 +1096,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     return
                 }
 
-                // Priority 2: Dismiss Settings Dialog
+                // Priority 2: Dismiss Settings Bottom Sheet
+                if (settingsModalBackdrop.visibility == View.VISIBLE) {
+                    hideSettingsBottomSheet()
+                    return
+                }
+
+                // Priority 3: Dismiss Legacy Settings Dialog (if any)
                 if (currentSettingsDialog?.isShowing == true) {
                     currentSettingsDialog?.dismiss()
                     return
@@ -1147,175 +1225,95 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun showServerSettingsDialog() {
-        if (currentUiState is UiState.InCall) {
-            showInCallSettingsDialog()
+        val isInCall = currentUiState is UiState.InCall
+        if (isInCall) {
+            settingsInCallSection.visibility = View.VISIBLE
+            settingsStandbySection.visibility = View.GONE
+            updateSheetAudioRoutingUI()
+        } else {
+            settingsInCallSection.visibility = View.GONE
+            settingsStandbySection.visibility = View.VISIBLE
+
+            val isPaired = pairingManager.isPairedAndLocked()
+            val pinnedKey = storage.getPinnedPeerKey()
+            val fingerprint = if (pinnedKey != null) {
+                CryptoUtils.toBase64Url(pinnedKey).take(12) + "…"
+            } else "None"
+
+            tvSheetPairedTitle.text = if (isPaired) "Paired with User" else "Unpaired"
+            tvSheetPairedKey.text = if (isPaired) "Key: $fingerprint" else "No peer key pinned"
+            tvSheetAvatarInitial.text = if (isPaired) "U" else "○"
+
+            inputSheetServerUrl.setText(storage.getServerUrl())
+            dividerSheetDanger.visibility = if (isPaired) View.VISIBLE else View.GONE
+            btnSheetResetPairing.visibility = if (isPaired) View.VISIBLE else View.GONE
+        }
+
+        settingsModalBackdrop.visibility = View.VISIBLE
+        settingsModalSheet.translationY = 600f
+        settingsModalSheet.animate().translationY(0f).setDuration(250).start()
+    }
+
+    private fun hideSettingsBottomSheet() {
+        if (settingsModalBackdrop.visibility != View.VISIBLE) return
+        settingsModalSheet.animate().translationY(settingsModalSheet.height.toFloat().coerceAtLeast(600f))
+            .setDuration(200)
+            .withEndAction {
+                settingsModalBackdrop.visibility = View.GONE
+            }.start()
+    }
+
+    private fun setAudioRouteFromSheet(device: UiState.AudioDevice) {
+        if (device == UiState.AudioDevice.BLUETOOTH && !audioRouter.isBluetoothConnected()) {
             return
         }
-        showStandbySettingsDialog()
+        audioRouter.setAudioDevice(device)
+        if (currentUiState is UiState.InCall) {
+            setUiState((currentUiState as UiState.InCall).copy(audioDevice = device))
+        }
+        updateSheetAudioRoutingUI()
     }
 
-    private fun showInCallSettingsDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(64, 32, 64, 16)
-        }
+    private fun updateSheetAudioRoutingUI() {
+        val current = audioRouter.currentRoute
+        val btAvailable = audioRouter.isBluetoothConnected()
 
-        val tvStatusBadge = TextView(this).apply {
-            text = "● Connected to User (1080p60 HEVC P2P)"
-            setTextColor(0xFF16A34A.toInt())
-            textSize = 14f
-            setPadding(0, 0, 0, 16)
-        }
-        layout.addView(tvStatusBadge)
-
-        val tvAudioHeader = TextView(this).apply {
-            text = "Audio Output Route:"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-            textSize = 13f
-            setPadding(0, 8, 0, 8)
-        }
-        layout.addView(tvAudioHeader)
-
-        val radioGroup = android.widget.RadioGroup(this).apply {
-            orientation = android.widget.RadioGroup.VERTICAL
-        }
-
-        val rbSpeaker = android.widget.RadioButton(this).apply {
-            text = "Loudspeaker 🔊"
-            id = View.generateViewId()
-            isChecked = audioRouter.currentRoute == UiState.AudioDevice.SPEAKER
-        }
-        val rbEarpiece = android.widget.RadioButton(this).apply {
-            text = "Earpiece 📱"
-            id = View.generateViewId()
-            isChecked = audioRouter.currentRoute == UiState.AudioDevice.EARPIECE
-        }
-        val rbBluetooth = android.widget.RadioButton(this).apply {
-            val btConnected = audioRouter.isBluetoothConnected()
-            text = if (btConnected) "Bluetooth 🎧" else "Bluetooth 🎧 (Not connected)"
-            id = View.generateViewId()
-            isEnabled = btConnected
-            isChecked = audioRouter.currentRoute == UiState.AudioDevice.BLUETOOTH
-        }
-
-        radioGroup.addView(rbSpeaker)
-        radioGroup.addView(rbEarpiece)
-        radioGroup.addView(rbBluetooth)
-
-        radioGroup.setOnCheckedChangeListener { _, checkedId ->
-            val selected = when (checkedId) {
-                rbSpeaker.id -> UiState.AudioDevice.SPEAKER
-                rbEarpiece.id -> UiState.AudioDevice.EARPIECE
-                rbBluetooth.id -> UiState.AudioDevice.BLUETOOTH
-                else -> UiState.AudioDevice.SPEAKER
-            }
-            audioRouter.setAudioDevice(selected)
-            if (currentUiState is UiState.InCall) {
-                setUiState((currentUiState as UiState.InCall).copy(audioDevice = selected))
+        fun applyStyle(btn: Button, active: Boolean, enabled: Boolean = true) {
+            btn.isEnabled = enabled
+            if (active) {
+                btn.setBackgroundResource(R.drawable.bg_segmented_active)
+                btn.setTextColor(0xFFFFFFFF.toInt())
+            } else {
+                btn.setBackgroundResource(R.drawable.bg_segmented_inactive)
+                btn.setTextColor(if (enabled) ContextCompat.getColor(this, R.color.text_secondary) else 0x6671717A)
             }
         }
-        layout.addView(radioGroup)
 
-        val btnDiagnostics = Button(this).apply {
-            text = "🛠️ Developer Diagnostics"
-            textSize = 13f
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 24 }
-            setOnClickListener {
-                currentSettingsDialog?.dismiss()
-                toggleDiagnosticsOverlay(show = true)
-            }
-        }
-        layout.addView(btnDiagnostics)
-
-        currentSettingsDialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("In-Call Settings")
-            .setView(layout)
-            .setPositiveButton("Done", null)
-            .create()
-        currentSettingsDialog?.show()
+        applyStyle(btnSheetAudioSpeaker, current == UiState.AudioDevice.SPEAKER)
+        applyStyle(btnSheetAudioEarpiece, current == UiState.AudioDevice.EARPIECE)
+        applyStyle(btnSheetAudioBluetooth, current == UiState.AudioDevice.BLUETOOTH, btAvailable)
     }
 
-    private fun showStandbySettingsDialog() {
-        val isPaired = pairingManager.isPairedAndLocked()
-        val pinnedKey = storage.getPinnedPeerKey()
-        val fingerprint = if (pinnedKey != null) {
-            CryptoUtils.toBase64Url(pinnedKey).take(12) + "…"
-        } else "None"
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(64, 32, 64, 16)
-        }
-
-        val tvStatusBadge = TextView(this).apply {
-            text = if (isPaired) "● Status: Paired (Peer: $fingerprint)" else "○ Status: Unpaired"
-            setTextColor(if (isPaired) 0xFF16A34A.toInt() else 0xFFD97706.toInt())
-            textSize = 14f
-            setPadding(0, 0, 0, 20)
-        }
-        layout.addView(tvStatusBadge)
-
-        val btnDiagnostics = Button(this).apply {
-            text = "🛠️ Developer Diagnostics"
-            textSize = 13f
-            setOnClickListener {
-                currentSettingsDialog?.dismiss()
-                toggleDiagnosticsOverlay(show = true)
+    private fun saveServerUrlFromSheet() {
+        val newUrl = inputSheetServerUrl.text.toString().trim()
+        if (ServerAddress.isValid(newUrl)) {
+            storage.setServerUrl(newUrl)
+            signalingClient?.disconnect()
+            hideSettingsBottomSheet()
+            if (pairingManager.isPairedAndLocked()) {
+                startCallFlow()
+            } else {
+                startPairingFlow()
+            }
+        } else {
+            showErrorState(
+                "Invalid Address",
+                "Address must be a valid wss:// URL.",
+                "Back"
+            ) {
+                setUiState(UiState.Standby(isPeerOnline = false))
             }
         }
-        layout.addView(btnDiagnostics)
-
-        val tvLabel = TextView(this).apply {
-            text = "\nSignaling Server WebSocket URL:"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-            textSize = 12f
-        }
-        layout.addView(tvLabel)
-
-        val input = EditText(this).apply {
-            setText(storage.getServerUrl())
-            hint = "wss://<host>/ws"
-            setSingleLine(true)
-            textSize = 14f
-        }
-        layout.addView(input)
-
-        val builder = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("DirectVC Settings")
-            .setView(layout)
-            .setPositiveButton("Save") { _, _ ->
-                val newUrl = input.text.toString().trim()
-                if (ServerAddress.isValid(newUrl)) {
-                    storage.setServerUrl(newUrl)
-                    signalingClient?.disconnect()
-                    if (pairingManager.isPairedAndLocked()) {
-                        startCallFlow()
-                    } else {
-                        startPairingFlow()
-                    }
-                } else {
-                    showErrorState(
-                        "Invalid Address",
-                        "Address must be a valid wss:// URL.",
-                        "Back"
-                    ) {
-                        setUiState(UiState.Standby(isPeerOnline = false))
-                    }
-                }
-            }
-            .setNegativeButton("Cancel", null)
-
-        if (isPaired) {
-            builder.setNeutralButton("Reset & Pair Again") { _, _ ->
-                requestResetWithScreenLock()
-            }
-        }
-
-        currentSettingsDialog = builder.create()
-        currentSettingsDialog?.show()
     }
 
     private fun selectNextAudioDevice() {
