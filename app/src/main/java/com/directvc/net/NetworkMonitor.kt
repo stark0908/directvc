@@ -63,9 +63,25 @@ class NetworkMonitor(
 
     fun checkCurrentWifiSignal() {
         try {
-            @Suppress("DEPRECATION")
-            val rssi = wifiManager?.connectionInfo?.rssi
-            if (rssi != null && rssi != 0 && rssi != -127) {
+            var rssi: Int? = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val activeNet = connectivityManager.activeNetwork
+                val caps = connectivityManager.getNetworkCapabilities(activeNet)
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    val strength = caps.signalStrength
+                    if (strength != 0 && strength != -127 && strength != Int.MIN_VALUE) {
+                        rssi = strength
+                    }
+                }
+            }
+            if (rssi == null) {
+                @Suppress("DEPRECATION")
+                val legacyRssi = wifiManager?.connectionInfo?.rssi
+                if (legacyRssi != null && legacyRssi != 0 && legacyRssi != -127) {
+                    rssi = legacyRssi
+                }
+            }
+            if (rssi != null) {
                 checkWifiSignalAndRequestBackup(rssi)
             }
         } catch (_: Throwable) {}

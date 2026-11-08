@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,90 +21,133 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.directvc.call.AudioFocusListener
-import com.directvc.call.AudioRouter
-import com.directvc.call.CallService
-import com.directvc.call.CallState
-import com.directvc.call.CallStateListener
-import com.directvc.call.CallStateMachine
-import com.directvc.call.DataChannelController
-import com.directvc.call.DataChannelListener
-import com.directvc.call.MediaWatchdog
-import com.directvc.call.MediaWatchdogListener
-import com.directvc.call.IWebRtcEngine
-import com.directvc.call.RecoveryCoordinator
-import com.directvc.call.WebRtcEngine
-import com.directvc.call.WebRtcEventListener
-import com.directvc.media.ScreenShareConfig
-import com.directvc.media.VideoConfig
-import com.directvc.crypto.AndroidKeystoreIdentitySigner
-import com.directvc.crypto.CryptoUtils
-import com.directvc.crypto.IdentitySigner
-import com.directvc.media.CodecErrorHandler
+import com.directvc.call.*
+import com.directvc.crypto.*
+import com.directvc.media.*
 import com.directvc.net.NetworkMonitor
+import com.directvc.net.ServerAddress
 import com.directvc.net.SignalingClient
 import com.directvc.net.SignalingListener
-import com.directvc.pairing.PairingManager
-import com.directvc.pairing.SharedPreferencesAppStorage
-import com.directvc.session.SessionRouter
-import com.directvc.session.SessionRouterListener
-import com.directvc.thermal.ThermalListener
-import com.directvc.thermal.ThermalMonitor
+import com.directvc.pairing.*
+import com.directvc.session.*
+import com.directvc.thermal.*
+import com.directvc.ui.*
 import org.json.JSONObject
-import org.webrtc.EglBase
-import org.webrtc.IceCandidate
-import org.webrtc.SdpObserver
-import org.webrtc.SessionDescription
-import org.webrtc.SurfaceViewRenderer
-import org.webrtc.VideoCodecStatus
-import android.view.Surface
+import org.webrtc.*
 
 class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     WebRtcEventListener, CodecErrorHandler, DataChannelListener,
     MediaWatchdogListener, AudioFocusListener, ThermalListener {
 
+    // 1. Views - Video Surfaces & Overlays
+    private lateinit var rootContainer: FrameLayout
     private lateinit var remoteVideoView: SurfaceViewRenderer
+    private lateinit var pbNetworkDrop: ProgressBar
+    private lateinit var remoteVideoPausedOverlay: LinearLayout
+    private lateinit var tvPausedAvatarInitial: TextView
+    private lateinit var tvRemotePausedTitle: TextView
+    private lateinit var tvRemotePausedSubtext: TextView
     private lateinit var localVideoView: SurfaceViewRenderer
-    private lateinit var waitingLayout: LinearLayout
-    private lateinit var tvStatus: TextView
-    private lateinit var tvSubstatus: TextView
-    private lateinit var btnAction: Button
+
+    // 2. Top-Left Ambient Reachability Dots & Call Info
+    private lateinit var llStatusIndicators: LinearLayout
+    private lateinit var viewDotServer: View
+    private lateinit var viewDotPeer: View
+    private lateinit var tvCallTimer: TextView
     private lateinit var tvScreenShareIndicator: TextView
+    private lateinit var tvReconnectingBanner: TextView
     private lateinit var btnServerSettings: ImageButton
 
-    private lateinit var controlsLayout: LinearLayout
-    private lateinit var btnMic: ImageButton
-    private lateinit var btnCamera: ImageButton
-    private lateinit var btnSwitchCamera: ImageButton
-    private lateinit var btnScreenShare: ImageButton
-    private lateinit var btnEndCall: ImageButton
+    // 3. Central Card Layout & Peer Avatar
+    private lateinit var waitingLayout: LinearLayout
+    private lateinit var peerAvatarContainer: FrameLayout
+    private lateinit var peerPresenceRing: View
+    private lateinit var tvPeerAvatarInitial: TextView
+    private lateinit var ivStatusIcon: ImageView
+    private lateinit var pbConnecting: ProgressBar
+    private lateinit var tvWaitingText: TextView
+    private lateinit var tvWaitingSubtext: TextView
+    private lateinit var tvCallEndedDuration: TextView
 
-    // Pairing container
+    // Aliases for compatibility
+    private lateinit var tvStatus: TextView
+    private lateinit var tvSubstatus: TextView
+
+    // Pairing Container
     private lateinit var pairingContainer: LinearLayout
-    private lateinit var etServerUrl: EditText
-    private lateinit var btnPair: Button
+    private lateinit var btnStartPairing: Button
     private lateinit var tvPairingCode: TextView
-    private lateinit var btnMatch: Button
+    private lateinit var tvPairingInstructions: TextView
+    private lateinit var pairingActions: LinearLayout
+    private lateinit var btnMatchCode: Button
+    private lateinit var btnRejectCode: Button
+    private lateinit var terminalApprovalCard: LinearLayout
+    private lateinit var tvApprovalCommand: TextView
+    private lateinit var btnCopyApproval: Button
+    private lateinit var tvAwaitingApproval: TextView
+
+    // Card Action Buttons
+    private lateinit var btnStateAction: Button
+    private lateinit var btnStartCall: Button
+    private lateinit var btnCancelOutgoingCall: ImageButton
+    private lateinit var incomingCallActions: LinearLayout
+    private lateinit var btnAcceptCall: ImageButton
+    private lateinit var btnDeclineCall: ImageButton
+
+    // Anchors for compatibility / tests
     private lateinit var btnResetPairing: Button
     private lateinit var btnShareLogs: Button
     private lateinit var tvDebugStatus: TextView
 
+    // 4. In-Call Bottom Controls Dock (5 Floating Buttons)
+    private lateinit var controlsLayout: LinearLayout
+    private lateinit var btnMute: ImageButton
+    private lateinit var btnCameraToggle: ImageButton
+    private lateinit var btnScreenShare: ImageButton
+    private lateinit var btnSwitchCamera: ImageButton
+    private lateinit var btnEndCall: ImageButton
+
+    // 5. Developer Diagnostics Overlay
+    private lateinit var diagnosticsContainer: FrameLayout
+    private lateinit var btnDiagCopy: Button
+    private lateinit var btnDiagShare: Button
+    private lateinit var btnDiagClose: Button
+    private lateinit var tvDiagText: TextView
+
+    // UI State & Infrastructure
+    private var currentUiState: UiState = UiState.ConnectingToServer(0, "")
+    private var currentSettingsDialog: androidx.appcompat.app.AlertDialog? = null
+    private var diagTicker: Runnable? = null
+
+    // In-call timer and controls visibility
+    private var callStartTimeMs = 0L
+    private var callTimerRunnable: Runnable? = null
+    private var controlsAutoHideRunnable: Runnable? = null
+    private var areInCallControlsVisible = true
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var statsSummaryRunnable: Runnable? = null
+    private var callInvitationTimeoutRunnable: Runnable? = null
+    private val INVITATION_TIMEOUT_MS = 45_000L
 
-    // Infrastructure & Managers
+    // Managers
     private lateinit var storage: SharedPreferencesAppStorage
     private lateinit var identitySigner: IdentitySigner
     private lateinit var pairingManager: PairingManager
@@ -124,7 +169,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var isMicMuted = false
     private var isCameraOff = false
     private var isScreenSharing = false
-    private var iceGeneration = 1
 
     private val mediaProjectionManager by lazy {
         getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -185,7 +229,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         storage = SharedPreferencesAppStorage(this)
         identitySigner = AndroidKeystoreIdentitySigner(context = this)
         pairingManager = PairingManager(identitySigner, storage)
-        callStateMachine = CallStateMachine(this)
+        callStateMachine = CallStateMachine(this, mainHandler)
         audioRouter = AudioRouter(this, this)
         networkMonitor = NetworkMonitor(this)
         mediaWatchdog = MediaWatchdog(this, mainHandler)
@@ -196,44 +240,117 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         initVideoRenderers()
         logDeviceCapabilities()
         setupBackPressAndPip()
+        setupDiagnosticsControls()
         checkPermissionsAndStart()
     }
 
     private fun bindViews() {
+        rootContainer = findViewById(R.id.root_container)
         remoteVideoView = findViewById(R.id.remote_video_view)
+        remoteVideoView.setOnClickListener { toggleInCallControls() }
+        pbNetworkDrop = findViewById(R.id.pb_network_drop)
+        remoteVideoPausedOverlay = findViewById(R.id.remote_video_paused_overlay)
+        tvPausedAvatarInitial = findViewById(R.id.tv_paused_avatar_initial)
+        tvRemotePausedTitle = findViewById(R.id.tv_remote_paused_title)
+        tvRemotePausedSubtext = findViewById(R.id.tv_remote_paused_subtext)
         localVideoView = findViewById(R.id.local_video_view)
-        waitingLayout = findViewById(R.id.waiting_layout)
-        tvStatus = findViewById(R.id.tv_status)
-        tvSubstatus = findViewById(R.id.tv_substatus)
-        btnAction = findViewById(R.id.btn_action)
+
+        llStatusIndicators = findViewById(R.id.ll_status_indicators)
+        viewDotServer = findViewById(R.id.view_dot_server)
+        viewDotPeer = findViewById(R.id.view_dot_peer)
+
+        tvCallTimer = findViewById(R.id.tv_call_timer)
         tvScreenShareIndicator = findViewById(R.id.tv_screen_share_indicator)
+        tvReconnectingBanner = findViewById(R.id.tv_reconnecting_banner)
         btnServerSettings = findViewById(R.id.btn_server_settings)
         btnServerSettings.setOnClickListener { showServerSettingsDialog() }
 
-        controlsLayout = findViewById(R.id.controls_layout)
-        btnMic = findViewById(R.id.btn_mic)
-        btnCamera = findViewById(R.id.btn_camera)
-        btnSwitchCamera = findViewById(R.id.btn_switch_camera)
-        btnScreenShare = findViewById(R.id.btn_screen_share)
-        btnEndCall = findViewById(R.id.btn_end_call)
+        waitingLayout = findViewById(R.id.waiting_layout)
+        peerAvatarContainer = findViewById(R.id.peer_avatar_container)
+        peerPresenceRing = findViewById(R.id.peer_presence_ring)
+        tvPeerAvatarInitial = findViewById(R.id.tv_peer_avatar_initial)
+        ivStatusIcon = findViewById(R.id.iv_status_icon)
+        pbConnecting = findViewById(R.id.pb_connecting)
+        tvWaitingText = findViewById(R.id.tv_waiting_text)
+        tvWaitingSubtext = findViewById(R.id.tv_waiting_subtext)
+        tvCallEndedDuration = findViewById(R.id.tv_call_ended_duration)
+        tvStatus = tvWaitingText
+        tvSubstatus = tvWaitingSubtext
 
         pairingContainer = findViewById(R.id.pairing_container)
-        etServerUrl = findViewById(R.id.et_server_url)
-        btnPair = findViewById(R.id.btn_pair)
+        btnStartPairing = findViewById(R.id.btn_start_pairing)
         tvPairingCode = findViewById(R.id.tv_pairing_code)
-        btnMatch = findViewById(R.id.btn_match)
+        tvPairingInstructions = findViewById(R.id.tv_pairing_instructions)
+        pairingActions = findViewById(R.id.pairing_actions)
+        btnMatchCode = findViewById(R.id.btn_match_code)
+        btnRejectCode = findViewById(R.id.btn_reject_code)
+        terminalApprovalCard = findViewById(R.id.terminal_approval_card)
+        tvApprovalCommand = findViewById(R.id.tv_approval_command)
+        btnCopyApproval = findViewById(R.id.btn_copy_approval)
+        tvAwaitingApproval = findViewById(R.id.tv_awaiting_approval)
+
+        btnStateAction = findViewById(R.id.btn_state_action)
+        btnStartCall = findViewById(R.id.btn_start_call)
+        btnCancelOutgoingCall = findViewById(R.id.btn_cancel_outgoing_call)
+        incomingCallActions = findViewById(R.id.incoming_call_actions)
+        btnAcceptCall = findViewById(R.id.btn_accept_call)
+        btnDeclineCall = findViewById(R.id.btn_decline_call)
+
+        // Compatibility anchors
         btnResetPairing = findViewById(R.id.btn_reset_pairing)
         btnShareLogs = findViewById(R.id.btn_share_logs)
         tvDebugStatus = findViewById(R.id.tv_debug_status)
 
-        btnEndCall.setOnClickListener { terminateCallAndExit() }
-        btnMic.setOnClickListener { toggleMic() }
-        btnCamera.setOnClickListener { toggleCamera() }
-        btnSwitchCamera.setOnClickListener { switchCamera() }
-        btnScreenShare.setOnClickListener { toggleScreenShare() }
-        btnPair.setOnClickListener { startPairingFlow() }
-        btnMatch.setOnClickListener { onMatchClicked() }
+        // In-call bottom dock (5 floating buttons)
+        controlsLayout = findViewById(R.id.controls_layout)
+        btnMute = findViewById(R.id.btn_mute)
+        btnCameraToggle = findViewById(R.id.btn_camera_toggle)
+        btnScreenShare = findViewById(R.id.btn_screen_share)
+        btnSwitchCamera = findViewById(R.id.btn_switch_camera)
+        btnEndCall = findViewById(R.id.btn_end_call)
+
+        // Developer Diagnostics Overlay
+        diagnosticsContainer = findViewById(R.id.diagnostics_container)
+        btnDiagCopy = findViewById(R.id.btn_diag_copy)
+        btnDiagShare = findViewById(R.id.btn_diag_share)
+        btnDiagClose = findViewById(R.id.btn_diag_close)
+        tvDiagText = findViewById(R.id.tv_diag_text)
+
+        // Listeners
+        btnStartPairing.setOnClickListener { startPairingFlow() }
+        btnMatchCode.setOnClickListener { onMatchClicked() }
+        btnRejectCode.setOnClickListener {
+            setUiState(UiState.Pairing.Failed("Pairing code mismatch rejected by user."))
+        }
+        btnCopyApproval.setOnClickListener {
+            val cmd = tvApprovalCommand.text.toString()
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = ClipData.newPlainText("Approval Command", cmd)
+            clipboard?.setPrimaryClip(clip)
+            Toast.makeText(this, "Copied approval command to clipboard", Toast.LENGTH_SHORT).show()
+        }
         btnResetPairing.setOnClickListener { requestResetWithScreenLock() }
+
+        btnEndCall.setOnClickListener {
+            scheduleControlsAutoHide()
+            terminateCallAndExit()
+        }
+        btnMute.setOnClickListener {
+            scheduleControlsAutoHide()
+            toggleMic()
+        }
+        btnCameraToggle.setOnClickListener {
+            scheduleControlsAutoHide()
+            toggleCamera()
+        }
+        btnSwitchCamera.setOnClickListener {
+            scheduleControlsAutoHide()
+            switchCamera()
+        }
+        btnScreenShare.setOnClickListener {
+            scheduleControlsAutoHide()
+            toggleScreenShare()
+        }
 
         btnShareLogs.setOnClickListener {
             val exportFile = com.directvc.log.DeviceLog.exportLogsForSharing(this) ?: return@setOnClickListener
@@ -253,6 +370,81 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             }
         } else {
             tvDebugStatus.visibility = View.GONE
+        }
+    }
+
+    private fun startCallTimer() {
+        stopCallTimer()
+        callStartTimeMs = System.currentTimeMillis()
+        tvCallTimer.visibility = View.VISIBLE
+        tvCallTimer.text = "00:00"
+        val runnable = object : Runnable {
+            override fun run() {
+                val elapsedSec = (System.currentTimeMillis() - callStartTimeMs) / 1000
+                val mins = elapsedSec / 60
+                val secs = elapsedSec % 60
+                tvCallTimer.text = String.format("%02d:%02d", mins, secs)
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+        callTimerRunnable = runnable
+        mainHandler.postDelayed(runnable, 1000L)
+    }
+
+    private fun stopCallTimer() {
+        callTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        callTimerRunnable = null
+        tvCallTimer.visibility = View.GONE
+    }
+
+    private fun getFormattedCallDuration(): String {
+        if (callStartTimeMs == 0L) return "00:00"
+        val elapsedSec = (System.currentTimeMillis() - callStartTimeMs) / 1000
+        val mins = elapsedSec / 60
+        val secs = elapsedSec % 60
+        return String.format("%02d:%02d", mins, secs)
+    }
+
+    private fun scheduleControlsAutoHide() {
+        cancelControlsAutoHide()
+        controlsAutoHideRunnable = Runnable {
+            if (currentUiState is UiState.InCall) {
+                areInCallControlsVisible = false
+                controlsLayout.animate().alpha(0f).setDuration(250).withEndAction {
+                    controlsLayout.visibility = View.GONE
+                }.start()
+                btnServerSettings.animate().alpha(0f).setDuration(250).withEndAction {
+                    btnServerSettings.visibility = View.GONE
+                }.start()
+            }
+        }
+        mainHandler.postDelayed(controlsAutoHideRunnable!!, 5000L)
+    }
+
+    private fun cancelControlsAutoHide() {
+        controlsAutoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        controlsAutoHideRunnable = null
+    }
+
+    private fun toggleInCallControls() {
+        if (currentUiState !is UiState.InCall) return
+        areInCallControlsVisible = !areInCallControlsVisible
+        if (areInCallControlsVisible) {
+            controlsLayout.visibility = View.VISIBLE
+            controlsLayout.alpha = 0f
+            controlsLayout.animate().alpha(1f).setDuration(200).start()
+            btnServerSettings.visibility = View.VISIBLE
+            btnServerSettings.alpha = 0f
+            btnServerSettings.animate().alpha(1f).setDuration(200).start()
+            scheduleControlsAutoHide()
+        } else {
+            cancelControlsAutoHide()
+            controlsLayout.animate().alpha(0f).setDuration(200).withEndAction {
+                controlsLayout.visibility = View.GONE
+            }.start()
+            btnServerSettings.animate().alpha(0f).setDuration(200).withEndAction {
+                btnServerSettings.visibility = View.GONE
+            }.start()
         }
     }
 
@@ -279,6 +471,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
 
         if (needed.isNotEmpty()) {
+            val isPermanent = needed.any { !ActivityCompat.shouldShowRequestPermissionRationale(this, it) }
+            setUiState(UiState.PermissionRequired(needed, isPermanentlyDenied = isPermanent))
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), PERMISSION_REQUEST_CODE)
         } else {
             onPermissionsReady()
@@ -287,7 +481,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        onPermissionsReady()
+        val denied = permissions.filterIndexed { index, _ -> grantResults.getOrNull(index) != PackageManager.PERMISSION_GRANTED }
+        if (denied.isNotEmpty()) {
+            val isPermanent = denied.any { !ActivityCompat.shouldShowRequestPermissionRationale(this, it) }
+            setUiState(UiState.PermissionRequired(denied, isPermanentlyDenied = isPermanent))
+        } else {
+            onPermissionsReady()
+        }
     }
 
     private fun onPermissionsReady() {
@@ -296,17 +496,22 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             return
         }
 
-        // Section 3.1 & Phase 15.1 Gap 1: If CallService already owns an active running call,
-        // reattach MainActivity to the existing call rather than tearing it down!
+        // Section 3.1 & Phase 15.1 Gap 1: Reattach to existing active call rather than destroying it
         val existingEngine = CallService.activeEngine
         if (existingEngine != null && !existingEngine.isClosed) {
             webRtcEngine = existingEngine
             existingEngine.attachLocalSink(localVideoView)
             existingEngine.attachRemoteSink(remoteVideoView)
-            sessionRouter = CallService.activeSessionRouter as? com.directvc.session.SessionRouter
-            signalingClient = CallService.activeSignalingClient as? com.directvc.net.SignalingClient
+            sessionRouter = CallService.activeSessionRouter as? SessionRouter
+            signalingClient = CallService.activeSignalingClient as? SignalingClient
             callStateMachine.transitionTo(CallState.CONNECTED)
-            showActiveCall()
+            setUiState(UiState.InCall(
+                isVideo = existingEngine.isVideoSupported,
+                isMicMuted = isMicMuted,
+                isCameraOff = isCameraOff,
+                isScreenSharing = isScreenSharing,
+                audioDevice = audioRouter.currentRoute
+            ))
             startStatsLogging()
             return
         }
@@ -314,16 +519,785 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         startCallFlow()
     }
 
+    private fun setUiState(newState: UiState) {
+        runOnUiThread {
+            // Call-scoped proximity sensor: Active ONLY during InCall
+            val wasInCall = currentUiState is UiState.InCall
+            val isInCall = newState is UiState.InCall
+            if (isInCall && !wasInCall) {
+                audioRouter.startProximitySensor()
+            } else if (!isInCall && wasInCall) {
+                audioRouter.stopProximitySensor()
+            }
+
+            currentUiState = newState
+            render(newState)
+        }
+    }
+
+    private fun updatePresenceDots(serverConnected: Boolean, peerOnline: Boolean) {
+        runOnUiThread {
+            viewDotServer.setBackgroundResource(
+                if (serverConnected) R.drawable.bg_dot_green else R.drawable.bg_dot_red
+            )
+            viewDotPeer.setBackgroundResource(
+                if (peerOnline) R.drawable.bg_dot_green else R.drawable.bg_dot_red
+            )
+        }
+    }
+
+    private fun formatEightDigitCode(raw: String): String {
+        val clean = raw.filter { it.isDigit() }
+        return if (clean.length == 8) "${clean.take(4)}  ${clean.drop(4)}" else raw
+    }
+
+    private fun render(state: UiState) {
+        val isInCall = state is UiState.InCall
+        val isPip = isInCall && (state as UiState.InCall).isInPictureInPicture
+
+        // 1. Canvas background & Settings icon tint
+        if (isInCall) {
+            rootContainer.setBackgroundColor(0xFF000000.toInt())
+            btnServerSettings.setColorFilter(0xFFFFFFFF.toInt())
+        } else {
+            rootContainer.setBackgroundResource(R.color.bg_canvas)
+            btnServerSettings.setColorFilter(ContextCompat.getColor(this, R.color.text_primary))
+        }
+
+        // 2. Persistent Top Bars
+        llStatusIndicators.visibility = if (isPip) View.GONE else View.VISIBLE
+        tvScreenShareIndicator.visibility = if (isInCall && (state as UiState.InCall).isScreenSharing && !isPip) View.VISIBLE else View.GONE
+
+        // 3. Reset In-Call Controls when leaving active call
+        if (!isInCall) {
+            cancelControlsAutoHide()
+            areInCallControlsVisible = true
+            controlsLayout.alpha = 1f
+            controlsLayout.visibility = View.GONE
+            btnServerSettings.alpha = 1f
+            tvCallTimer.visibility = View.GONE
+            pbNetworkDrop.visibility = View.GONE
+            remoteVideoView.visibility = View.GONE
+            localVideoView.visibility = View.GONE
+            remoteVideoPausedOverlay.visibility = View.GONE
+            tvReconnectingBanner.visibility = View.GONE
+            tvCallEndedDuration.visibility = View.GONE
+        }
+
+        when (state) {
+            is UiState.PermissionRequired -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.GONE
+                peerAvatarContainer.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+
+                ivStatusIcon.visibility = View.VISIBLE
+                ivStatusIcon.setImageResource(android.R.drawable.ic_dialog_alert)
+                tvWaitingText.text = "Permissions Required"
+                tvWaitingSubtext.text = if (state.isPermanentlyDenied) {
+                    "Camera and Microphone permissions were permanently denied. Please grant them in System Settings to make calls."
+                } else {
+                    "DirectVC requires camera and microphone permissions for direct hardware-accelerated video calls."
+                }
+
+                btnStateAction.visibility = View.VISIBLE
+                btnStateAction.text = if (state.isPermanentlyDenied) "Open Settings" else "Grant Permissions"
+                btnStateAction.setOnClickListener {
+                    if (state.isPermanentlyDenied) {
+                        try {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", packageName, null)
+                            }
+                            startActivity(intent)
+                        } catch (_: Throwable) {}
+                    } else {
+                        checkPermissionsAndStart()
+                    }
+                }
+            }
+
+            is UiState.Pairing.EnterAddress -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_subtle)
+                tvPeerAvatarInitial.text = "S"
+
+                tvWaitingText.text = "DirectVC Setup"
+                tvWaitingSubtext.text = "Connect with User using hardware-accelerated encrypted P2P."
+
+                pairingContainer.visibility = View.VISIBLE
+                btnStartPairing.visibility = View.VISIBLE
+                tvPairingCode.visibility = View.GONE
+                tvPairingInstructions.visibility = View.GONE
+                pairingActions.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                tvAwaitingApproval.visibility = View.GONE
+            }
+
+            is UiState.Pairing.Connecting -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
+                tvPeerAvatarInitial.text = "S"
+
+                pbConnecting.visibility = View.VISIBLE
+                tvWaitingText.text = "Connecting to Server…"
+                tvWaitingSubtext.text = "Joining secure pairing room on Azure VM…"
+
+                pairingContainer.visibility = View.VISIBLE
+                btnStartPairing.visibility = View.GONE
+                tvPairingCode.visibility = View.GONE
+                tvPairingInstructions.visibility = View.GONE
+                pairingActions.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                tvAwaitingApproval.visibility = View.GONE
+            }
+
+            is UiState.Pairing.CompareCode -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
+                tvPeerAvatarInitial.text = "S"
+
+                tvWaitingText.text = "Verify Security Code"
+                tvWaitingSubtext.text = "Ensure this 8-digit code matches the code on User's phone."
+
+                pairingContainer.visibility = View.VISIBLE
+                btnStartPairing.visibility = View.GONE
+                tvPairingCode.visibility = View.VISIBLE
+                tvPairingCode.text = formatEightDigitCode(state.code)
+                tvPairingInstructions.visibility = View.VISIBLE
+                pairingActions.visibility = View.VISIBLE
+                terminalApprovalCard.visibility = View.GONE
+                tvAwaitingApproval.visibility = View.GONE
+            }
+
+            is UiState.Pairing.AwaitingApproval -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
+                tvPeerAvatarInitial.text = "S"
+
+                tvWaitingText.text = "Codes Matched!"
+                tvWaitingSubtext.text = "Run approval command on your VM terminal."
+
+                pairingContainer.visibility = View.VISIBLE
+                btnStartPairing.visibility = View.GONE
+                tvPairingCode.visibility = View.GONE
+                tvPairingInstructions.visibility = View.GONE
+                pairingActions.visibility = View.GONE
+
+                terminalApprovalCard.visibility = View.VISIBLE
+                tvApprovalCommand.text = "directvc approve ${state.code}"
+                tvAwaitingApproval.visibility = View.VISIBLE
+                tvAwaitingApproval.text = "Awaiting Server Confirmation…"
+            }
+
+            is UiState.Pairing.Failed -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                peerAvatarContainer.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+
+                ivStatusIcon.visibility = View.VISIBLE
+                ivStatusIcon.setImageResource(android.R.drawable.ic_dialog_alert)
+                tvWaitingText.text = "Pairing Failed"
+                tvWaitingSubtext.text = state.reason
+
+                btnStateAction.visibility = View.VISIBLE
+                btnStateAction.text = "Try Pairing Again"
+                btnStateAction.setOnClickListener {
+                    setUiState(UiState.Pairing.EnterAddress)
+                }
+            }
+
+            is UiState.ConnectingToServer -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
+                tvPeerAvatarInitial.text = "S"
+
+                pbConnecting.visibility = View.VISIBLE
+                tvWaitingText.text = "Connecting to Server…"
+                tvWaitingSubtext.text = if (state.retryCount > 0) {
+                    "Server unreachable. Retrying in ${state.retryCount}s…"
+                } else {
+                    "Authenticating with Azure signaling server…"
+                }
+            }
+
+            is UiState.Standby -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(
+                    if (state.isPeerOnline) R.drawable.bg_presence_ring_green else R.drawable.bg_presence_ring_subtle
+                )
+                tvPeerAvatarInitial.text = state.peerLabel.firstOrNull()?.uppercase() ?: "S"
+
+                tvWaitingText.text = if (state.isPeerOnline) "User is Online" else state.peerLabel
+                tvWaitingSubtext.text = if (state.isPeerOnline) {
+                    "Tap Start Call to begin encrypted 1080p video call."
+                } else {
+                    state.substatus
+                }
+
+                btnStartCall.visibility = if (state.isPeerOnline) View.VISIBLE else View.GONE
+                btnStartCall.setOnClickListener { state.onStartCall() }
+                incomingCallActions.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+            }
+
+            is UiState.OutgoingCall -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_green)
+                tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "S"
+
+                tvWaitingText.text = "Calling ${state.peerName}…"
+                tvWaitingSubtext.text = "Waiting for ${state.peerName} to accept…"
+
+                btnStartCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.VISIBLE
+                btnCancelOutgoingCall.setOnClickListener { state.onCancel() }
+            }
+
+            is UiState.IncomingCall -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_green)
+                tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "S"
+
+                tvWaitingText.text = "${state.peerName} is Calling"
+                tvWaitingSubtext.text = "Incoming encrypted 1080p video call"
+
+                btnStartCall.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                incomingCallActions.visibility = View.VISIBLE
+                btnAcceptCall.setOnClickListener { state.onAccept() }
+                btnDeclineCall.setOnClickListener { state.onDecline() }
+            }
+
+            is UiState.Connecting -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                btnStateAction.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_amber)
+                tvPeerAvatarInitial.text = "S"
+
+                pbConnecting.visibility = View.VISIBLE
+                tvWaitingText.text = "Connecting to Peer…"
+                tvWaitingSubtext.text = state.stepMessage
+            }
+
+            is UiState.InCall -> {
+                waitingLayout.visibility = View.GONE
+
+                if (state.isInPictureInPicture) {
+                    cancelControlsAutoHide()
+                    controlsLayout.visibility = View.GONE
+                    localVideoView.visibility = View.GONE
+                    tvReconnectingBanner.visibility = View.GONE
+                    pbNetworkDrop.visibility = View.GONE
+                    tvCallTimer.visibility = View.GONE
+                    llStatusIndicators.visibility = View.GONE
+                    btnServerSettings.visibility = View.GONE
+                    remoteVideoView.visibility = View.VISIBLE
+                    remoteVideoPausedOverlay.visibility = if (state.isRemoteVideoPaused || state.isRemoteOnHold) View.VISIBLE else View.GONE
+                    return
+                }
+
+                llStatusIndicators.visibility = View.VISIBLE
+                tvCallTimer.visibility = View.VISIBLE
+                pbNetworkDrop.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
+                tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
+
+                remoteVideoView.visibility = if (state.isVideo) View.VISIBLE else View.GONE
+                localVideoView.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
+
+                if (state.isRemoteOnHold) {
+                    remoteVideoPausedOverlay.visibility = View.VISIBLE
+                    tvPausedAvatarInitial.text = "S"
+                    tvRemotePausedTitle.text = "Call on Hold"
+                    tvRemotePausedSubtext.text = "Peer received a cellular phone call."
+                } else if (state.isRemoteVideoPaused) {
+                    remoteVideoPausedOverlay.visibility = View.VISIBLE
+                    tvPausedAvatarInitial.text = "S"
+                    tvRemotePausedTitle.text = "Peer's Video Paused"
+                    tvRemotePausedSubtext.text = "Audio continuing. Screen locked or phone in pocket."
+                } else {
+                    remoteVideoPausedOverlay.visibility = View.GONE
+                }
+
+                if (!areInCallControlsVisible) {
+                    controlsLayout.visibility = View.GONE
+                    btnServerSettings.visibility = View.GONE
+                } else {
+                    controlsLayout.visibility = View.VISIBLE
+                    controlsLayout.alpha = 1f
+                    btnServerSettings.visibility = View.VISIBLE
+                    btnServerSettings.alpha = 1f
+                    scheduleControlsAutoHide()
+                }
+
+                btnMute.setImageResource(
+                    if (state.isMicMuted) R.drawable.ic_mic_off
+                    else R.drawable.ic_mic_on
+                )
+                btnCameraToggle.setImageResource(
+                    if (state.isCameraOff) R.drawable.ic_camera_off
+                    else R.drawable.ic_camera_on
+                )
+                btnScreenShare.setImageResource(R.drawable.ic_screen_share)
+            }
+
+            is UiState.CallEnded -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+                ivStatusIcon.visibility = View.GONE
+
+                peerAvatarContainer.visibility = View.VISIBLE
+                peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_ring_subtle)
+                tvPeerAvatarInitial.text = "S"
+
+                tvWaitingText.text = state.title
+                tvWaitingSubtext.text = state.substatus
+
+                if (state.durationText != null) {
+                    tvCallEndedDuration.visibility = View.VISIBLE
+                    tvCallEndedDuration.text = "Duration: ${state.durationText} • User"
+                } else {
+                    tvCallEndedDuration.visibility = View.GONE
+                }
+
+                btnStateAction.visibility = View.VISIBLE
+                btnStateAction.text = "Return to Standby"
+                btnStateAction.setOnClickListener { state.onRejoin() }
+            }
+
+            is UiState.Error -> {
+                waitingLayout.visibility = View.VISIBLE
+                btnServerSettings.visibility = View.VISIBLE
+                peerAvatarContainer.visibility = View.GONE
+                pairingContainer.visibility = View.GONE
+                terminalApprovalCard.visibility = View.GONE
+                pbConnecting.visibility = View.GONE
+                btnStartCall.visibility = View.GONE
+                incomingCallActions.visibility = View.GONE
+                btnCancelOutgoingCall.visibility = View.GONE
+
+                ivStatusIcon.visibility = View.VISIBLE
+                ivStatusIcon.setImageResource(android.R.drawable.ic_dialog_alert)
+                tvWaitingText.text = state.title
+                tvWaitingSubtext.text = state.message
+
+                btnStateAction.visibility = View.VISIBLE
+                btnStateAction.text = state.actionText
+                btnStateAction.setOnClickListener { state.onAction() }
+            }
+        }
+    }
+
+    private fun setupBackPressAndPip() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // Priority 1: Close Developer Diagnostics Overlay
+                if (diagnosticsContainer.visibility == View.VISIBLE) {
+                    toggleDiagnosticsOverlay(show = false)
+                    return
+                }
+
+                // Priority 2: Dismiss Settings Dialog
+                if (currentSettingsDialog?.isShowing == true) {
+                    currentSettingsDialog?.dismiss()
+                    return
+                }
+
+                // Priority 3: Active Call -> Enter Picture-in-Picture
+                if (currentUiState is UiState.InCall) {
+                    val inCall = currentUiState as UiState.InCall
+                    if (!inCall.isScreenSharing) {
+                        enterCallPictureInPicture()
+                    } else {
+                        moveTaskToBack(true)
+                    }
+                    return
+                }
+
+                // Priority 4: Outgoing Call Ringing -> Cancel Call
+                if (currentUiState is UiState.OutgoingCall) {
+                    (currentUiState as UiState.OutgoingCall).onCancel()
+                    return
+                }
+
+                // Priority 5: Incoming Call Ringing -> Decline Call
+                if (currentUiState is UiState.IncomingCall) {
+                    (currentUiState as UiState.IncomingCall).onDecline()
+                    return
+                }
+
+                // Priority 6: Pairing Steps in Progress -> Return to Step 1
+                if (currentUiState is UiState.Pairing.CompareCode || currentUiState is UiState.Pairing.AwaitingApproval) {
+                    setUiState(UiState.Pairing.EnterAddress)
+                    return
+                }
+
+                // Priority 7: Standby, Permissions, or Idle -> Minimize to Home
+                moveTaskToBack(true)
+            }
+        })
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (currentUiState is UiState.InCall) {
+            val inCall = currentUiState as UiState.InCall
+            if (!inCall.isScreenSharing) {
+                enterCallPictureInPicture()
+            }
+        }
+    }
+
+    private fun enterCallPictureInPicture() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(aspectRatio)
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (currentUiState is UiState.InCall) {
+            setUiState((currentUiState as UiState.InCall).copy(isInPictureInPicture = isInPictureInPictureMode))
+        }
+    }
+
+    private fun setupDiagnosticsControls() {
+        btnDiagCopy.setOnClickListener {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newPlainText("DirectVC Diagnostics", tvDiagText.text)
+            clipboard.setPrimaryClip(clip)
+            Toast.makeText(this, "Diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
+        }
+
+        btnDiagShare.setOnClickListener {
+            val logFile = com.directvc.log.DeviceLog.exportLogsForSharing(this)
+            if (logFile != null) {
+                val contentUri = androidx.core.content.FileProvider.getUriForFile(
+                    this,
+                    "${packageName}.fileprovider",
+                    logFile
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "Share DirectVC Diagnostics"))
+            }
+        }
+
+        btnDiagClose.setOnClickListener {
+            toggleDiagnosticsOverlay(show = false)
+        }
+    }
+
+    private fun toggleDiagnosticsOverlay(show: Boolean) {
+        diagnosticsContainer.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            diagTicker = object : Runnable {
+                override fun run() {
+                    if (diagnosticsContainer.visibility == View.VISIBLE) {
+                        tvDiagText.text = CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot)
+                        mainHandler.postDelayed(this, 1000L)
+                    }
+                }
+            }
+            mainHandler.post(diagTicker!!)
+        } else {
+            diagTicker?.let { mainHandler.removeCallbacks(it) }
+            diagTicker = null
+        }
+    }
+
+    private fun showServerSettingsDialog() {
+        if (currentUiState is UiState.InCall) {
+            showInCallSettingsDialog()
+            return
+        }
+        showStandbySettingsDialog()
+    }
+
+    private fun showInCallSettingsDialog() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(64, 32, 64, 16)
+        }
+
+        val tvStatusBadge = TextView(this).apply {
+            text = "● Connected to User (1080p60 HEVC P2P)"
+            setTextColor(0xFF16A34A.toInt())
+            textSize = 14f
+            setPadding(0, 0, 0, 16)
+        }
+        layout.addView(tvStatusBadge)
+
+        val tvAudioHeader = TextView(this).apply {
+            text = "Audio Output Route:"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            textSize = 13f
+            setPadding(0, 8, 0, 8)
+        }
+        layout.addView(tvAudioHeader)
+
+        val radioGroup = android.widget.RadioGroup(this).apply {
+            orientation = android.widget.RadioGroup.VERTICAL
+        }
+
+        val rbSpeaker = android.widget.RadioButton(this).apply {
+            text = "Loudspeaker 🔊"
+            id = View.generateViewId()
+            isChecked = audioRouter.currentRoute == UiState.AudioDevice.SPEAKER
+        }
+        val rbEarpiece = android.widget.RadioButton(this).apply {
+            text = "Earpiece 📱"
+            id = View.generateViewId()
+            isChecked = audioRouter.currentRoute == UiState.AudioDevice.EARPIECE
+        }
+        val rbBluetooth = android.widget.RadioButton(this).apply {
+            val btConnected = audioRouter.isBluetoothConnected()
+            text = if (btConnected) "Bluetooth 🎧" else "Bluetooth 🎧 (Not connected)"
+            id = View.generateViewId()
+            isEnabled = btConnected
+            isChecked = audioRouter.currentRoute == UiState.AudioDevice.BLUETOOTH
+        }
+
+        radioGroup.addView(rbSpeaker)
+        radioGroup.addView(rbEarpiece)
+        radioGroup.addView(rbBluetooth)
+
+        radioGroup.setOnCheckedChangeListener { _, checkedId ->
+            val selected = when (checkedId) {
+                rbSpeaker.id -> UiState.AudioDevice.SPEAKER
+                rbEarpiece.id -> UiState.AudioDevice.EARPIECE
+                rbBluetooth.id -> UiState.AudioDevice.BLUETOOTH
+                else -> UiState.AudioDevice.SPEAKER
+            }
+            audioRouter.setAudioDevice(selected)
+            if (currentUiState is UiState.InCall) {
+                setUiState((currentUiState as UiState.InCall).copy(audioDevice = selected))
+            }
+        }
+        layout.addView(radioGroup)
+
+        val btnDiagnostics = Button(this).apply {
+            text = "🛠️ Developer Diagnostics"
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 24 }
+            setOnClickListener {
+                currentSettingsDialog?.dismiss()
+                toggleDiagnosticsOverlay(show = true)
+            }
+        }
+        layout.addView(btnDiagnostics)
+
+        currentSettingsDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("In-Call Settings")
+            .setView(layout)
+            .setPositiveButton("Done", null)
+            .create()
+        currentSettingsDialog?.show()
+    }
+
+    private fun showStandbySettingsDialog() {
+        val isPaired = pairingManager.isPairedAndLocked()
+        val pinnedKey = storage.getPinnedPeerKey()
+        val fingerprint = if (pinnedKey != null) {
+            CryptoUtils.toBase64Url(pinnedKey).take(12) + "…"
+        } else "None"
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(64, 32, 64, 16)
+        }
+
+        val tvStatusBadge = TextView(this).apply {
+            text = if (isPaired) "● Status: Paired (Peer: $fingerprint)" else "○ Status: Unpaired"
+            setTextColor(if (isPaired) 0xFF16A34A.toInt() else 0xFFD97706.toInt())
+            textSize = 14f
+            setPadding(0, 0, 0, 20)
+        }
+        layout.addView(tvStatusBadge)
+
+        val btnDiagnostics = Button(this).apply {
+            text = "🛠️ Developer Diagnostics"
+            textSize = 13f
+            setOnClickListener {
+                currentSettingsDialog?.dismiss()
+                toggleDiagnosticsOverlay(show = true)
+            }
+        }
+        layout.addView(btnDiagnostics)
+
+        val tvLabel = TextView(this).apply {
+            text = "\nSignaling Server WebSocket URL:"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            textSize = 12f
+        }
+        layout.addView(tvLabel)
+
+        val input = EditText(this).apply {
+            setText(storage.getServerUrl())
+            hint = "wss://<host>/ws"
+            setSingleLine(true)
+            textSize = 14f
+        }
+        layout.addView(input)
+
+        val builder = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("DirectVC Settings")
+            .setView(layout)
+            .setPositiveButton("Save") { _, _ ->
+                val newUrl = input.text.toString().trim()
+                if (ServerAddress.isValid(newUrl)) {
+                    storage.setServerUrl(newUrl)
+                    signalingClient?.disconnect()
+                    if (pairingManager.isPairedAndLocked()) {
+                        startCallFlow()
+                    } else {
+                        startPairingFlow()
+                    }
+                } else {
+                    showErrorState(
+                        "Invalid Address",
+                        "Address must be a valid wss:// URL.",
+                        "Back"
+                    ) {
+                        setUiState(UiState.Standby(isPeerOnline = false))
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+
+        if (isPaired) {
+            builder.setNeutralButton("Reset & Pair Again") { _, _ ->
+                requestResetWithScreenLock()
+            }
+        }
+
+        currentSettingsDialog = builder.create()
+        currentSettingsDialog?.show()
+    }
+
+    private fun selectNextAudioDevice() {
+        val next = audioRouter.selectNextAudioDevice()
+        if (currentUiState is UiState.InCall) {
+            setUiState((currentUiState as UiState.InCall).copy(audioDevice = next))
+        }
+    }
+
+    private fun showErrorState(title: String, subtitle: String, actionText: String, onAction: () -> Unit) {
+        setUiState(UiState.Error(title, subtitle, actionText, onAction))
+    }
+
     private fun showPairingUi() {
-        waitingLayout.visibility = View.VISIBLE
-        pairingContainer.visibility = View.VISIBLE
-        controlsLayout.visibility = View.GONE
-        btnServerSettings.visibility = View.GONE
-        tvStatus.text = "Pair New Device"
-        tvSubstatus.visibility = View.GONE
-        btnAction.visibility = View.GONE
-        btnShareLogs.visibility = View.GONE
-        etServerUrl.setText(storage.getServerUrl())
+        setUiState(UiState.Pairing.EnterAddress)
     }
 
     private fun ensureIdentityKeyOrHandleMissing(): Boolean {
@@ -343,7 +1317,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         if (!hasKey) {
             if (hasPinnedPeer) {
-                // Key missing but pinned peer exists: clear the pin and show "Pair again"
                 storage.clearPinnedPeer()
                 showErrorState(
                     "Identity Key Missing",
@@ -354,7 +1327,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 }
                 return false
             } else {
-                // Key missing and no pinned peer: create a key
                 try {
                     identitySigner.createKeyIfNeeded()
                 } catch (se: SecurityException) {
@@ -390,29 +1362,22 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun startPairingFlow() {
         requestBatteryOptimizationExemptionIfNeeded()
         if (!ensureIdentityKeyOrHandleMissing()) return
-        val inputUrl = etServerUrl.text.toString().trim()
-        val effectiveUrl = if (inputUrl.isNotEmpty()) inputUrl else storage.getServerUrl()
-        if (!com.directvc.net.ServerAddress.isValid(effectiveUrl)) {
-            showErrorState(
-                "Invalid Address",
-                "Enter a wss:// server address (e.g. wss://<laptop>.ts.net/ws).",
-                "Back"
-            ) {
-                showPairingUi()
-            }
+
+        val serverUrl = storage.getServerUrl()
+        if (!ServerAddress.isValid(serverUrl)) {
+            showServerSettingsDialog()
             return
         }
-        storage.setServerUrl(effectiveUrl)
 
+        setUiState(UiState.Pairing.Connecting)
         signalingClient?.disconnect()
         signalingClient = SignalingClient(
-            effectiveUrl,
+            serverUrl,
             identitySigner,
             mode = "pair",
             listener = this
         )
         signalingClient?.connect()
-        tvStatus.text = "Connecting to pairing server…"
     }
 
     private fun onMatchClicked() {
@@ -422,9 +1387,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             confirmPayload.nonces,
             confirmPayload.sig
         )
-        tvStatus.text = "Awaiting laptop approval…"
-        tvSubstatus.text = "Run 'directvc approve ${pairingManager.derivedCode}' on the laptop."
-        btnMatch.visibility = View.GONE
+        setUiState(UiState.Pairing.AwaitingApproval(pairingManager.derivedCode ?: ""))
     }
 
     private fun requestResetWithScreenLock() {
@@ -462,7 +1425,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     fun executeReset() {
         com.directvc.log.DeviceLog.reset()
         pairingManager.resetIdentityAndPairing()
-        // Create fresh identity key for the next pairing session (fixes reset crash)
         identitySigner.createKeyIfNeeded()
         showPairingUi()
     }
@@ -474,7 +1436,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
         if (!ensureIdentityKeyOrHandleMissing()) return
         val serverUrl = storage.getServerUrl()
-        if (!com.directvc.net.ServerAddress.isValid(serverUrl)) {
+        if (!ServerAddress.isValid(serverUrl)) {
             showPairingUi()
             showErrorState(
                 "Invalid Address",
@@ -490,6 +1452,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             showPairingUi()
             return
         }
+
+        setUiState(UiState.Connecting("Connecting to server…"))
         callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER)
 
         setupSessionRouter(pinnedKey)
@@ -512,65 +1476,75 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     recoveryCoordinator.sendRelayOrRecoveryPayload(json)
                 }
 
-                override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (sdp: String) -> Unit) {
-                    runOnUiThread {
-                        if (!isIceRestart && callStateMachine.currentState != CallState.HANDSHAKE && callStateMachine.currentState != CallState.RECONNECTING) {
-                            callStateMachine.transitionTo(CallState.CONNECTING)
-                        }
-                        webRtcEngine?.createOffer(object : SdpObserverAdapter() {
-                            override fun onCreateSuccess(desc: SessionDescription) {
-                                webRtcEngine?.setLocalDescription(desc, object : SdpObserverAdapter() {})
-                                onOfferReady(desc.description)
-                            }
-                        }, isIceRestart = isIceRestart)
+                override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onSdpReady: (String) -> Unit) {
+                    val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
+                    val engine = webRtcEngine ?: run {
+                        val newEngine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
+                        webRtcEngine = newEngine
+                        newEngine.attachLocalSink(localVideoView)
+                        newEngine.attachRemoteSink(remoteVideoView)
+                        newEngine.createPeerConnection(true, startingBitrate)
+                        dataChannelController.dataChannel = newEngine.dataChannel
+                        newEngine
                     }
+                    engine.createOffer(object : SdpObserverAdapter() {
+                        override fun onCreateSuccess(desc: SessionDescription) {
+                            engine.setLocalDescription(desc, object : SdpObserverAdapter() {
+                                override fun onSetSuccess() {
+                                    onSdpReady(desc.description)
+                                }
+                            })
+                        }
+                    }, isIceRestart)
                 }
 
-                override fun onOfferReceived(sdp: String, gen: Int, onAnswerReady: (sdp: String) -> Unit) {
-                    runOnUiThread {
-                        if (gen <= 1 && callStateMachine.currentState != CallState.RECONNECTING) {
-                            callStateMachine.transitionTo(CallState.CONNECTING)
-                        }
-                        val engine = webRtcEngine ?: return@runOnUiThread
-                        val sessionDesc = SessionDescription(SessionDescription.Type.OFFER, sdp)
-                        engine.setRemoteDescription(sessionDesc, object : SdpObserverAdapter() {
-                            override fun onSetSuccess() {
-                                engine.createAnswer(object : SdpObserverAdapter() {
-                                    override fun onCreateSuccess(desc: SessionDescription) {
-                                        engine.setLocalDescription(desc, object : SdpObserverAdapter() {})
-                                        onAnswerReady(desc.description)
-                                    }
-                                })
-                            }
-                        })
+                override fun onOfferReceived(sdp: String, gen: Int, onAnswerReady: (String) -> Unit) {
+                    val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
+                    val engine = webRtcEngine ?: run {
+                        val newEngine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
+                        webRtcEngine = newEngine
+                        newEngine.attachLocalSink(localVideoView)
+                        newEngine.attachRemoteSink(remoteVideoView)
+                        newEngine.createPeerConnection(false, startingBitrate)
+                        dataChannelController.dataChannel = newEngine.dataChannel
+                        newEngine
                     }
+                    val sanitized = AudioConfig.enforceAudioSdp(sdp)
+                    engine.setRemoteDescription(SessionDescription(SessionDescription.Type.OFFER, sanitized), object : SdpObserverAdapter() {
+                        override fun onSetSuccess() {
+                            engine.createAnswer(object : SdpObserverAdapter() {
+                                override fun onCreateSuccess(desc: SessionDescription) {
+                                    engine.setLocalDescription(desc, object : SdpObserverAdapter() {
+                                        override fun onSetSuccess() {
+                                            onAnswerReady(desc.description)
+                                        }
+                                    })
+                                }
+                            })
+                        }
+                    })
                 }
 
                 override fun onAnswerReceived(sdp: String, gen: Int) {
-                    runOnUiThread {
-                        val sessionDesc = SessionDescription(SessionDescription.Type.ANSWER, sdp)
-                        webRtcEngine?.setRemoteDescription(sessionDesc, object : SdpObserverAdapter() {})
-                    }
+                    val sanitized = AudioConfig.enforceAudioSdp(sdp)
+                    webRtcEngine?.setRemoteDescription(SessionDescription(SessionDescription.Type.ANSWER, sanitized), object : SdpObserverAdapter() {})
                 }
 
-                override fun onIceCandidateReceived(mid: String, mline: Int, cand: String) {
-                    runOnUiThread {
-                        webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, cand))
-                    }
+                override fun onIceCandidateReceived(mid: String, mline: Int, sdp: String) {
+                    webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, sdp))
                 }
 
                 override fun onEndOfCandidates() {}
 
-                override fun onSessionActivated(isOfferer: Boolean) {}
+                override fun onSessionActivated(isOfferer: Boolean) {
+                    runOnUiThread {
+                        callStateMachine.transitionTo(CallState.CONNECTING)
+                    }
+                }
 
                 override fun onSessionReplaced(isOfferer: Boolean) {
                     runOnUiThread {
                         closeWebRtcEngine()
-                        val engine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
-                        webRtcEngine = engine
-                        val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
-                        engine.createPeerConnection(isOfferer, startingBitrate)
-                        dataChannelController.dataChannel = engine.dataChannel
                     }
                 }
 
@@ -599,17 +1573,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         recoveryCoordinator.handleHandshakeTimeout()
                     }
                 }
-
-                override fun onPeerSignatureVerified() {
-                    runOnUiThread {
-                        if (callStateMachine.currentState != CallState.RECONNECTING) {
-                            callStateMachine.transitionTo(CallState.CONNECTING)
-                        }
-                    }
-                }
             }
         )
+
         sessionRouter = router
+
         recoveryCoordinator = RecoveryCoordinator(
             callStateMachine = callStateMachine,
             sessionRouter = router,
@@ -649,9 +1617,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         runOnUiThread {
             if (oldState == CallState.CONNECTED && newState != CallState.CONNECTED) {
                 stopStatsLogging()
+                stopCallTimer()
             }
             if (newState == CallState.CONNECTED) {
                 startStatsLogging()
+                startCallTimer()
             }
 
             if (oldState == CallState.HANDSHAKE && newState == CallState.WAITING_FOR_PEER) {
@@ -666,22 +1636,32 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
             when (newState) {
                 CallState.WAITING_FOR_SERVER -> {
-                    showWaiting("Waiting for server…", "Connecting to laptop signaling daemon")
+                    setUiState(UiState.ConnectingToServer(0, storage.getServerUrl()))
                 }
                 CallState.WAITING_FOR_PEER -> {
-                    showWaiting("Waiting for peer…", "App open on peer device will connect automatically")
+                    if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
+                        setUiState(UiState.Standby(isPeerOnline = false))
+                    }
                 }
                 CallState.HANDSHAKE -> {
-                    showWaiting("Authenticating…", "Verifying hardware Keystore signature")
+                    setUiState(UiState.Connecting("Authenticating with User…"))
                 }
                 CallState.CONNECTING -> {
-                    showWaiting("Establishing direct path…", "Connecting peer-to-peer via IPv6 / STUN")
+                    setUiState(UiState.Connecting("Establishing direct peer-to-peer path…"))
                 }
                 CallState.CONNECTED -> {
-                    showActiveCall()
+                    setUiState(UiState.InCall(
+                        isVideo = webRtcEngine?.isVideoSupported != false,
+                        isMicMuted = isMicMuted,
+                        isCameraOff = isCameraOff,
+                        isScreenSharing = isScreenSharing,
+                        audioDevice = audioRouter.currentRoute
+                    ))
                 }
                 CallState.RECONNECTING -> {
-                    showWaiting("Reconnecting…", "Network interrupted, attempting seamless path recovery")
+                    if (currentUiState is UiState.InCall) {
+                        setUiState((currentUiState as UiState.InCall).copy(isReconnecting = true))
+                    }
                 }
                 CallState.NO_DIRECT_PATH -> {
                     showErrorState("No Direct Path", "Try changing Wi-Fi / mobile network", "Try Again") {
@@ -689,14 +1669,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     }
                 }
                 CallState.TIMED_OUT -> {
-                    showErrorState("Timed Out", "Peer did not appear within 10 minutes", "Try Again") {
+                    showErrorState("Timed Out", "Peer did not appear within timeout", "Try Again") {
                         startCallFlow()
                     }
                 }
                 CallState.CALL_ENDED -> {
-                    showErrorState("Call Ended", "Peer ended the call", "Rejoin") {
-                        startCallFlow()
-                    }
+                    val duration = getFormattedCallDuration()
+                    stopCallTimer()
+                    setUiState(UiState.CallEnded(durationText = duration, onRejoin = { startCallFlow() }))
                 }
                 else -> {}
             }
@@ -705,12 +1685,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     // SignalingListener implementation
     override fun onConnectedToServer() {
-        // Connected to daemon socket; awaiting challenge
+        updatePresenceDots(serverConnected = true, peerOnline = false)
     }
 
     override fun onServerUnreachable(error: String) {
+        updatePresenceDots(serverConnected = false, peerOnline = false)
         if (callStateMachine.currentState != CallState.CONNECTED) {
             callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER, error)
+            setUiState(UiState.ConnectingToServer(retryCount = 10, serverUrl = storage.getServerUrl()))
         }
     }
 
@@ -727,6 +1709,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     override fun onAuthOk() {
+        updatePresenceDots(serverConnected = true, peerOnline = false)
         runOnUiThread {
             if (callStateMachine.currentState == CallState.RECONNECTING) {
                 if (::recoveryCoordinator.isInitialized) {
@@ -734,6 +1717,48 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 }
             } else if (signalingClient?.mode == "call") {
                 callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
+                if (currentUiState !is UiState.InCall) {
+                    setUiState(UiState.Standby(isPeerOnline = false))
+                }
+            }
+        }
+    }
+
+    override fun onPeerPresent() {
+        updatePresenceDots(serverConnected = true, peerOnline = true)
+        runOnUiThread {
+            if (signalingClient?.mode == "call") {
+                if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
+                    setUiState(UiState.Standby(
+                        peerLabel = "User is Online",
+                        substatus = "Tap Start Call to begin encrypted 1080p video call.",
+                        isPeerOnline = true,
+                        onStartCall = { sendCallRequest() }
+                    ))
+                }
+            }
+        }
+    }
+
+    override fun onPeerLeft() {
+        updatePresenceDots(serverConnected = true, peerOnline = false)
+        runOnUiThread {
+            if (currentUiState is UiState.OutgoingCall || currentUiState is UiState.IncomingCall) {
+                cancelCallInvitationTimeout()
+                setUiState(UiState.Standby(
+                    peerLabel = "User went offline",
+                    substatus = "DirectVC will notify when User opens the app.",
+                    isPeerOnline = false
+                ))
+            } else if (callStateMachine.currentState == CallState.HANDSHAKE) {
+                sessionRouter?.reset()
+                callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left during handshake")
+                setUiState(UiState.Standby(isPeerOnline = false))
+            } else if (callStateMachine.currentState == CallState.CONNECTED) {
+                // Section 2.1 Rule 4: P2P is connected directly; daemon disconnect is expected.
+                // Do NOT abort healthy P2P calls or transition to RECONNECTING on daemon peer_left!
+            } else if (currentUiState is UiState.Standby) {
+                setUiState(UiState.Standby(isPeerOnline = false))
             }
         }
     }
@@ -756,56 +1781,45 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 onConnectionReplaced()
                 return@runOnUiThread
             }
-            showErrorState("Authentication Failed", "Device public key is not approved ($code)", "Pair Again") {
+            if (code == 4403) {
+                showErrorState("Key Not Approved", "This device is not approved by server.", "Pair Again") {
+                    showPairingUi()
+                }
+                return@runOnUiThread
+            }
+            showErrorState("Authentication Failed", reason, "Pair Again") {
                 showPairingUi()
             }
         }
     }
 
-    override fun onPeerPresent() {
-        runOnUiThread {
-            if (::recoveryCoordinator.isInitialized) {
-                recoveryCoordinator.onPeerPresent()
-            }
-        }
-    }
-
-    override fun onPeerLeft() {
-        if (callStateMachine.currentState == CallState.HANDSHAKE) {
-            sessionRouter?.reset()
-            callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left during handshake")
-        } else if (callStateMachine.currentState == CallState.CONNECTED) {
-            callStateMachine.transitionTo(CallState.RECONNECTING, "Peer disconnected from daemon")
-        }
-    }
-
     override fun onPairReady() {
-        val commit = pairingManager.startPairing()
-        val commitJson = JSONObject().apply {
-            put("t", "commit")
-            put("c", CryptoUtils.toBase64Url(commit))
+        runOnUiThread {
+            val commitBytes = pairingManager.startPairing()
+            val commitJson = JSONObject().apply {
+                put("t", "commit")
+                put("c", CryptoUtils.toBase64Url(commitBytes))
+            }
+            val dataB64 = CryptoUtils.toBase64Url(commitJson.toString().toByteArray(Charsets.UTF_8))
+            signalingClient?.sendRelay(dataB64)
         }
-        val dataB64 = CryptoUtils.toBase64Url(commitJson.toString().toByteArray(Charsets.UTF_8))
-        signalingClient?.sendRelay(dataB64)
     }
 
     override fun onPairDone() {
         pairingManager.onPairingDone()
         runOnUiThread {
-            tvStatus.text = "Pairing Complete!"
-            tvSubstatus.text = "Device pinned securely. Starting call..."
-            tvPairingCode.visibility = View.GONE
-            btnMatch.visibility = View.GONE
-            pairingContainer.visibility = View.GONE
+            setUiState(UiState.Standby(
+                peerLabel = "Pairing Complete!",
+                substatus = "Device pinned securely. Waiting for User…",
+                isPeerOnline = false
+            ))
             startCallFlow()
         }
     }
 
     override fun onPairFailed(reason: String) {
         runOnUiThread {
-            showErrorState("Pairing Failed", reason, "Try Again") {
-                showPairingUi()
-            }
+            setUiState(UiState.Pairing.Failed(reason))
         }
     }
 
@@ -820,9 +1834,284 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 return
             }
 
-            // Call mode relay routed through SessionRouter
-            sessionRouter?.onRelayMessageReceived(json)
+            // In-app call invitations
+            when (json.optString("t")) {
+                "call_request" -> handleIncomingCallRequest(json)
+                "call_accepted" -> handleCallAccepted(json)
+                "call_declined" -> handleCallDeclined(json)
+                "call_cancelled" -> handleCallCancelled(json)
+                else -> {
+                    // Tier 2: Consent gating - drop unsolicited handshake/media packets in Standby
+                    if (callStateMachine.currentState == CallState.HANDSHAKE ||
+                        callStateMachine.currentState == CallState.CONNECTING ||
+                        callStateMachine.currentState == CallState.CONNECTED ||
+                        callStateMachine.currentState == CallState.RECONNECTING) {
+                        sessionRouter?.onRelayMessageReceived(json)
+                    }
+                }
+            }
         } catch (_: Exception) {}
+    }
+
+    private var activeInvitationCallId: String? = null
+    private val seenInvitationIds = LinkedHashSet<String>()
+    private val INVITATION_MAX_AGE_MS = 60_000L
+
+    private fun startCallInvitationTimeout() {
+        cancelCallInvitationTimeout()
+        val r = Runnable {
+            runOnUiThread {
+                if (currentUiState is UiState.OutgoingCall) {
+                    cancelOutgoingCall()
+                    setUiState(UiState.Standby(
+                        peerLabel = "No Answer",
+                        substatus = "Call was not answered.",
+                        isPeerOnline = true,
+                        onStartCall = { sendCallRequest() }
+                    ))
+                } else if (currentUiState is UiState.IncomingCall) {
+                    activeInvitationCallId = null
+                    setUiState(UiState.Standby(
+                        peerLabel = "Missed Call",
+                        substatus = "Incoming call timed out.",
+                        isPeerOnline = true,
+                        onStartCall = { sendCallRequest() }
+                    ))
+                }
+            }
+        }
+        callInvitationTimeoutRunnable = r
+        mainHandler.postDelayed(r, INVITATION_TIMEOUT_MS)
+    }
+
+    private fun cancelCallInvitationTimeout() {
+        callInvitationTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        callInvitationTimeoutRunnable = null
+    }
+
+    private fun sendCallRequest() {
+        startCallInvitationTimeout()
+        val callId = CryptoUtils.toBase64Url(CryptoUtils.generateRandomNonce(16))
+        activeInvitationCallId = callId
+        val timestamp = System.currentTimeMillis()
+        val signBytes = "DirectVC-invite-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
+
+        val json = JSONObject().apply {
+            put("t", "call_request")
+            put("call_id", callId)
+            put("ts", timestamp)
+            put("sig", sig)
+        }
+        val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+        signalingClient?.sendRelay(dataB64)
+        setUiState(UiState.OutgoingCall("User", onCancel = { cancelOutgoingCall() }))
+    }
+
+    private fun cancelOutgoingCall() {
+        cancelCallInvitationTimeout()
+        val callId = activeInvitationCallId
+        activeInvitationCallId = null
+        if (callId != null) {
+            val timestamp = System.currentTimeMillis()
+            val signBytes = "DirectVC-invite-cancel-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
+            val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
+
+            val json = JSONObject().apply {
+                put("t", "call_cancelled")
+                put("call_id", callId)
+                put("ts", timestamp)
+                put("sig", sig)
+            }
+            val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+            signalingClient?.sendRelay(dataB64)
+        }
+        setUiState(UiState.Standby(isPeerOnline = true, onStartCall = { sendCallRequest() }))
+    }
+
+    private fun beginAcceptedCallHandshake() {
+        runOnUiThread {
+            cancelCallInvitationTimeout()
+            setUiState(UiState.Connecting("Connecting with User…"))
+            callStateMachine.transitionTo(CallState.HANDSHAKE)
+            val pinnedKey = storage.getPinnedPeerKey() ?: return@runOnUiThread
+            setupSessionRouter(pinnedKey)
+            recoveryCoordinator.onPeerPresent()
+        }
+    }
+
+    private fun acceptIncomingCall(callId: String) {
+        cancelCallInvitationTimeout()
+        val timestamp = System.currentTimeMillis()
+        val signBytes = "DirectVC-invite-accept-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
+
+        val json = JSONObject().apply {
+            put("t", "call_accepted")
+            put("call_id", callId)
+            put("ts", timestamp)
+            put("sig", sig)
+        }
+        val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+        signalingClient?.sendRelay(dataB64)
+        beginAcceptedCallHandshake()
+    }
+
+    private fun declineIncomingCall(callId: String) {
+        cancelCallInvitationTimeout()
+        val timestamp = System.currentTimeMillis()
+        val signBytes = "DirectVC-invite-decline-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
+
+        val json = JSONObject().apply {
+            put("t", "call_declined")
+            put("call_id", callId)
+            put("ts", timestamp)
+            put("sig", sig)
+        }
+        val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+        signalingClient?.sendRelay(dataB64)
+        setUiState(UiState.Standby(isPeerOnline = true, onStartCall = { sendCallRequest() }))
+    }
+
+    private fun handleIncomingCallRequest(json: JSONObject) {
+        val callId = json.optString("call_id", "")
+        val ts = json.optLong("ts", 0L)
+        val sigB64 = json.optString("sig", "")
+        if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
+
+        // Freshness & Anti-Replay check
+        val now = System.currentTimeMillis()
+        if (Math.abs(now - ts) > INVITATION_MAX_AGE_MS) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "StaleInvitationDropped")
+            return
+        }
+        synchronized(seenInvitationIds) {
+            if (!seenInvitationIds.add(callId)) {
+                com.directvc.log.DeviceLog.logError("InvitationSecurity", "ReplayedInvitationDropped")
+                return
+            }
+            if (seenInvitationIds.size > 50) {
+                val iter = seenInvitationIds.iterator()
+                iter.next()
+                iter.remove()
+            }
+        }
+
+        val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
+        val signBytes = "DirectVC-invite-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.fromBase64Url(sigB64)
+
+        if (!CryptoUtils.verifyEcdsaSignature(pinnedPeerKey, signBytes, sig)) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "SignatureVerificationFailed")
+            return
+        }
+
+        runOnUiThread {
+            if (currentUiState is UiState.OutgoingCall) {
+                // Glare collision auto-accept! Both tapped Start Call
+                cancelCallInvitationTimeout()
+                acceptIncomingCall(callId)
+            } else if (currentUiState is UiState.Standby) {
+                startCallInvitationTimeout()
+                audioRouter.playConnectChime()
+                setUiState(UiState.IncomingCall(
+                    peerName = "User",
+                    onAccept = { acceptIncomingCall(callId) },
+                    onDecline = { declineIncomingCall(callId) }
+                ))
+            }
+        }
+    }
+
+    private fun handleCallAccepted(json: JSONObject) {
+        val callId = json.optString("call_id", "")
+        val ts = json.optLong("ts", 0L)
+        val sigB64 = json.optString("sig", "")
+        if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        if (Math.abs(now - ts) > INVITATION_MAX_AGE_MS) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "StaleAcceptDropped")
+            return
+        }
+
+        // Must verify local state is currently waiting for this specific outgoing call!
+        if (currentUiState !is UiState.OutgoingCall || callId != activeInvitationCallId) {
+            return
+        }
+
+        val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
+        val signBytes = "DirectVC-invite-accept-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.fromBase64Url(sigB64)
+
+        if (!CryptoUtils.verifyEcdsaSignature(pinnedPeerKey, signBytes, sig)) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "AcceptSignatureVerificationFailed")
+            return
+        }
+
+        activeInvitationCallId = null
+        beginAcceptedCallHandshake()
+    }
+
+    private fun handleCallDeclined(json: JSONObject) {
+        val callId = json.optString("call_id", "")
+        val ts = json.optLong("ts", 0L)
+        val sigB64 = json.optString("sig", "")
+        if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
+
+        // Must match current outgoing call invitation
+        if (currentUiState !is UiState.OutgoingCall || callId != activeInvitationCallId) {
+            return
+        }
+
+        val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
+        val signBytes = "DirectVC-invite-decline-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.fromBase64Url(sigB64)
+        if (!CryptoUtils.verifyEcdsaSignature(pinnedPeerKey, signBytes, sig)) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "DeclineSignatureVerificationFailed")
+            return
+        }
+
+        runOnUiThread {
+            if (currentUiState !is UiState.OutgoingCall) return@runOnUiThread
+            activeInvitationCallId = null
+            cancelCallInvitationTimeout()
+            setUiState(UiState.Standby(
+                peerLabel = "Call Declined",
+                substatus = "User is unable to talk right now.",
+                isPeerOnline = true,
+                onStartCall = { sendCallRequest() }
+            ))
+        }
+    }
+
+    private fun handleCallCancelled(json: JSONObject) {
+        val callId = json.optString("call_id", "")
+        val ts = json.optLong("ts", 0L)
+        val sigB64 = json.optString("sig", "")
+        if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
+
+        if (currentUiState !is UiState.IncomingCall) return
+
+        val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
+        val signBytes = "DirectVC-invite-cancel-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.fromBase64Url(sigB64)
+        if (!CryptoUtils.verifyEcdsaSignature(pinnedPeerKey, signBytes, sig)) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "CancelSignatureVerificationFailed")
+            return
+        }
+
+        runOnUiThread {
+            if (currentUiState !is UiState.IncomingCall) return@runOnUiThread
+            cancelCallInvitationTimeout()
+            setUiState(UiState.Standby(
+                peerLabel = "Call Cancelled",
+                substatus = "User cancelled the call invitation.",
+                isPeerOnline = true,
+                onStartCall = { sendCallRequest() }
+            ))
+        }
     }
 
     private fun handlePairingRelay(json: JSONObject) {
@@ -842,15 +2131,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 val peerKey = CryptoUtils.fromBase64Url(json.getString("key"))
                 val peerNonce = CryptoUtils.fromBase64Url(json.getString("nonce"))
                 val code = pairingManager.onPeerRevealReceived(peerKey, peerNonce)
-
                 runOnUiThread {
-                    tvStatus.text = "Compare 8-digit Code"
-                    tvSubstatus.text = "Verify code on voice call before tapping Match"
-                    tvSubstatus.visibility = View.VISIBLE
-                    tvPairingCode.text = code
-                    tvPairingCode.visibility = View.VISIBLE
-                    btnMatch.visibility = View.VISIBLE
-                    btnPair.visibility = View.GONE
+                    setUiState(UiState.Pairing.CompareCode(code))
                 }
             }
         }
@@ -867,15 +2149,18 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         sessionRouter?.sendEndOfCandidates()
     }
 
-    override fun onRemoteVideoTrack(track: org.webrtc.VideoTrack) {
+    override fun onRemoteVideoTrack(track: VideoTrack) {
         runOnUiThread {
             track.addSink(remoteVideoView)
         }
     }
 
+    override fun onDataChannel(dc: DataChannel) {
+        dataChannelController.dataChannel = dc
+    }
+
     override fun onP2PMediaConnected() {
         runOnUiThread {
-            // Section 1.1 & 7.3: Disconnect-on-Connect
             signalingClient?.disconnect()
 
             CallService.activeEngine = webRtcEngine
@@ -911,9 +2196,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
-    override fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String) {
-        // Ciphers validated (SRTP_AEAD_AES_256_GCM)
-    }
+    override fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String) {}
 
     override fun onCipherNegotiationRejected(reason: String) {
         runOnUiThread {
@@ -931,15 +2214,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     // CodecErrorHandler implementation
     override fun onVideoEncoderFatalError(status: VideoCodecStatus) {
         runOnUiThread {
-            tvSubstatus.text = "Video hardware encoder error. Audio continuing."
-            tvSubstatus.visibility = View.VISIBLE
+            if (currentUiState is UiState.InCall) {
+                setUiState((currentUiState as UiState.InCall).copy(isVideo = false))
+            }
         }
     }
 
     override fun onVideoDecoderFatalError(status: VideoCodecStatus) {
         runOnUiThread {
-            tvSubstatus.text = "Video hardware decoder error. Audio continuing."
-            tvSubstatus.visibility = View.VISIBLE
+            if (currentUiState is UiState.InCall) {
+                setUiState((currentUiState as UiState.InCall).copy(isVideo = false))
+            }
         }
     }
 
@@ -956,10 +2241,20 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onPausedStateChanged(isPaused: Boolean) {
         mediaWatchdog.updatePeerState(cameraOn = !isCameraOff, paused = isPaused, videoPaused = false)
+        runOnUiThread {
+            if (currentUiState is UiState.InCall) {
+                setUiState((currentUiState as UiState.InCall).copy(isRemoteOnHold = isPaused))
+            }
+        }
     }
 
     override fun onVideoPausedStateChanged(isVideoPaused: Boolean) {
         mediaWatchdog.updatePeerState(cameraOn = !isCameraOff, paused = false, videoPaused = isVideoPaused)
+        runOnUiThread {
+            if (currentUiState is UiState.InCall) {
+                setUiState((currentUiState as UiState.InCall).copy(isRemoteVideoPaused = isVideoPaused))
+            }
+        }
     }
 
     override fun onReconnectRequested() {
@@ -991,6 +2286,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         webRtcEngine?.reinitializeDecoder()
         dataChannelController.sendKeyframeRequest()
     }
+
     override fun onBandwidthLowPauseVideo() {
         webRtcEngine?.setVideoEnabled(false)
         dataChannelController.sendVideoPausedState(true)
@@ -1010,21 +2306,27 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onAudioFocusGained() {
         webRtcEngine?.setAudioEnabled(!isMicMuted)
-        webRtcEngine?.setVideoEnabled(!isCameraOff)
+        if (!isScreenSharing) {
+            webRtcEngine?.setVideoEnabled(!isCameraOff)
+        }
         dataChannelController.sendPausedState(false)
     }
 
     private fun toggleMic() {
         isMicMuted = !isMicMuted
         webRtcEngine?.setAudioEnabled(!isMicMuted)
-        btnMic.setImageResource(if (isMicMuted) R.drawable.ic_mic_off else R.drawable.ic_mic_on)
+        if (currentUiState is UiState.InCall) {
+            setUiState((currentUiState as UiState.InCall).copy(isMicMuted = isMicMuted))
+        }
     }
 
     private fun toggleCamera() {
         isCameraOff = !isCameraOff
         webRtcEngine?.setVideoEnabled(!isCameraOff)
         dataChannelController.sendCameraState(!isCameraOff)
-        btnCamera.setImageResource(if (isCameraOff) R.drawable.ic_camera_off else R.drawable.ic_camera_on)
+        if (currentUiState is UiState.InCall) {
+            setUiState((currentUiState as UiState.InCall).copy(isCameraOff = isCameraOff))
+        }
     }
 
     private fun switchCamera() {
@@ -1036,26 +2338,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (isScreenSharing) {
             stopScreenSharing()
         } else {
-            // Android 14+ requires new user consent for each sharing session (Section 3.4)
             screenShareLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
         }
     }
 
     private fun startScreenSharing(permissionData: Intent) {
-        isScreenSharing = true
-        updateScreenShareUi()
-        clampDisplayRefreshRate(60f)
-
-        // 1. Add FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION to CallService and update notification
-        val serviceIntent = Intent(this, CallService::class.java).apply {
-            action = CallService.ACTION_UPDATE_SHARING
-            putExtra(CallService.EXTRA_SHARING_ACTIVE, true)
-        }
-        startService(serviceIntent)
-
-        // 2. Calculate dimensions using maximumWindowMetrics (Section 3.5)
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val bounds = windowManager.maximumWindowMetrics.bounds
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val (targetW, targetH) = ScreenShareConfig.calculateDimensions(
             bounds.width(),
             bounds.height(),
@@ -1068,8 +2357,38 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             }
         }
 
-        // 3. Seamlessly switch video capturer without renegotiation
-        webRtcEngine?.startScreenShare(permissionData, targetW, targetH, callback)
+        // Section 3.4 & Phase 15.3: Ensure CallService enables FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION before capture starts
+        CallService.onSharingUpdatedListener = { active ->
+            if (active) {
+                CallService.onSharingUpdatedListener = null
+                runOnUiThread {
+                    try {
+                        webRtcEngine?.startScreenShare(permissionData, targetW, targetH, callback)
+                        isScreenSharing = true
+                        updateScreenShareUi()
+                        clampDisplayRefreshRate(60f)
+                        if (currentUiState is UiState.InCall) {
+                            setUiState((currentUiState as UiState.InCall).copy(isScreenSharing = true))
+                        }
+                    } catch (t: Throwable) {
+                        isScreenSharing = false
+                        updateScreenShareUi()
+                        clampDisplayRefreshRate(30f)
+                        val revertServiceIntent = Intent(this@MainActivity, CallService::class.java).apply {
+                            action = CallService.ACTION_UPDATE_SHARING
+                            putExtra(CallService.EXTRA_SHARING_ACTIVE, false)
+                        }
+                        startService(revertServiceIntent)
+                    }
+                }
+            }
+        }
+
+        val serviceIntent = Intent(this, CallService::class.java).apply {
+            action = CallService.ACTION_UPDATE_SHARING
+            putExtra(CallService.EXTRA_SHARING_ACTIVE, true)
+        }
+        startService(serviceIntent)
     }
 
     private fun stopScreenSharing() {
@@ -1078,15 +2397,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         updateScreenShareUi()
         clampDisplayRefreshRate(30f)
 
-        // 1. Remove FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         val serviceIntent = Intent(this, CallService::class.java).apply {
             action = CallService.ACTION_UPDATE_SHARING
             putExtra(CallService.EXTRA_SHARING_ACTIVE, false)
         }
         startService(serviceIntent)
 
-        // 2. Return to camera
         webRtcEngine?.stopScreenShare()
+        if (currentUiState is UiState.InCall) {
+            setUiState((currentUiState as UiState.InCall).copy(isScreenSharing = false))
+        }
     }
 
     private fun updateScreenShareUi() {
@@ -1095,8 +2415,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun terminateCallAndExit() {
         dataChannelController.sendEndCall()
-        terminateCallLocally(showEnded = false)
-        finish()
+        terminateCallLocally(showEnded = true)
     }
 
     private fun terminateCallLocally(showEnded: Boolean) {
@@ -1106,6 +2425,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (isScreenSharing) {
             stopScreenSharing()
         }
+        isScreenSharing = false
+        tvScreenShareIndicator.visibility = View.GONE
         thermalMonitor.stop()
         mediaWatchdog.stop()
         networkMonitor.releaseAll()
@@ -1114,165 +2435,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val serviceIntent = Intent(this, CallService::class.java).apply {
             action = CallService.ACTION_STOP_CALL
         }
-        startService(serviceIntent)
+        stopService(serviceIntent)
+
+        val duration = getFormattedCallDuration()
+        stopCallTimer()
 
         closeWebRtcEngine()
-        if (::recoveryCoordinator.isInitialized) {
-            recoveryCoordinator.pendingRecoveryPayloads.clear()
-        }
-        signalingClient?.disconnect()
-        signalingClient = null
-        sessionRouter?.reset()
-        sessionRouter = null
+        callStateMachine.transitionTo(CallState.CALL_ENDED)
 
         if (showEnded) {
-            callStateMachine.transitionTo(CallState.CALL_ENDED)
-        }
-    }
-
-    private fun showWaiting(title: String, subtitle: String) {
-        waitingLayout.visibility = View.VISIBLE
-        controlsLayout.visibility = View.GONE
-        remoteVideoView.visibility = View.GONE
-        localVideoView.visibility = View.GONE
-        btnAction.visibility = View.GONE
-        pairingContainer.visibility = View.GONE
-        btnServerSettings.visibility = View.VISIBLE
-        btnShareLogs.visibility = View.VISIBLE
-        tvStatus.text = title
-        tvSubstatus.text = subtitle
-        tvSubstatus.visibility = View.VISIBLE
-    }
-
-    private fun showServerSettingsDialog() {
-        val input = EditText(this).apply {
-            setText(storage.getServerUrl())
-            hint = "wss://<host>/ws"
-            setSingleLine(true)
-            setPadding(48, 32, 48, 32)
-        }
-
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Server Address")
-            .setMessage("Update the signaling server WebSocket URL (e.g. for Azure):")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val newUrl = input.text.toString().trim()
-                if (com.directvc.net.ServerAddress.isValid(newUrl)) {
-                    storage.setServerUrl(newUrl)
-                    signalingClient?.disconnect()
-                    if (pairingManager.isPairedAndLocked()) {
-                        startCallFlow()
-                    } else {
-                        startPairingFlow()
-                    }
-                } else {
-                    showErrorState(
-                        "Invalid Address",
-                        "Address must be a valid wss:// URL.",
-                        "Back"
-                    ) {
-                        showWaiting(tvStatus.text.toString(), tvSubstatus.text.toString())
-                    }
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showActiveCall() {
-        btnServerSettings.visibility = View.GONE
-        val isVideo = webRtcEngine?.isVideoSupported != false
-        if (isVideo) {
-            waitingLayout.visibility = View.GONE
-            controlsLayout.visibility = View.VISIBLE
-            remoteVideoView.visibility = View.VISIBLE
-            localVideoView.visibility = View.VISIBLE
-            btnCamera.visibility = View.VISIBLE
-            btnSwitchCamera.visibility = View.VISIBLE
-            btnScreenShare.visibility = View.VISIBLE
-        } else {
-            remoteVideoView.visibility = View.GONE
-            localVideoView.visibility = View.GONE
-            btnCamera.visibility = View.GONE
-            btnSwitchCamera.visibility = View.GONE
-            btnScreenShare.visibility = View.GONE
-            controlsLayout.visibility = View.VISIBLE
-            waitingLayout.visibility = View.VISIBLE
-            pairingContainer.visibility = View.GONE
-            btnAction.visibility = View.GONE
-            tvStatus.text = "Connected (Audio Only)"
-            tvSubstatus.text = "Video isn't supported on this phone"
-            tvSubstatus.visibility = View.VISIBLE
-            com.directvc.log.DeviceLog.logStateChange("CONNECTED", "AUDIO_ONLY", "Video isn't supported on this phone")
-        }
-        btnShareLogs.visibility = View.GONE
-    }
-
-    private fun showErrorState(title: String, subtitle: String, actionText: String, onAction: () -> Unit) {
-        waitingLayout.visibility = View.VISIBLE
-        controlsLayout.visibility = View.GONE
-        btnServerSettings.visibility = View.VISIBLE
-        tvStatus.text = title
-        tvSubstatus.text = subtitle
-        tvSubstatus.visibility = View.VISIBLE
-        btnAction.text = actionText
-        btnAction.visibility = View.VISIBLE
-        btnAction.setOnClickListener { onAction() }
-        btnShareLogs.visibility = View.VISIBLE
-    }
-
-    private fun setupBackPressAndPip() {
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (callStateMachine.currentState == CallState.CONNECTED && !isScreenSharing) {
-                    enterCallPictureInPicture()
-                } else if (callStateMachine.currentState == CallState.CONNECTED) {
-                    moveTaskToBack(true)
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
-                }
-            }
-        })
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (callStateMachine.currentState == CallState.CONNECTED && !isScreenSharing) {
-            enterCallPictureInPicture()
-        }
-    }
-
-    private fun enterCallPictureInPicture() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(aspectRatio)
-                    .build()
-                enterPictureInPictureMode(params)
-            } catch (t: Throwable) {
-                com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
-            }
-        }
-    }
-
-    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (isInPictureInPictureMode) {
-            controlsLayout.visibility = View.GONE
-            waitingLayout.visibility = View.GONE
-            tvDebugStatus.visibility = View.GONE
-        } else {
-            if (callStateMachine.currentState == CallState.CONNECTED) {
-                controlsLayout.visibility = View.VISIBLE
-                if (BuildConfig.DEBUG) {
-                    tvDebugStatus.visibility = View.VISIBLE
-                }
-            }
+            setUiState(UiState.CallEnded(durationText = duration, onRejoin = { startCallFlow() }))
         }
     }
 
@@ -1287,7 +2459,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             webRtcEngine?.setVideoEnabled(false)
             dataChannelController.sendVideoPausedState(true)
         } else if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED && !isInPictureInPictureMode) {
-            // Minimized without PiP: pause video only
             webRtcEngine?.setVideoEnabled(false)
             dataChannelController.sendVideoPausedState(true)
         } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
@@ -1313,11 +2484,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Section 4.3: Handle portrait and landscape orientation
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         remoteVideoView.setScalingType(
-            if (isLandscape) org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT
-            else org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL
+            if (isLandscape) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+            else RendererCommon.ScalingType.SCALE_ASPECT_FILL
         )
         if (isScreenSharing) {
             val bounds = windowManager.maximumWindowMetrics.bounds
@@ -1337,7 +2507,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             val keyLevel = if (hasStrongBox) "STRONGBOX" else "TEE"
             com.directvc.log.DeviceLog.logDeviceSecurity(sdk, hasStrongBox, keyLevel)
 
-            val codecs = com.directvc.media.CodecUtils.getDeviceSupportedCodecs()
+            val codecs = CodecUtils.getDeviceSupportedCodecs()
             com.directvc.log.DeviceLog.logDeviceCodecs(
                 codecs.h265EncoderName,
                 codecs.h265DecoderName,
@@ -1347,17 +2517,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
             val bounds = windowManager.maximumWindowMetrics.bounds
             val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val (targetW, targetH) = com.directvc.media.ScreenShareConfig.calculateDimensions(
+            val (targetW, targetH) = ScreenShareConfig.calculateDimensions(
                 bounds.width(),
                 bounds.height(),
                 isLandscape
             )
             com.directvc.log.DeviceLog.logDeviceSizes(
-                com.directvc.media.VideoConfig.CAMERA_WIDTH,
-                com.directvc.media.VideoConfig.CAMERA_HEIGHT,
+                VideoConfig.CAMERA_WIDTH,
+                VideoConfig.CAMERA_HEIGHT,
                 targetW,
                 targetH,
-                com.directvc.media.ScreenShareConfig.FPS_MOTION
+                ScreenShareConfig.FPS_MOTION
             )
         } catch (t: Throwable) {
             com.directvc.log.DeviceLog.logError("MainActivity", t.javaClass.simpleName)
@@ -1367,23 +2537,28 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun startStatsLogging() {
         stopStatsLogging()
         var secondsCount = 0
+        CallDiagnosticsCollector.reset()
         val runnable = object : Runnable {
             override fun run() {
                 if (callStateMachine.currentState == CallState.CONNECTED) {
                     secondsCount++
-                    // 1-second watchdog sample feeding onStatsSample (Section 2.3)
-                    webRtcEngine?.pollWatchdogMetrics { audioPackets, videoPackets, framesDecoded, bweKbps ->
-                        mediaWatchdog.onStatsSample(audioPackets, videoPackets, framesDecoded, bweKbps)
+                    webRtcEngine?.pollStatsReport { report ->
+                        val snapshot = CallDiagnosticsCollector.processStatsReport(
+                            report,
+                            this@MainActivity,
+                            mediaWatchdog,
+                            secondsCount
+                        )
+                        if (diagnosticsContainer.visibility == View.VISIBLE) {
+                            runOnUiThread {
+                                tvDiagText.text = CallDiagnosticsCollector.formatTelemetryText(snapshot)
+                            }
+                        }
                     }
 
-                    // 1-second weak Wi-Fi check for cellular standby backup (Section 2.2)
+                    // 1-second weak Wi-Fi check for cellular standby backup
                     networkMonitor.checkCurrentWifiSignal()
 
-                    // 10-second stats summary for device log (Section 3.7)
-                    if (secondsCount >= 10) {
-                        secondsCount = 0
-                        webRtcEngine?.pollStatsSummary()
-                    }
                     mainHandler.postDelayed(this, 1000L)
                 }
             }
@@ -1397,11 +2572,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         statsSummaryRunnable = null
     }
 
-    /**
-     * Section 6.2: Display Refresh Rate Clamping:
-     * Clamps display rendering to 30 Hz for camera and 60 Hz for screen share,
-     * preventing 120 Hz LTPO display GPU compositing waste.
-     */
     fun clampDisplayRefreshRate(fps: Float) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
@@ -1432,8 +2602,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onDestroy() {
         super.onDestroy()
         stopStatsLogging()
-        // If user tapped End Call or closed app, terminate call.
-        // If Android kills the Activity to reclaim RAM while backgrounded, CallService keeps call alive!
+        stopCallTimer()
+        cancelControlsAutoHide()
+        cancelCallInvitationTimeout()
         if (isFinishing) {
             terminateCallLocally(showEnded = false)
         }

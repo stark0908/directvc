@@ -1,0 +1,2848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Video Calling — UI Prototype</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    /* ==========================================================================
+       1. REFINED MINIMALIST DESIGN SYSTEM (WARM CREAM / WHITE AESTHETIC)
+       ========================================================================== */
+    :root {
+      --bg-canvas: #FBFBFA;
+      --surface-card: #FFFFFF;
+      --surface-subtle: #F5F4F0;
+      --surface-elevated: #ECEAE4;
+
+      --border-subtle: #E8E6E1;
+      --border-medium: #DCD9D2;
+      --border-focus: #18181B;
+
+      --text-primary: #18181B;
+      --text-secondary: #71717A;
+      --text-muted: #A1A1AA;
+
+      --accent-green: #16A34A;
+      --accent-green-soft: rgba(22, 163, 74, 0.12);
+      --accent-amber: #D97706;
+      --accent-amber-soft: rgba(217, 119, 6, 0.12);
+      --accent-red: #DC2626;
+      --accent-red-soft: rgba(220, 38, 38, 0.12);
+
+      --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', Roboto, sans-serif;
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 24px;
+      --radius-full: 9999px;
+
+      --phone-w: 393px;
+      --phone-h: 852px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: #ECEAE4;
+      color: var(--text-primary);
+      font-family: var(--font-family);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      overflow-x: hidden;
+    }
+
+    /* Ambient Lighting */
+    body::before {
+      content: "";
+      position: fixed;
+      top: -25%;
+      left: 10%;
+      width: 80vw;
+      height: 80vw;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.7) 0%, rgba(236, 234, 228, 0) 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ==========================================================================
+       2. STUDIO LAYOUT & PHONE FRAME
+       ========================================================================== */
+    .studio-container {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: row;
+      gap: 36px;
+      align-items: center;
+      justify-content: center;
+      max-width: 1400px;
+      width: 100%;
+    }
+
+    .phone-wrapper {
+      position: relative;
+      width: var(--phone-w);
+      height: var(--phone-h);
+      flex-shrink: 0;
+      border-radius: 52px;
+      background: #FFFFFF;
+      padding: 12px;
+      box-shadow: 
+        0 0 0 1px rgba(0, 0, 0, 0.08),
+        0 0 0 4px #F0EEE9,
+        0 24px 50px -10px rgba(0, 0, 0, 0.12),
+        0 10px 20px -5px rgba(0, 0, 0, 0.06);
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Native Fullscreen View */
+    body.native-mobile-view {
+      padding: 0;
+      background-color: var(--bg-canvas);
+    }
+    body.native-mobile-view .studio-container {
+      gap: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    body.native-mobile-view .phone-wrapper {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+      padding: 0;
+      box-shadow: none;
+      background: var(--bg-canvas);
+    }
+    body.native-mobile-view .phone-screen {
+      border-radius: 0;
+      border: none;
+    }
+    body.native-mobile-view .camera-punchhole {
+      display: none;
+    }
+
+    /* Screen Viewport Inside Phone */
+    .phone-screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-canvas);
+      border-radius: 40px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid rgba(0, 0, 0, 0.05);
+    }
+
+    /* Front Camera Punch Hole */
+    .camera-punchhole {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 13px;
+      height: 13px;
+      background: #1C1917;
+      border-radius: 50%;
+      z-index: 100;
+      box-shadow: 0 0 0 2px #EAE8E3;
+    }
+
+    /* Android Status Bar */
+    .android-status-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 44px;
+      padding: 12px 24px 0 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 90;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: var(--text-primary);
+      pointer-events: none;
+      transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.35s;
+    }
+    .status-bar-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .status-bar-icons svg {
+      width: 15px;
+      height: 15px;
+      fill: currentColor;
+    }
+
+    .phone-screen.incall-active .android-status-bar {
+      color: rgba(255, 255, 255, 0.85);
+    }
+
+    /* ==========================================================================
+       3. GLOBAL PERSISTENT HEADER (BARE DOTS & BARE SETTINGS ICON)
+       ========================================================================== */
+    .app-top-header {
+      position: absolute;
+      top: 48px;
+      left: 0;
+      right: 0;
+      padding: 0 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 80;
+      pointer-events: auto;
+      transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.35s;
+    }
+
+    /* Pure Simple Dots */
+    .status-dots-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 2px;
+    }
+
+    .micro-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      display: inline-block;
+      transition: background-color 0.3s ease, transform 0.2s ease;
+    }
+    .micro-dot.dot-green {
+      background-color: var(--accent-green);
+    }
+    .micro-dot.dot-amber {
+      background-color: var(--accent-amber);
+      animation: pulse-amber 1.8s infinite ease-in-out;
+    }
+    .micro-dot.dot-red {
+      background-color: var(--accent-red);
+    }
+
+    @keyframes pulse-amber {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.15); }
+    }
+
+    /* Pure Settings Icon (Zero Circle, Zero Border) */
+    .btn-icon-top {
+      width: 32px;
+      height: 32px;
+      background: transparent;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: var(--text-secondary);
+      transition: color 0.2s ease, transform 0.15s ease;
+      padding: 0;
+    }
+    .btn-icon-top:hover {
+      color: var(--text-primary);
+      transform: scale(1.08);
+    }
+    .btn-icon-top:active {
+      transform: scale(0.92);
+    }
+    .btn-icon-top svg {
+      width: 21px;
+      height: 21px;
+      fill: currentColor;
+    }
+    .phone-screen.incall-active .btn-icon-top {
+      color: rgba(255, 255, 255, 0.7);
+    }
+    .phone-screen.incall-active .btn-icon-top:hover {
+      color: #FFFFFF;
+    }
+
+    /* ==========================================================================
+       SINGLE CALM ROTATING CIRCLE (ZERO TEXT)
+       ========================================================================== */
+    .single-circle-spinner {
+      width: 32px;
+      height: 32px;
+      border: 2.5px solid rgba(24, 24, 27, 0.15);
+      border-top-color: var(--text-primary);
+      border-radius: 50%;
+      animation: spin-single 0.9s cubic-bezier(0.5, 0.1, 0.5, 0.9) infinite;
+    }
+
+    /* Light spinner on dark in-call background */
+    .single-circle-spinner.light {
+      width: 38px;
+      height: 38px;
+      border: 3px solid rgba(255, 255, 255, 0.2);
+      border-top-color: #FFFFFF;
+    }
+
+    @keyframes spin-single {
+      to { transform: rotate(360deg); }
+    }
+
+    /* ==========================================================================
+       4. SCREEN STACK CONTAINER & INDIVIDUAL SCREENS
+       ========================================================================== */
+    .screen-viewport {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    .ui-screen {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      opacity: 0;
+      visibility: hidden;
+      transform: scale(0.98);
+      transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.24s;
+      z-index: 10;
+      padding: 96px 24px 32px 24px;
+      background-color: var(--bg-canvas);
+    }
+    .ui-screen.active {
+      opacity: 1;
+      visibility: visible;
+      transform: scale(1);
+      z-index: 20;
+    }
+
+    /* Anchored Crossfade Screens (Zero Scale Jitter between Avatar Screens & In-Call) */
+    #screen-connecting-boot,
+    #screen-standby,
+    #screen-outgoing-call,
+    #screen-incoming-call,
+    #screen-incall {
+      transform: none !important;
+      transition: opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.26s;
+    }
+
+    /* Primary & Secondary Buttons */
+    .btn-primary {
+      background: #18181B;
+      color: #FFFFFF;
+      border: none;
+      border-radius: var(--radius-full);
+      font-size: 15px;
+      font-weight: 600;
+      padding: 16px 24px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.2s ease;
+      width: 100%;
+      box-shadow: 0 4px 14px rgba(24, 24, 27, 0.12);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #27272A;
+      transform: translateY(-1px);
+    }
+    .btn-primary:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+    .btn-primary:disabled {
+      background: #E4E4E7;
+      color: #A1A1AA;
+      cursor: not-allowed;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-full);
+      font-size: 14px;
+      font-weight: 500;
+      padding: 14px 20px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+      width: 100%;
+    }
+    .btn-secondary:hover {
+      color: var(--text-primary);
+      border-color: var(--border-medium);
+      background: var(--surface-subtle);
+    }
+
+    .screen-title {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.4px;
+      color: var(--text-primary);
+    }
+    .screen-desc {
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+      margin-top: 6px;
+    }
+
+    /* SCREEN 1: PERMISSIONS GATE (UNBOXED & ZERO ICONS) */
+    #screen-permissions {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 32px;
+    }
+    .permissions-content {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* SCREEN 2: PAIRING FLOW (ZERO STEP LABELS) */
+    #screen-pairing {
+      justify-content: center;
+      padding-top: 40px;
+      padding-bottom: 40px;
+    }
+    .pairing-content {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 14px;
+      margin: auto 0;
+      width: 100%;
+    }
+
+    .pairing-emblem-simple {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 4px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.03);
+    }
+    .pairing-emblem-simple svg {
+      width: 28px;
+      height: 28px;
+      fill: var(--text-primary);
+    }
+
+    /* 2B: Connecting (Pure Single Rotating Circle, Zero Text) */
+    #substate-2b {
+      gap: 28px;
+    }
+
+    /* 2C: Verification Code Display */
+    .verification-code-display {
+      font-size: 34px;
+      font-weight: 600;
+      letter-spacing: 5px;
+      font-family: 'SF Mono', SFMono-Regular, Menlo, monospace;
+      color: var(--text-primary);
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin: 10px 0;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+    }
+
+    /* 2D: Terminal Approval Box */
+    .terminal-box {
+      width: 100%;
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      font-family: 'SF Mono', monospace;
+      font-size: 13px;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .btn-copy-code {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      font-weight: 500;
+      transition: all 0.2s ease;
+    }
+    .btn-copy-code:hover {
+      color: var(--text-primary);
+      border-color: var(--border-medium);
+    }
+
+    /* SCREEN 3: IN-PLACE STANDBY BOOT (ZERO-JUMP LAYOUT) */
+    #screen-connecting-boot {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 40px 24px;
+    }
+    .peer-presence-ring.connecting {
+      background-color: var(--accent-amber);
+      box-shadow: 0 0 16px var(--accent-amber-soft);
+      animation: presence-connecting-pulse 2s infinite ease-in-out;
+    }
+    @keyframes presence-connecting-pulse {
+      0%, 100% { transform: scale(1); opacity: 0.65; }
+      50% { transform: scale(1.18); opacity: 1; }
+    }
+
+    /* SCREEN 4: STANDBY SCREEN (DEFAULT HOME) */
+    #screen-standby {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 40px 24px;
+    }
+    .peer-avatar-container {
+      position: relative;
+      width: 104px;
+      height: 104px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.05);
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+    .peer-avatar-container:hover {
+      transform: scale(1.03);
+      border-color: var(--border-medium);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08);
+    }
+    .peer-initial {
+      font-size: 40px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .peer-presence-ring {
+      position: absolute;
+      bottom: 4px;
+      right: 4px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 3px solid #FFFFFF;
+      background-color: var(--accent-red);
+      transition: background-color 0.3s ease;
+    }
+    .peer-presence-ring.online {
+      background-color: var(--accent-green);
+    }
+    .standby-peer-name {
+      font-size: 24px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+    }
+    .standby-status-label {
+      font-size: 14px;
+      color: var(--text-secondary);
+      max-width: 240px;
+      line-height: 1.4;
+    }
+
+    /* SCREEN 5: OUTGOING & INCOMING CALL SCREENS */
+    #screen-outgoing-call,
+    #screen-incoming-call {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+    .incoming-call-avatar {
+      animation: incoming-call-ripple 2.4s infinite cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes incoming-call-ripple {
+      0% {
+        box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.35), 0 0 24px rgba(22, 163, 74, 0.15);
+        transform: scale(1);
+      }
+      50% {
+        box-shadow: 0 0 0 20px rgba(22, 163, 74, 0), 0 0 36px rgba(22, 163, 74, 0.28);
+        transform: scale(1.03);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(22, 163, 74, 0), 0 0 24px rgba(22, 163, 74, 0.15);
+        transform: scale(1);
+      }
+    }
+
+    /* ==========================================================================
+       SCREEN 6: ACTIVE CALL (FULL-BLEED VIDEO + 1-CIRCLE DROP RECONNECT)
+       ========================================================================== */
+    #screen-incall {
+      padding: 0;
+      background: #1C1917;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    /* Remote Video Feed */
+    .remote-video-feed {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #292524 0%, #18181B 100%);
+      transition: opacity 0.3s ease, filter 0.3s ease, background 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .simulated-peer-figure {
+      width: 130px;
+      height: 130px;
+      border-radius: 50%;
+      background: #27272A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.3);
+    }
+    .simulated-peer-figure svg {
+      width: 70px;
+      height: 70px;
+      fill: currentColor;
+    }
+
+    /* Network Drop In-Call Overlay: 1 Single Rotating Circle (Zero Text) */
+    .network-drop-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 26;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0.28s;
+      pointer-events: none;
+    }
+    .network-drop-overlay.visible {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    /* Remote Video Paused: Pure "U" Avatar */
+    .remote-paused-avatar-view {
+      position: absolute;
+      inset: 0;
+      background: #18181B;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0.28s;
+      z-index: 25;
+    }
+    .remote-paused-avatar-view.visible {
+      opacity: 1;
+      visibility: visible;
+    }
+    .paused-pure-avatar {
+      width: 110px;
+      height: 110px;
+      border-radius: 50%;
+      background: #27272A;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 42px;
+      font-weight: 600;
+      color: #FFFFFF;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    /* Call Timer Overlay (Centered Top Bar) */
+    .call-meta-overlay {
+      position: absolute;
+      top: 54px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 85;
+      pointer-events: none;
+      transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.35s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .call-timer {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.85);
+      font-feature-settings: "tnum";
+      letter-spacing: 0.4px;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Floating Video Preview Thumbnail (4 corners + 80% sideways stash + feed swap) */
+    .local-video-preview {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 94px;
+      height: 148px;
+      border-radius: 18px;
+      background: #27272A;
+      border: none;
+      overflow: hidden;
+      box-shadow: none;
+      z-index: 35;
+      cursor: grab;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.3s ease, visibility 0.3s, transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      touch-action: none;
+    }
+    .local-video-preview.is-dragging {
+      transition: opacity 0.3s ease, visibility 0.3s;
+      cursor: grabbing;
+      box-shadow: none;
+      transform-origin: center center;
+    }
+    .local-preview-mesh {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(145deg, #3f3f46 0%, #18181b 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.4);
+      transition: background 0.3s ease;
+    }
+    .local-preview-mesh svg {
+      width: 26px;
+      height: 26px;
+      fill: currentColor;
+    }
+    .local-preview-tag {
+      position: absolute;
+      bottom: 8px;
+      font-size: 9.5px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.85);
+      background: rgba(0, 0, 0, 0.55);
+      padding: 2px 7px;
+      border-radius: 4px;
+      letter-spacing: 0.5px;
+      pointer-events: none;
+      transition: all 0.25s ease;
+    }
+
+    .local-video-preview.stashed-left .local-preview-tag,
+    .local-video-preview.stashed-right .local-preview-tag {
+      opacity: 0;
+    }
+
+    /* Swapped Video Feeds States */
+    .remote-video-feed.swapped-self {
+      background: radial-gradient(circle at 50% 45%, #3f3f46 0%, #18181b 100%);
+    }
+    .remote-video-feed.swapped-self .simulated-peer-figure {
+      background: #3f3f46;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+    .local-video-preview.swapped-peer .local-preview-mesh {
+      background: radial-gradient(circle at 50% 45%, #292524 0%, #18181B 100%);
+    }
+    .local-video-preview.swapped-peer .local-preview-mesh svg {
+      fill: rgba(255, 255, 255, 0.7);
+    }
+
+    /* 5 FLOATING BOTTOM BUTTONS (NO PILL / NO DOCK CONTAINER) */
+    .incall-dock-container {
+      position: absolute;
+      bottom: 34px;
+      left: 12px;
+      right: 12px;
+      z-index: 50;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      pointer-events: auto;
+      transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.35s;
+    }
+
+    /* Individual Floating Circular Action Buttons */
+    .dock-action-btn {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+    .dock-action-btn:hover {
+      background: #FFFFFF;
+      transform: scale(1.08);
+    }
+    .dock-action-btn:active {
+      transform: scale(0.92);
+    }
+    .dock-action-btn.active-off {
+      background: #18181B;
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.4);
+    }
+    .dock-action-btn.active-screen-share {
+      background: var(--accent-green);
+      color: #FFFFFF;
+      border-color: var(--accent-green);
+      box-shadow: 0 4px 16px rgba(22, 163, 74, 0.4);
+    }
+    .dock-action-btn.end-call {
+      background: var(--accent-red);
+      color: #FFFFFF;
+      border-color: var(--accent-red);
+      box-shadow: 0 4px 16px rgba(220, 38, 38, 0.4);
+    }
+    .dock-action-btn.end-call:hover {
+      background: #b91c1c;
+      transform: scale(1.09);
+    }
+    .dock-action-btn svg {
+      width: 21px;
+      height: 21px;
+      fill: currentColor;
+    }
+
+    /* Immersive Hidden State (Directional Glides with Apple Physics) */
+    .incall-overlays-hidden .app-top-header,
+    .incall-overlays-hidden .android-status-bar {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      transform: translateY(-16px) !important;
+    }
+    .incall-overlays-hidden .call-meta-overlay {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      transform: translate(-50%, -16px) !important;
+    }
+    .incall-overlays-hidden .incall-dock-container {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      transform: translateY(28px) !important;
+    }
+
+    /* Proximity Sensor Screen-Off (ui.md: Call-Scoped Ear Proximity) */
+    .proximity-blackout-overlay {
+      position: absolute;
+      inset: 0;
+      background: #000000;
+      z-index: 200;
+      display: none;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding-bottom: 60px;
+      pointer-events: all;
+    }
+    .proximity-blackout-overlay.active {
+      display: flex;
+    }
+    .proximity-hint {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.4);
+      letter-spacing: 0.3px;
+      font-weight: 500;
+    }
+
+    /* ==========================================================================
+       DEVELOPER DIAGNOSTICS OVERLAY (IN-ACTIVITY HUD - LIGHT CARD)
+       ========================================================================== */
+    .diagnostics-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.4);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 20px;
+      opacity: 0;
+      visibility: hidden;
+      transition: all 0.25s ease;
+    }
+    .diagnostics-overlay.visible {
+      opacity: 1;
+      visibility: visible;
+    }
+    .diagnostics-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+      color: var(--text-primary);
+    }
+    .diag-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .diag-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: 0.2px;
+    }
+    .btn-close-diag {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-close-diag:hover {
+      color: var(--text-primary);
+      background: var(--border-medium);
+    }
+    .diag-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .diag-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      background: var(--surface-subtle);
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+    }
+    .diag-label {
+      font-size: 9.5px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      font-weight: 600;
+    }
+    .diag-val {
+      font-size: 12px;
+      color: var(--text-primary);
+      font-family: 'SF Mono', monospace;
+      font-weight: 500;
+    }
+
+    /* SCREEN 7: CALL ENDED (CLEAN SUMMARY) */
+    #screen-call-ended {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 32px;
+    }
+    .call-ended-card {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .call-ended-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: var(--surface-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      margin-bottom: 2px;
+    }
+    .call-ended-icon svg {
+      width: 28px;
+      height: 28px;
+      fill: currentColor;
+    }
+    .call-summary-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-subtle);
+      padding: 8px 16px;
+      border-radius: var(--radius-full);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin: 4px 0 12px 0;
+    }
+    .call-summary-badge strong {
+      color: var(--text-primary);
+    }
+
+    /* SCREEN 8: SETTINGS DIALOG (CLEAN WHITE SHEET) */
+    .settings-modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.4);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 110;
+      opacity: 0;
+      visibility: hidden;
+      transition: all 0.26s ease;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+    .settings-modal-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+    }
+    .settings-modal-sheet {
+      background: #FFFFFF;
+      border-top-left-radius: 28px;
+      border-top-right-radius: 28px;
+      padding: 20px 24px 36px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      transform: translateY(100%);
+      transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.1);
+      max-height: 85%;
+      overflow-y: auto;
+    }
+    .settings-modal-backdrop.open .settings-modal-sheet {
+      transform: translateY(0);
+    }
+    .sheet-drag-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 2px;
+      background: #E4E4E7;
+      align-self: center;
+      margin-bottom: 4px;
+    }
+    .settings-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .settings-header h3 {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .btn-close-settings {
+      background: var(--surface-subtle);
+      border: none;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .btn-close-settings:hover {
+      color: var(--text-primary);
+      background: var(--surface-elevated);
+    }
+    .settings-status-card {
+      background: var(--surface-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .paired-avatar-tiny {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+    }
+    .paired-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .paired-meta .paired-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .paired-meta .paired-key {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-family: monospace;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .form-group label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .form-input {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      color: var(--text-primary);
+      font-size: 13px;
+      font-family: monospace;
+      outline: none;
+      transition: border-color 0.2s ease;
+      width: 100%;
+    }
+    .form-input:focus {
+      border-color: var(--text-primary);
+      background: #FFFFFF;
+    }
+    .danger-zone {
+      margin-top: 6px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .btn-danger-outline {
+      background: transparent;
+      border: 1px solid var(--accent-red);
+      color: var(--accent-red);
+      border-radius: var(--radius-full);
+      padding: 12px 18px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-danger-outline:hover {
+      background: var(--accent-red-soft);
+    }
+
+    /* ==========================================================================
+       5. DESIGNER STUDIO CONTROL PANEL
+       ========================================================================== */
+    .studio-panel {
+      width: 370px;
+      max-height: 852px;
+      background: #FFFFFF;
+      border: 1px solid var(--border-subtle);
+      border-radius: 28px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      overflow-y: auto;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+    }
+    .studio-panel::-webkit-scrollbar {
+      width: 6px;
+    }
+    .studio-panel::-webkit-scrollbar-thumb {
+      background: var(--border-subtle);
+      border-radius: 3px;
+    }
+    .panel-header {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .panel-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-green);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+    }
+    .panel-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .panel-subtitle {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    .control-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .section-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--text-muted);
+    }
+
+    .state-buttons-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .btn-state-jump {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .btn-state-jump .state-num {
+      font-size: 10px;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+    .btn-state-jump:hover {
+      background: #ECEAE4;
+      color: var(--text-primary);
+    }
+    .btn-state-jump.active {
+      background: #18181B;
+      border-color: #18181B;
+      color: #FFFFFF;
+    }
+    .btn-state-jump.active .state-num {
+      color: #A1A1AA;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .switch-toggle {
+      position: relative;
+      display: inline-block;
+      width: 42px;
+      height: 24px;
+    }
+    .switch-toggle input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: #D4D4D8;
+      transition: 0.25s;
+      border-radius: 24px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 3px;
+      bottom: 3px;
+      background-color: white;
+      transition: 0.25s;
+      border-radius: 50%;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+    }
+    input:checked + .slider {
+      background-color: #18181B;
+    }
+    input:checked + .slider:before {
+      transform: translateX(18px);
+    }
+
+    /* Responsive Handling */
+    @media (max-width: 920px) {
+      .studio-container {
+        flex-direction: column;
+        align-items: center;
+      }
+      .studio-panel {
+        width: 100%;
+        max-width: var(--phone-w);
+        max-height: none;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="studio-container">
+    
+    <!-- ======================================================================
+         ANDROID MOBILE HARDWARE DEVICE FRAME
+         ====================================================================== -->
+    <div class="phone-wrapper" id="phoneChassis">
+      
+      <!-- Punch Hole Camera -->
+      <div class="camera-punchhole"></div>
+
+      <div class="phone-screen" id="phoneScreen">
+        
+        <!-- Android Status Bar -->
+        <div class="android-status-bar">
+          <span id="statusBarClock">12:22</span>
+          <div class="status-bar-icons">
+            <svg viewBox="0 0 24 24"><path d="M12 4C7.31 4 3.07 5.9 0 8.98L12 21 24 8.98C20.93 5.9 16.69 4 12 4z"/></svg>
+            <svg viewBox="0 0 24 24"><path d="M16 4h-2V2h-4v2H8C6.9 4 6 4.9 6 6v14c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2z"/></svg>
+          </div>
+        </div>
+
+        <!-- ==================================================================
+             GLOBAL PERSISTENT HEADER (BARE DOTS & BARE SETTINGS ICON)
+             ================================================================== -->
+        <header class="app-top-header" id="appTopHeader">
+          <!-- Top-Left: Two Pure Simple Dots -->
+          <div class="status-dots-group" id="statusDotsContainer" title="Connection & Presence Dots">
+            <span class="micro-dot dot-green" id="dotSvr" title="Server"></span>
+            <span class="micro-dot dot-red" id="dotPeer" title="User Presence"></span>
+          </div>
+
+          <!-- Top-Right: Pure Settings Gear Icon -->
+          <button class="btn-icon-top" id="btnOpenSettings" title="Settings">
+            <svg viewBox="0 0 24 24">
+              <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
+            </svg>
+          </button>
+        </header>
+
+        <!-- ==================================================================
+             SCREEN VIEWPORT (8 CORE STATES)
+             ================================================================== -->
+        <main class="screen-viewport">
+
+          <!-- SCREEN 1: Permissions Gate (Unboxed & Zero Icons) -->
+          <section class="ui-screen" id="screen-permissions">
+            <div class="permissions-content">
+              <h2 class="screen-title">Permissions</h2>
+              <p class="screen-desc">Camera and microphone access are required to place video calls.</p>
+              
+              <div style="width: 100%; margin-top: 18px;">
+                <button class="btn-primary" id="btnGrantPermissions">
+                  <span>Continue</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- SCREEN 2: Pairing Flow (Zero Step Counters) -->
+          <section class="ui-screen" id="screen-pairing">
+            
+            <!-- SUB-STATE 2A: Clean Start Pairing -->
+            <div class="pairing-content" id="substate-2a">
+              <div class="pairing-emblem-simple">
+                <svg viewBox="0 0 24 24">
+                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14H9V8h2v8zm4 0h-2V8h2v8z"/>
+                </svg>
+              </div>
+              <h2 class="screen-title">Pair Device</h2>
+              <p class="screen-desc" id="pairingSubtext">Tap to connect to pairing room.</p>
+              
+              <div style="width: 100%; margin-top: 18px;">
+                <button class="btn-primary" id="btnStartPairing">
+                  <span>Start Pairing</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- SUB-STATE 2B: Connecting (Rotating Circle Spinner + subtle label + Cancel) -->
+            <div class="pairing-content" id="substate-2b" style="display: none;">
+              <div class="single-circle-spinner"></div>
+              <p class="screen-desc" style="margin-top: 6px;">Connecting…</p>
+              <div style="width: 100%; margin-top: 18px;">
+                <button class="btn-secondary" id="btnCancelPairing">Cancel</button>
+              </div>
+            </div>
+
+            <!-- SUB-STATE 2C: Compare Verification Codes -->
+            <div class="pairing-content" id="substate-2c" style="display: none;">
+              <h2 class="screen-title">Verify Code</h2>
+              <p class="screen-desc">Verify this code matches User's phone</p>
+              
+              <div class="verification-code-display">
+                <span>4829</span><span>&nbsp;&nbsp;</span><span>1048</span>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 10px;">
+                <button class="btn-primary" id="btnCodeMatch">Match</button>
+                <button class="btn-secondary" id="btnCodeReject">Reject</button>
+              </div>
+            </div>
+
+            <!-- SUB-STATE 2D: Awaiting Server Approval -->
+            <div class="pairing-content" id="substate-2d" style="display: none;">
+              <h2 class="screen-title">Approval Required</h2>
+              <p class="screen-desc">Approve on server terminal:</p>
+              
+              <div class="terminal-box">
+                <code>approve 48291048</code>
+                <button class="btn-copy-code" id="btnCopyCommand">Copy</button>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--accent-amber); margin-top: 12px;">
+                <div class="single-circle-spinner" style="width: 14px; height: 14px; border-width: 2px;"></div>
+                <span>Waiting for approval…</span>
+              </div>
+
+              <div style="width: 100%; margin-top: 18px;">
+                <button class="btn-primary" id="btnSimulateApproval">Simulate Approval</button>
+              </div>
+            </div>
+
+            <!-- SUB-STATE 2E: Pairing Failed -->
+            <div class="pairing-content" id="substate-2e" style="display: none;">
+              <h2 class="screen-title">Pairing Failed</h2>
+              <p class="screen-desc">Could not complete pairing.</p>
+              <div style="width: 100%; margin-top: 20px;">
+                <button class="btn-primary" id="btnRetryPairing">Try Again</button>
+              </div>
+            </div>
+
+          </section>
+
+          <!-- SCREEN 3: Connecting to Server (In-Place Standby Boot: Shared Waiting Layout) -->
+          <section class="ui-screen" id="screen-connecting-boot">
+            <div class="peer-avatar-container" style="cursor: default;">
+              <span class="peer-initial">U</span>
+              <div class="peer-presence-ring connecting"></div>
+            </div>
+            
+            <h1 class="standby-peer-name">User</h1>
+            <p class="standby-status-label" style="color: var(--text-secondary);">Connecting to server…</p>
+
+            <!-- Zero Dead-End: Stalled boot action -->
+            <div id="bootStalledHint" style="width: 100%; max-width: 240px; margin-top: 24px; display: none;">
+              <button class="btn-secondary" id="btnBootSettings" style="padding: 10px 16px; font-size: 13px;">Check Settings ⚙</button>
+            </div>
+          </section>
+
+          <!-- SCREEN 4: Standby Screen (Default Home) -->
+          <section class="ui-screen" id="screen-standby">
+            <div class="peer-avatar-container" id="standbyPeerAvatar" title="User avatar">
+              <span class="peer-initial">U</span>
+              <div class="peer-presence-ring" id="standbyPresenceRing"></div>
+            </div>
+            
+            <h1 class="standby-peer-name">User</h1>
+            <p class="standby-status-label" id="standbyStatusLabel">Waiting for User…</p>
+
+            <!-- Accidental Call Prevention: Deliberate Start Call Button appears ONLY when peer is online -->
+            <div id="standbyCallActionBox" style="width: 100%; max-width: 240px; margin-top: 24px; display: none;">
+              <button class="btn-primary" id="btnStartCallStandby" style="background: var(--accent-green); box-shadow: 0 4px 18px var(--accent-green-soft);">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+                <span>Start Call</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- SCREEN 5A: Outgoing Call (Caller side: Calling User with Cancel) -->
+          <section class="ui-screen" id="screen-outgoing-call" style="justify-content: center; align-items: center; text-align: center;">
+            <div class="peer-avatar-container" style="cursor: default; margin-top: auto; margin-bottom: 20px;">
+              <span class="peer-initial">U</span>
+              <div class="peer-presence-ring online"></div>
+            </div>
+            <h1 class="standby-peer-name">User</h1>
+            <p class="standby-status-label" style="color: var(--accent-green);">Calling…</p>
+
+            <div style="margin-top: auto; margin-bottom: 40px; display: flex; justify-content: center; width: 100%;">
+              <button class="dock-action-btn end-call" id="btnCancelOutgoingCall" title="Cancel Call">
+                <svg viewBox="0 0 24 24" style="transform: rotate(135deg);"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+              </button>
+            </div>
+          </section>
+
+          <!-- SCREEN 5B: Incoming Call (Callee side: Mutual Consent with Accept / Decline) -->
+          <section class="ui-screen" id="screen-incoming-call" style="justify-content: center; align-items: center; text-align: center;">
+            <div class="peer-avatar-container incoming-call-avatar" style="cursor: default; margin-top: auto; margin-bottom: 20px;">
+              <span class="peer-initial">U</span>
+              <div class="peer-presence-ring online"></div>
+            </div>
+            <h1 class="standby-peer-name">User</h1>
+            <p class="standby-status-label">Incoming video call…</p>
+
+            <div style="margin-top: auto; margin-bottom: 40px; display: flex; justify-content: center; gap: 36px; width: 100%;">
+              <!-- Decline Button -->
+              <button class="dock-action-btn end-call" id="btnDeclineIncoming" title="Decline Call">
+                <svg viewBox="0 0 24 24" style="transform: rotate(135deg);"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+              </button>
+              <!-- Accept Button -->
+              <button class="dock-action-btn" id="btnAcceptIncoming" title="Accept Call" style="background: var(--accent-green); color: #FFFFFF; border-color: var(--accent-green); box-shadow: 0 4px 18px var(--accent-green-soft);">
+                <svg viewBox="0 0 24 24"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+              </button>
+            </div>
+          </section>
+
+          <!-- SCREEN 6: Active Call (Full-Bleed Video + 1-Circle Network Drop) -->
+          <section class="ui-screen" id="screen-incall">
+            <!-- Remote Video Feed -->
+            <div class="remote-video-feed" id="remoteVideoFeed">
+              <div class="simulated-peer-figure">
+                <svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+              </div>
+            </div>
+
+            <!-- Network Drop In-Call Overlay: 1 Single Rotating Circle (Zero Text) -->
+            <div class="network-drop-overlay" id="networkDropOverlay">
+              <div class="single-circle-spinner light"></div>
+            </div>
+
+            <!-- Remote Video Paused: Pure "U" Avatar -->
+            <div class="remote-paused-avatar-view" id="remotePausedAvatarView">
+              <div class="paused-pure-avatar">U</div>
+            </div>
+
+            <!-- Call Timer Overlay (Clean Single Counter) -->
+            <div class="call-meta-overlay" id="callMetaOverlay">
+              <span class="call-timer" id="callDurationTimer">00:42</span>
+            </div>
+
+            <!-- Floating Video Preview Thumbnail (Snaps to 4 corners, stashes 80% sideways, tap to swap feeds) -->
+            <div class="local-video-preview" id="localVideoPreview" title="Tap to swap views / Drag to corners">
+              <div class="local-preview-mesh" id="localPreviewMesh">
+                <svg id="previewMeshIcon" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+              </div>
+            </div>
+
+            <!-- 5 FLOATING BOTTOM BUTTONS (NO PILL / NO DOCK CONTAINER) -->
+            <div class="incall-dock-container" id="incallDockContainer">
+              <!-- 1. Mic Toggle -->
+              <button class="dock-action-btn" id="btnToggleMic" title="Microphone">
+                <svg id="iconMicOn" viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/></svg>
+                <svg id="iconMicOff" viewBox="0 0 24 24" style="display:none;"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l4.27 4.27c-.6.31-1.26.54-1.92.67V21h-2v-2.14c-3.13-.45-5.59-2.92-5.91-6.04-.08-.77.53-1.42 1.3-1.42.71 0 1.28.53 1.34 1.23.27 2.15 2.06 3.84 4.27 3.84.77 0 1.5-.21 2.12-.57L19.73 21 21 19.73 4.27 3z"/></svg>
+              </button>
+
+              <!-- 2. Camera Toggle -->
+              <button class="dock-action-btn" id="btnToggleCam" title="Camera">
+                <svg id="iconCamOn" viewBox="0 0 24 24"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+                <svg id="iconCamOff" viewBox="0 0 24 24" style="display:none;"><path d="M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.55-.18L19.73 21 21 19.73 3.27 2zM5 16V8h1.27l8 8H5z"/></svg>
+              </button>
+
+              <!-- 3. Screen Share Toggle -->
+              <button class="dock-action-btn" id="btnToggleScreenShare" title="Share Screen">
+                <svg viewBox="0 0 24 24">
+                  <path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.11-.9-2-2-2H4c-1.11 0-2 .89-2 2v10c0 1.1.89 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6zm9 4V7l4 4-4 4v-3H7v-2h6z"/>
+                </svg>
+              </button>
+
+              <!-- 4. Flip Camera -->
+              <button class="dock-action-btn" id="btnFlipCam" title="Flip Camera">
+                <svg viewBox="0 0 24 24"><path d="M20 4h-3.17L15 2H9L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-5 11.5V13H9v2.5L5.5 12 9 8.5V11h6V8.5l3.5 3.5-3.5 3.5z"/></svg>
+              </button>
+
+              <!-- 5. End Call -->
+              <button class="dock-action-btn end-call" id="btnEndCall" title="End Call">
+                <svg viewBox="0 0 24 24" style="transform: rotate(135deg);"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+              </button>
+            </div>
+          </section>
+
+          <!-- SCREEN 7: Call Ended (Clean Summary) -->
+          <section class="ui-screen" id="screen-call-ended">
+            <div class="call-ended-card">
+              <div class="call-ended-icon">
+                <svg viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+              </div>
+              <h2 class="screen-title">Call Ended</h2>
+              <div class="call-summary-badge">
+                <span>Duration: <strong>14m 22s</strong></span>
+                <span>•</span>
+                <span>User</span>
+              </div>
+              
+              <div style="width: 100%; margin-top: 12px;">
+                <button class="btn-primary" id="btnReturnStandby">Return to Standby</button>
+              </div>
+            </div>
+          </section>
+
+        </main>
+
+        <!-- ==================================================================
+             SCREEN 8: SETTINGS DIALOG (CLEAN WHITE SHEET)
+             ================================================================== -->
+        <div class="settings-modal-backdrop" id="settingsModal">
+          <div class="settings-modal-sheet">
+            <div class="sheet-drag-handle"></div>
+            
+            <div class="settings-header">
+              <h3>Settings</h3>
+              <button class="btn-close-settings" id="btnCloseSettings">✕</button>
+            </div>
+
+            <!-- Dynamic In-Call Settings (Active when called from Screen 6) -->
+            <div id="settingsInCallSection" style="display: none; flex-direction: column; gap: 16px;">
+              <div class="settings-status-card">
+                <div class="paired-avatar-tiny" style="background: var(--accent-green-soft); color: var(--accent-green); border-color: rgba(22, 163, 74, 0.3);">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                </div>
+                <div class="paired-meta">
+                  <span class="paired-name">In Call with User</span>
+                  <span class="paired-key" style="color: var(--accent-green);">Direct P2P Encrypted</span>
+                </div>
+              </div>
+
+              <!-- Audio Output Routing (ui.md: Speaker / Earpiece / Bluetooth) -->
+              <div class="form-group">
+                <label>Audio Output Route</label>
+                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px;">
+                  <button class="btn-secondary" id="btnAudioSpeaker" style="background: #18181B; color: #FFFFFF; border-color: #18181B; padding: 10px 4px; font-size: 11.5px; font-weight: 500;">Speaker</button>
+                  <button class="btn-secondary" id="btnAudioEarpiece" style="padding: 10px 4px; font-size: 11.5px; font-weight: 500;">Earpiece</button>
+                  <button class="btn-secondary" id="btnAudioBluetooth" style="padding: 10px 4px; font-size: 11.5px; font-weight: 500; opacity: 0.45;" disabled title="Connect Bluetooth in Studio panel">Bluetooth</button>
+                </div>
+              </div>
+
+              <div style="font-size: 11.5px; color: var(--text-muted); text-align: center; margin-top: 4px;">
+                Network address & pairing settings are locked during active calls.
+              </div>
+            </div>
+
+            <!-- Standby Settings (Shown when on Home / Not in Call) -->
+            <div id="settingsStandbySection" style="display: flex; flex-direction: column; gap: 20px;">
+              <!-- Pairing Status Card -->
+              <div class="settings-status-card">
+                <div class="paired-avatar-tiny">U</div>
+                <div class="paired-meta">
+                  <span class="paired-name">Paired with User</span>
+                  <span class="paired-key">Key: a8f9...4c21</span>
+                </div>
+              </div>
+
+              <!-- Server / Pairing Address Configuration -->
+              <div class="form-group">
+                <label for="inputServerUrl">Pairing / Server Address</label>
+                <input type="text" id="inputServerUrl" class="form-input" value="wss://signaling.example.com/ws">
+                <button class="btn-secondary" id="btnSaveServer" style="margin-top: 4px; padding: 10px;">Save & Reconnect</button>
+              </div>
+
+              <!-- Danger Zone -->
+              <div class="danger-zone">
+                <button class="btn-danger-outline" id="btnResetPairing">
+                  <span>Reset Pairing</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Diagnostics Launcher (Available in settings) -->
+            <button class="btn-secondary" id="btnOpenDiagnostics" style="margin-top: 4px; padding: 11px; font-size: 13px;">
+              <span>🛠 Developer Diagnostics</span>
+            </button>
+
+          </div>
+        </div>
+
+        <!-- ==================================================================
+             DEVELOPER DIAGNOSTICS & TELEMETRY OVERLAY (ZERO MEDIA DISRUPTION)
+             ================================================================== -->
+        <div class="diagnostics-overlay" id="diagnosticsOverlay">
+          <div class="diagnostics-card">
+            <div class="diag-header">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span class="micro-dot dot-green"></span>
+                <span class="diag-title">Developer Diagnostics</span>
+              </div>
+              <button class="btn-close-diag" id="btnCloseDiagnostics">✕</button>
+            </div>
+
+            <div class="diag-grid">
+              <div class="diag-item">
+                <span class="diag-label">Path</span>
+                <span class="diag-val" id="diagPath" style="color: var(--accent-green);">DIRECT P2P</span>
+              </div>
+              <div class="diag-item">
+                <span class="diag-label">RTT</span>
+                <span class="diag-val" id="diagRtt">24 ms</span>
+              </div>
+              <div class="diag-item">
+                <span class="diag-label">Video Codec</span>
+                <span class="diag-val" id="diagCodec">H.265 (HEVC Hardware)</span>
+              </div>
+              <div class="diag-item">
+                <span class="diag-label">Resolution</span>
+                <span class="diag-val" id="diagResolution">1920 × 1080 @ 60 fps</span>
+              </div>
+              <div class="diag-item">
+                <span class="diag-label">Bitrate (Tx / Rx)</span>
+                <span class="diag-val" id="diagBitrate">3.42 / 3.58 Mbps</span>
+              </div>
+              <div class="diag-item">
+                <span class="diag-label">Loss</span>
+                <span class="diag-val" id="diagLoss" style="color: var(--accent-green);">0.0% (0 packets)</span>
+              </div>
+              <div class="diag-item" style="grid-column: span 2;">
+                <span class="diag-label">Audio Stream</span>
+                <span class="diag-val">Opus 48 kHz Stereo (E2E Encrypted)</span>
+              </div>
+            </div>
+
+            <div style="display: flex; gap: 10px; margin-top: 14px;">
+              <button class="btn-primary" id="btnCopyDiagnostics" style="padding: 10px 16px; font-size: 13px;">Copy Snapshot</button>
+              <button class="btn-secondary" id="btnDismissDiagnostics" style="padding: 10px 16px; font-size: 13px;">Close</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Call-Scoped Proximity Screen-Off (ui.md Invariant 9) -->
+        <div class="proximity-blackout-overlay" id="proximityBlackoutOverlay">
+          <div class="proximity-hint">Phone at Ear — Display Off &amp; Earpiece Active</div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ======================================================================
+         DESIGNER CONTROL STUDIO (INTERACTIVE STATE CONTROLLER)
+         ====================================================================== -->
+    <aside class="studio-panel" id="studioPanel">
+      <div class="panel-header">
+        <div class="panel-badge">
+          <span class="micro-dot dot-green"></span>
+          <span>Minimalist Prototype</span>
+        </div>
+        <h2 class="panel-title">Call UI Controller</h2>
+        <p class="panel-subtitle">Review states, simulation controls, and clean minimal components.</p>
+      </div>
+
+      <!-- State Switcher -->
+      <div class="control-section">
+        <span class="section-label">Screens & Steps</span>
+        <div class="state-buttons-grid">
+          <button class="btn-state-jump" data-target="screen-permissions">
+            <span class="state-num">Screen 1</span>
+            <span>Permissions</span>
+          </button>
+          <button class="btn-state-jump" data-target="substate-2a">
+            <span class="state-num">Screen 2A</span>
+            <span>Pairing: Start</span>
+          </button>
+          <button class="btn-state-jump" data-target="substate-2b">
+            <span class="state-num">Screen 2B</span>
+            <span>Pairing: Connecting</span>
+          </button>
+          <button class="btn-state-jump" data-target="substate-2c">
+            <span class="state-num">Screen 2C</span>
+            <span>Pairing: Code</span>
+          </button>
+          <button class="btn-state-jump" data-target="substate-2d">
+            <span class="state-num">Screen 2D</span>
+            <span>Pairing: Approval</span>
+          </button>
+          <button class="btn-state-jump" data-target="substate-2e">
+            <span class="state-num">Screen 2E</span>
+            <span>Pairing: Failed</span>
+          </button>
+          <button class="btn-state-jump" data-target="screen-connecting-boot">
+            <span class="state-num">Screen 3</span>
+            <span>Connecting</span>
+          </button>
+          <button class="btn-state-jump active" data-target="screen-standby">
+            <span class="state-num">Screen 4</span>
+            <span>Standby (Home)</span>
+          </button>
+          <button class="btn-state-jump" data-target="screen-outgoing-call">
+            <span class="state-num">Screen 5A</span>
+            <span>Outgoing Call</span>
+          </button>
+          <button class="btn-state-jump" data-target="screen-incoming-call">
+            <span class="state-num">Screen 5B</span>
+            <span>Incoming Call</span>
+          </button>
+          <button class="btn-state-jump" data-target="screen-incall">
+            <span class="state-num">Screen 6</span>
+            <span>Active Video Call</span>
+          </button>
+          <button class="btn-state-jump" data-target="screen-call-ended">
+            <span class="state-num">Screen 7</span>
+            <span>Call Ended</span>
+          </button>
+          <button class="btn-state-jump" id="btnTriggerSettingsSheet">
+            <span class="state-num">Screen 8</span>
+            <span>Settings Modal ⚙</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Live Condition Toggles -->
+      <div class="control-section">
+        <span class="section-label">Simulate Conditions</span>
+
+        <!-- Peer Presence Toggle -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">User Online</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Toggle User presence (Right dot)</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="togglePeerPresence">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Server Dot Cycle (Signaling Tunnel) -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Server Tunnel (Left Dot)</div>
+            <div style="font-size: 11px; color: var(--text-muted);" id="serverStateLabel">Connected (Green)</div>
+          </div>
+          <button class="btn-secondary" id="btnCycleServerState" style="width: auto; padding: 6px 12px; font-size: 11.5px;">Cycle</button>
+        </div>
+
+        <!-- Peer P2P Direct Media Drop Toggle -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Peer P2P Drop (Media Loss)</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Direct transport drop + recovery spinner</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleNetworkDrop">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Peer Video Paused (Pure "U" Symbol) -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Video Paused (Pure "U")</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Switch video to "U" avatar</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleVideoPaused">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Swap Feeds (Self / Peer) -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Swap Feeds</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Tap thumbnail or toggle</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleSwapFeeds">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Developer Diagnostics Overlay -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Diagnostics HUD</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Real-time WebRTC telemetry</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleDiagnosticsHUD">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Bluetooth Audio Available Simulation (ui.md) -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Bluetooth Audio</div>
+            <div style="font-size: 11px; color: var(--text-muted);" id="btStateLabel">Disconnected</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleBluetooth">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- Ear Proximity Sensor Simulation (ui.md Invariant 9) -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Ear Proximity Sensor</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Hold to ear (blackout + earpiece)</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleProximity">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <!-- PiP Corner Quick Snap -->
+        <div class="toggle-row" style="flex-direction: column; align-items: stretch; gap: 8px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div style="font-weight: 600; color: var(--text-primary);">Thumbnail Snapping</div>
+            <span style="font-size: 11px; color: var(--text-muted);">Corners / Stash</span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;">
+            <button class="btn-secondary" id="btnPipTL" style="padding: 6px; font-size: 11px;">TL</button>
+            <button class="btn-secondary" id="btnPipTR" style="padding: 6px; font-size: 11px;">TR</button>
+            <button class="btn-secondary" id="btnPipBL" style="padding: 6px; font-size: 11px;">BL</button>
+            <button class="btn-secondary" id="btnPipBR" style="padding: 6px; font-size: 11px;">BR</button>
+            <button class="btn-secondary" id="btnPipStash" style="padding: 6px; font-size: 11px;">Hide 80%</button>
+          </div>
+        </div>
+
+        <!-- Fullscreen Mobile Mode -->
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary);">Fullscreen View</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Fill browser window</div>
+          </div>
+          <label class="switch-toggle">
+            <input type="checkbox" id="toggleFullscreenMobile">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+      </div>
+
+    </aside>
+
+  </div>
+
+  <!-- ==========================================================================
+       6. INTERACTION LOGIC (VANILLA JS)
+       ========================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // Core Elements
+      const phoneScreen = document.getElementById('phoneScreen');
+      const dotSvr = document.getElementById('dotSvr');
+      const dotPeer = document.getElementById('dotPeer');
+      const settingsModal = document.getElementById('settingsModal');
+      const networkDropOverlay = document.getElementById('networkDropOverlay');
+      const remotePausedAvatarView = document.getElementById('remotePausedAvatarView');
+
+      const standbyPresenceRing = document.getElementById('standbyPresenceRing');
+      const standbyStatusLabel = document.getElementById('standbyStatusLabel');
+      const standbyPeerAvatar = document.getElementById('standbyPeerAvatar');
+      const standbyCallActionBox = document.getElementById('standbyCallActionBox');
+      const btnStartCallStandby = document.getElementById('btnStartCallStandby');
+
+      // Screens & Substates
+      const screens = {
+        'screen-permissions': document.getElementById('screen-permissions'),
+        'screen-pairing': document.getElementById('screen-pairing'),
+        'screen-connecting-boot': document.getElementById('screen-connecting-boot'),
+        'screen-standby': document.getElementById('screen-standby'),
+        'screen-outgoing-call': document.getElementById('screen-outgoing-call'),
+        'screen-incoming-call': document.getElementById('screen-incoming-call'),
+        'screen-incall': document.getElementById('screen-incall'),
+        'screen-call-ended': document.getElementById('screen-call-ended')
+      };
+
+      const pairingSubstates = {
+        'substate-2a': document.getElementById('substate-2a'),
+        'substate-2b': document.getElementById('substate-2b'),
+        'substate-2c': document.getElementById('substate-2c'),
+        'substate-2d': document.getElementById('substate-2d'),
+        'substate-2e': document.getElementById('substate-2e')
+      };
+
+      let activeScreenId = 'screen-standby';
+      let activePairingSubstate = 'substate-2a';
+      let peerOnline = false;
+      let svrState = 'connected'; // 'connected' | 'connecting' | 'disconnected'
+      let isNetworkDropping = false;
+      let micMuted = false;
+      let camOff = false;
+      let isScreenSharing = false;
+      let timerInterval = null;
+      let callSeconds = 42;
+      let bootTimer = null;
+
+      // In-call overlays auto-hide timer (5 seconds)
+      let autoHideTimer = null;
+      let overlaysVisible = true;
+
+      // Update Simple Micro-Dots
+      function updateStatusDots() {
+        // Dot 1: Server
+        dotSvr.className = 'micro-dot';
+        if (svrState === 'connected') {
+          dotSvr.classList.add('dot-green');
+        } else if (svrState === 'connecting') {
+          dotSvr.classList.add('dot-amber');
+        } else {
+          dotSvr.classList.add('dot-red');
+        }
+
+        // Dot 2: Peer Presence (Right Dot)
+        dotPeer.className = 'micro-dot';
+        if (isNetworkDropping && activeScreenId === 'screen-incall') {
+          // Direct P2P transport lost during call (ICE disconnect recovery)
+          dotPeer.classList.add('dot-amber');
+        } else if (peerOnline) {
+          dotPeer.classList.add('dot-green');
+          standbyPresenceRing.classList.add('online');
+          standbyStatusLabel.textContent = "User is Online";
+          if (standbyCallActionBox) standbyCallActionBox.style.display = 'block';
+        } else {
+          dotPeer.classList.add('dot-red');
+          standbyPresenceRing.classList.remove('online');
+          standbyStatusLabel.textContent = "Waiting for User…";
+          if (standbyCallActionBox) standbyCallActionBox.style.display = 'none';
+        }
+      }
+
+      // Transition to a given Screen
+      function showScreen(screenId) {
+        Object.keys(screens).forEach(id => {
+          screens[id].classList.remove('active');
+        });
+        if (screens[screenId]) {
+          screens[screenId].classList.add('active');
+          activeScreenId = screenId;
+        }
+
+        // Manage in-call styling & auto-hide
+        if (screenId === 'screen-incall') {
+          phoneScreen.classList.add('incall-active');
+          startCallTimer();
+          resetAutoHide();
+        } else {
+          phoneScreen.classList.remove('incall-active');
+          clearAutoHide();
+          setInCallOverlaysVisibility(true);
+          stopCallTimer();
+        }
+
+        // Update studio panel active button highlight
+        document.querySelectorAll('.btn-state-jump').forEach(btn => {
+          if (btn.getAttribute('data-target') === screenId) {
+            btn.classList.add('active');
+          } else if (!btn.getAttribute('data-target')?.startsWith('substate')) {
+            btn.classList.remove('active');
+          }
+        });
+
+        // Flow-specific state adjustments
+        if (screenId === 'screen-connecting-boot') {
+          svrState = 'connecting';
+          peerOnline = false;
+          if (bootTimer) clearTimeout(bootTimer);
+          bootTimer = setTimeout(() => {
+            if (activeScreenId === 'screen-connecting-boot') {
+              showScreen('screen-standby');
+            }
+          }, 1400);
+        } else if (screenId === 'screen-incall' || screenId === 'screen-outgoing-call' || screenId === 'screen-incoming-call') {
+          peerOnline = true;
+        }
+
+        // Call-scoped proximity sensor: Deactivate outside active InCall (ui.md Invariant 9)
+        if (screenId !== 'screen-incall' && typeof setProximitySensor === 'function') {
+          setProximitySensor(false);
+        }
+        updateStatusDots();
+      }
+
+      // Show Pairing Substate (Zero Step Text / Dots)
+      function showPairingSubstate(substateId) {
+        showScreen('screen-pairing');
+        Object.keys(pairingSubstates).forEach(id => {
+          pairingSubstates[id].style.display = 'none';
+        });
+        if (pairingSubstates[substateId]) {
+          pairingSubstates[substateId].style.display = 'flex';
+          activePairingSubstate = substateId;
+        }
+
+        document.querySelectorAll('.btn-state-jump').forEach(btn => {
+          if (btn.getAttribute('data-target') === substateId) {
+            btn.classList.add('active');
+          } else {
+            btn.classList.remove('active');
+          }
+        });
+      }
+
+      // Call Timer Handler
+      function startCallTimer() {
+        stopCallTimer();
+        const timerEl = document.getElementById('callDurationTimer');
+        timerInterval = setInterval(() => {
+          callSeconds++;
+          const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+          const secs = String(callSeconds % 60).padStart(2, '0');
+          if (timerEl) timerEl.textContent = `${mins}:${secs}`;
+        }, 1000);
+      }
+      function stopCallTimer() {
+        if (timerInterval) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+        }
+      }
+
+      // ======================================================================
+      // IMMERSIVE IN-CALL AUTO-HIDE (CLICK TO TOGGLE, 5-SEC AUTO-HIDE)
+      // ======================================================================
+      function setInCallOverlaysVisibility(visible) {
+        overlaysVisible = visible;
+        phoneScreen.classList.toggle('incall-overlays-hidden', !visible);
+        // Dynamic PiP inset adaptation: glides down when buttons hide, glides up when buttons show
+        if (activeScreenId === 'screen-incall' && typeof snapToCorner === 'function') {
+          if (isStashed) {
+            stashSideways(stashedSide, true);
+          } else {
+            snapToCorner(currentCorner, true);
+          }
+        }
+      }
+
+      function clearAutoHide() {
+        if (autoHideTimer) {
+          clearTimeout(autoHideTimer);
+          autoHideTimer = null;
+        }
+      }
+
+      function resetAutoHide() {
+        clearAutoHide();
+        setInCallOverlaysVisibility(true);
+        autoHideTimer = setTimeout(() => {
+          if (activeScreenId === 'screen-incall') {
+            setInCallOverlaysVisibility(false);
+          }
+        }, 5000);
+      }
+
+      // Screen 6 Click Handler: Toggle or Reset Timer
+      const screenInCall = document.getElementById('screen-incall');
+      screenInCall.addEventListener('click', (e) => {
+        if (e.target.closest('.dock-action-btn') || e.target.closest('#btnOpenSettings')) {
+          resetAutoHide();
+          return;
+        }
+        
+        if (overlaysVisible) {
+          clearAutoHide();
+          setInCallOverlaysVisibility(false);
+        } else {
+          resetAutoHide();
+        }
+      });
+
+      // UI Flows & Interactive Buttons
+      document.getElementById('btnGrantPermissions').addEventListener('click', () => {
+        showPairingSubstate('substate-2a');
+      });
+
+      document.getElementById('btnStartPairing').addEventListener('click', () => {
+        showPairingSubstate('substate-2b');
+        setTimeout(() => {
+          if (activePairingSubstate === 'substate-2b') {
+            showPairingSubstate('substate-2c');
+          }
+        }, 1600);
+      });
+
+      document.getElementById('btnCancelPairing').addEventListener('click', () => {
+        showPairingSubstate('substate-2a');
+      });
+
+      document.getElementById('btnCodeMatch').addEventListener('click', () => {
+        showPairingSubstate('substate-2d');
+      });
+
+      document.getElementById('btnCodeReject').addEventListener('click', () => {
+        showPairingSubstate('substate-2e');
+      });
+
+      document.getElementById('btnCopyCommand').addEventListener('click', (e) => {
+        navigator.clipboard?.writeText('approve 48291048');
+        e.target.textContent = 'Copied';
+        setTimeout(() => { e.target.textContent = 'Copy'; }, 1600);
+      });
+
+      document.getElementById('btnSimulateApproval').addEventListener('click', () => {
+        showScreen('screen-standby');
+      });
+
+      document.getElementById('btnRetryPairing').addEventListener('click', () => {
+        showPairingSubstate('substate-2a');
+      });
+
+      // Accidental Call Prevention & Mutual Consent Flows
+      let outgoingCallTimer = null;
+      function startOutgoingCall() {
+        if (!peerOnline) return;
+        showScreen('screen-outgoing-call');
+        if (outgoingCallTimer) clearTimeout(outgoingCallTimer);
+        outgoingCallTimer = setTimeout(() => {
+          if (activeScreenId === 'screen-outgoing-call') {
+            showScreen('screen-incall');
+          }
+        }, 2200);
+      }
+
+      if (btnStartCallStandby) {
+        btnStartCallStandby.addEventListener('click', startOutgoingCall);
+      }
+
+      // Standby avatar click initiates call ONLY when peer is online
+      standbyPeerAvatar.addEventListener('click', () => {
+        if (peerOnline) {
+          startOutgoingCall();
+        }
+      });
+
+      // Outgoing Call Cancel
+      const btnCancelOutgoingCall = document.getElementById('btnCancelOutgoingCall');
+      if (btnCancelOutgoingCall) {
+        btnCancelOutgoingCall.addEventListener('click', () => {
+          if (outgoingCallTimer) clearTimeout(outgoingCallTimer);
+          showScreen('screen-standby');
+        });
+      }
+
+      // Incoming Call Accept / Decline
+      const btnAcceptIncoming = document.getElementById('btnAcceptIncoming');
+      const btnDeclineIncoming = document.getElementById('btnDeclineIncoming');
+      if (btnAcceptIncoming) {
+        btnAcceptIncoming.addEventListener('click', () => {
+          showScreen('screen-incall');
+        });
+      }
+      if (btnDeclineIncoming) {
+        btnDeclineIncoming.addEventListener('click', () => {
+          showScreen('screen-standby');
+        });
+      }
+
+      // 5 Floating In-Call Buttons Logic
+      const btnToggleMic = document.getElementById('btnToggleMic');
+      const iconMicOn = document.getElementById('iconMicOn');
+      const iconMicOff = document.getElementById('iconMicOff');
+      btnToggleMic.addEventListener('click', (e) => {
+        e.stopPropagation();
+        micMuted = !micMuted;
+        btnToggleMic.classList.toggle('active-off', micMuted);
+        iconMicOn.style.display = micMuted ? 'none' : 'block';
+        iconMicOff.style.display = micMuted ? 'block' : 'none';
+        resetAutoHide();
+      });
+
+      const btnToggleCam = document.getElementById('btnToggleCam');
+      const iconCamOn = document.getElementById('iconCamOn');
+      const iconCamOff = document.getElementById('iconCamOff');
+      btnToggleCam.addEventListener('click', (e) => {
+        e.stopPropagation();
+        camOff = !camOff;
+        btnToggleCam.classList.toggle('active-off', camOff);
+        iconCamOn.style.display = camOff ? 'none' : 'block';
+        iconCamOff.style.display = camOff ? 'block' : 'none';
+        document.getElementById('localVideoPreview').style.opacity = camOff ? '0.15' : '1';
+        resetAutoHide();
+      });
+
+      const btnToggleScreenShare = document.getElementById('btnToggleScreenShare');
+      btnToggleScreenShare.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isScreenSharing = !isScreenSharing;
+        btnToggleScreenShare.classList.toggle('active-screen-share', isScreenSharing);
+        resetAutoHide();
+      });
+
+      const btnFlipCam = document.getElementById('btnFlipCam');
+      btnFlipCam.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btnFlipCam.style.transform = 'scale(1.15) rotate(180deg)';
+        setTimeout(() => { btnFlipCam.style.transform = ''; }, 300);
+        resetAutoHide();
+      });
+
+      document.getElementById('btnEndCall').addEventListener('click', (e) => {
+        e.stopPropagation();
+        showScreen('screen-call-ended');
+      });
+
+      document.getElementById('btnReturnStandby').addEventListener('click', () => {
+        showScreen('screen-standby');
+      });
+
+      // Settings Modal Open / Close (Context-Aware)
+      const btnOpenSettings = document.getElementById('btnOpenSettings');
+      const btnCloseSettings = document.getElementById('btnCloseSettings');
+      function toggleSettings(open) {
+        settingsModal.classList.toggle('open', open);
+        if (open) {
+          const inCallSection = document.getElementById('settingsInCallSection');
+          const standbySection = document.getElementById('settingsStandbySection');
+          if (activeScreenId === 'screen-incall') {
+            inCallSection.style.display = 'flex';
+            standbySection.style.display = 'none';
+          } else {
+            inCallSection.style.display = 'none';
+            standbySection.style.display = 'flex';
+          }
+        }
+      }
+      btnOpenSettings.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleSettings(true);
+      });
+      btnCloseSettings.addEventListener('click', () => toggleSettings(false));
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) toggleSettings(false);
+      });
+
+      // ======================================================================
+      // AUDIO DEVICE ROUTING & CALL-SCOPED PROXIMITY (ui.md SECTIONS 1.9 & 6.5)
+      // ======================================================================
+      let currentAudioDevice = 'SPEAKER'; // 'SPEAKER' | 'EARPIECE' | 'BLUETOOTH'
+      let isBluetoothAvailable = false;
+      let isProximityActive = false;
+
+      const btnAudioSpeaker = document.getElementById('btnAudioSpeaker');
+      const btnAudioEarpiece = document.getElementById('btnAudioEarpiece');
+      const btnAudioBluetooth = document.getElementById('btnAudioBluetooth');
+      const proximityBlackoutOverlay = document.getElementById('proximityBlackoutOverlay');
+      const toggleBluetooth = document.getElementById('toggleBluetooth');
+      const toggleProximity = document.getElementById('toggleProximity');
+      const btStateLabel = document.getElementById('btStateLabel');
+
+      function updateAudioRoutingUI() {
+        // Update settings modal 3-way toggle (Speaker / Earpiece / Bluetooth)
+        const routeBtns = [
+          { btn: btnAudioSpeaker, dev: 'SPEAKER' },
+          { btn: btnAudioEarpiece, dev: 'EARPIECE' },
+          { btn: btnAudioBluetooth, dev: 'BLUETOOTH' }
+        ];
+        routeBtns.forEach(({ btn, dev }) => {
+          if (!btn) return;
+          const isActive = currentAudioDevice === dev;
+          btn.style.background = isActive ? '#18181B' : 'transparent';
+          btn.style.color = isActive ? '#FFFFFF' : 'var(--text-secondary)';
+          btn.style.borderColor = isActive ? '#18181B' : 'var(--border-subtle)';
+        });
+
+        // Bluetooth button availability in settings
+        if (btnAudioBluetooth) {
+          btnAudioBluetooth.disabled = !isBluetoothAvailable;
+          btnAudioBluetooth.style.opacity = isBluetoothAvailable ? '1' : '0.45';
+          btnAudioBluetooth.title = isBluetoothAvailable ? 'Route audio to Bluetooth' : 'Bluetooth not connected (toggle in studio panel)';
+        }
+      }
+
+      function setAudioDevice(device) {
+        if (device === 'BLUETOOTH' && !isBluetoothAvailable) return;
+        currentAudioDevice = device;
+        updateAudioRoutingUI();
+      }
+
+      if (btnAudioSpeaker) btnAudioSpeaker.addEventListener('click', () => setAudioDevice('SPEAKER'));
+      if (btnAudioEarpiece) btnAudioEarpiece.addEventListener('click', () => setAudioDevice('EARPIECE'));
+      if (btnAudioBluetooth) btnAudioBluetooth.addEventListener('click', () => setAudioDevice('BLUETOOTH'));
+
+      // Call-Scoped Proximity Sensor (ui.md Invariant 9 & Section 8.1572)
+      function setProximitySensor(active) {
+        isProximityActive = active;
+        if (toggleProximity) toggleProximity.checked = active;
+
+        if (activeScreenId === 'screen-incall' && active) {
+          if (proximityBlackoutOverlay) proximityBlackoutOverlay.classList.add('active');
+          setAudioDevice('EARPIECE');
+        } else {
+          if (proximityBlackoutOverlay) proximityBlackoutOverlay.classList.remove('active');
+          if (currentAudioDevice === 'EARPIECE') {
+            setAudioDevice('SPEAKER');
+          }
+        }
+      }
+
+      if (toggleProximity) {
+        toggleProximity.addEventListener('change', (e) => {
+          if (activeScreenId !== 'screen-incall' && e.target.checked) {
+            alert("Proximity sensor is call-scoped. Enter Screen 6 (Active Video Call) to test.");
+            e.target.checked = false;
+            return;
+          }
+          setProximitySensor(e.target.checked);
+        });
+      }
+
+      if (toggleBluetooth) {
+        toggleBluetooth.addEventListener('change', (e) => {
+          isBluetoothAvailable = e.target.checked;
+          if (btStateLabel) btStateLabel.textContent = isBluetoothAvailable ? "Connected (🎧 Headset)" : "Disconnected";
+          if (!isBluetoothAvailable && currentAudioDevice === 'BLUETOOTH') {
+            setAudioDevice('SPEAKER');
+          } else {
+            updateAudioRoutingUI();
+          }
+        });
+      }
+
+      // Settings address input updates button state on 2A
+      const inputServerUrl = document.getElementById('inputServerUrl');
+      const btnStartPairing = document.getElementById('btnStartPairing');
+      function checkPairingAddress() {
+        const val = inputServerUrl.value.trim();
+        btnStartPairing.disabled = val.length === 0;
+        document.getElementById('pairingSubtext').textContent = val.length === 0 
+          ? "Configure pairing address in Settings (⚙)" 
+          : "Tap to connect to pairing room.";
+      }
+      inputServerUrl.addEventListener('input', checkPairingAddress);
+
+      document.getElementById('btnSaveServer').addEventListener('click', (e) => {
+        e.target.textContent = 'Saved';
+        checkPairingAddress();
+        setTimeout(() => {
+          e.target.textContent = 'Save & Reconnect';
+          toggleSettings(false);
+          showScreen('screen-connecting-boot');
+          setTimeout(() => showScreen('screen-standby'), 1000);
+        }, 600);
+      });
+
+      document.getElementById('btnResetPairing').addEventListener('click', () => {
+        if (confirm("Reset pairing?")) {
+          toggleSettings(false);
+          showPairingSubstate('substate-2a');
+        }
+      });
+
+      // STUDIO PANEL CONTROLS
+      document.querySelectorAll('.btn-state-jump').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = btn.getAttribute('data-target');
+          if (!target) return;
+          if (target.startsWith('substate')) {
+            showPairingSubstate(target);
+          } else {
+            showScreen(target);
+          }
+        });
+      });
+
+      document.getElementById('btnTriggerSettingsSheet').addEventListener('click', () => {
+        toggleSettings(true);
+      });
+
+      // Peer Presence Toggle
+      const togglePeerPresence = document.getElementById('togglePeerPresence');
+      togglePeerPresence.addEventListener('change', (e) => {
+        peerOnline = e.target.checked;
+        updateStatusDots();
+      });
+
+      // Server State Cycler
+      const btnCycleServerState = document.getElementById('btnCycleServerState');
+      const serverStateLabel = document.getElementById('serverStateLabel');
+      btnCycleServerState.addEventListener('click', () => {
+        if (svrState === 'connected') {
+          svrState = 'connecting';
+          serverStateLabel.textContent = "Connecting (Amber)";
+        } else if (svrState === 'connecting') {
+          svrState = 'disconnected';
+          serverStateLabel.textContent = "Disconnected (Red)";
+        } else {
+          svrState = 'connected';
+          serverStateLabel.textContent = "Connected (Green)";
+        }
+        updateStatusDots();
+      });
+
+      // Peer P2P Direct Media Drop (ICE Recovery): Dims video/avatar + shows 1 rotating circle + turns PEER dot amber
+      const toggleNetworkDrop = document.getElementById('toggleNetworkDrop');
+      toggleNetworkDrop.addEventListener('change', (e) => {
+        isNetworkDropping = e.target.checked;
+        networkDropOverlay.classList.toggle('visible', isNetworkDropping);
+        updateStatusDots();
+      });
+
+      // Video Paused Toggle (Pure "U" Avatar)
+      const toggleVideoPaused = document.getElementById('toggleVideoPaused');
+      toggleVideoPaused.addEventListener('change', (e) => {
+        remotePausedAvatarView.classList.toggle('visible', e.target.checked);
+      });
+
+      // Developer Diagnostics HUD (Telemetry Overlay)
+      const diagnosticsOverlay = document.getElementById('diagnosticsOverlay');
+      const toggleDiagnosticsHUD = document.getElementById('toggleDiagnosticsHUD');
+      const btnOpenDiagnostics = document.getElementById('btnOpenDiagnostics');
+      const btnCloseDiagnostics = document.getElementById('btnCloseDiagnostics');
+      const btnDismissDiagnostics = document.getElementById('btnDismissDiagnostics');
+      const btnCopyDiagnostics = document.getElementById('btnCopyDiagnostics');
+
+      function toggleDiagnostics(show) {
+        if (diagnosticsOverlay) {
+          diagnosticsOverlay.classList.toggle('visible', show);
+        }
+        if (toggleDiagnosticsHUD) {
+          toggleDiagnosticsHUD.checked = !!show;
+        }
+      }
+
+      if (btnOpenDiagnostics) {
+        btnOpenDiagnostics.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleDiagnostics(true);
+        });
+      }
+      if (btnCloseDiagnostics) {
+        btnCloseDiagnostics.addEventListener('click', () => toggleDiagnostics(false));
+      }
+      if (btnDismissDiagnostics) {
+        btnDismissDiagnostics.addEventListener('click', () => toggleDiagnostics(false));
+      }
+      if (toggleDiagnosticsHUD) {
+        toggleDiagnosticsHUD.addEventListener('change', (e) => toggleDiagnostics(e.target.checked));
+      }
+
+      if (btnCopyDiagnostics) {
+        btnCopyDiagnostics.addEventListener('click', (e) => {
+          const snapshot = [
+            'Direct P2P WebRTC Telemetry Snapshot',
+            '------------------------------------',
+            'Connection Path : DIRECT P2P (Host-to-Host)',
+            'Round-Trip Time : 24 ms',
+            'Video Codec     : H.265 / HEVC Hardware',
+            'Resolution      : 1920x1080 @ 60fps',
+            'Bitrate (Tx/Rx) : 3.42 Mbps / 3.58 Mbps',
+            'Packet Loss     : 0.0% (0 packets)',
+            'Audio Stream    : Opus 48kHz Stereo (E2EE)'
+          ].join('\n');
+          navigator.clipboard?.writeText(snapshot);
+          const orig = e.target.textContent;
+          e.target.textContent = 'Copied!';
+          setTimeout(() => { e.target.textContent = orig; }, 1400);
+        });
+      }
+
+      // Fullscreen View Toggle
+      const toggleFullscreenMobile = document.getElementById('toggleFullscreenMobile');
+      toggleFullscreenMobile.addEventListener('change', (e) => {
+        document.body.classList.toggle('native-mobile-view', e.target.checked);
+      });
+
+      // ======================================================================
+      // ADVANCED PICTURE-IN-PICTURE (4 CORNERS, 80% STASH, SWAP FEEDS)
+      // ======================================================================
+      const localPreview = document.getElementById('localVideoPreview');
+      const remoteVideoFeed = document.getElementById('remoteVideoFeed');
+
+      let pipCurrentX = 260;
+      let pipCurrentY = 96;
+      let isPipDragging = false;
+      let pipDragStartX = 0;
+      let pipDragStartY = 0;
+      let pipInitialX = 260;
+      let pipInitialY = 96;
+      let pipHasMoved = false;
+      let isStashed = false;
+      let stashedSide = null; // 'left' | 'right'
+      let currentCorner = 'TR'; // 'TL' | 'TR' | 'BL' | 'BR'
+      let feedsSwapped = false;
+
+      function setPipPosition(x, y, animate = true) {
+        pipCurrentX = x;
+        pipCurrentY = y;
+        localPreview.style.transition = animate 
+          ? 'transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease'
+          : 'none';
+        localPreview.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+
+      function getPipBounds() {
+        const container = document.getElementById('screen-incall');
+        const rect = container.getBoundingClientRect();
+        const pipW = 94;
+        const pipH = 148;
+        const marginX = 18;
+        // Dynamic insets: when controls are hidden, use bottom-most and top-most space
+        const topMargin = overlaysVisible ? 96 : 44;
+        const bottomMargin = overlaysVisible 
+          ? (rect.height - pipH - 104) // safely above 5 buttons
+          : (rect.height - pipH - 24);  // bottom-most possible with padding
+        const rightMargin = rect.width - pipW - marginX;
+
+        return {
+          width: rect.width,
+          height: rect.height,
+          pipW,
+          pipH,
+          topMargin,
+          bottomMargin,
+          corners: {
+            'TL': { x: marginX, y: topMargin },
+            'TR': { x: rightMargin, y: topMargin },
+            'BL': { x: marginX, y: bottomMargin },
+            'BR': { x: rightMargin, y: bottomMargin }
+          },
+          stashLeftX: -(pipW * 0.8), // ~75px hidden off-screen to left (20% peek)
+          stashRightX: rect.width - (pipW * 0.2) // ~75px hidden off-screen to right (20% peek)
+        };
+      }
+
+      function snapToCorner(cornerKey, animate = true) {
+        const b = getPipBounds();
+        const target = b.corners[cornerKey] || b.corners['TR'];
+        currentCorner = cornerKey;
+        isStashed = false;
+        stashedSide = null;
+        localPreview.classList.remove('stashed-left', 'stashed-right');
+        setPipPosition(target.x, target.y, animate);
+      }
+
+      function stashSideways(side, animate = true) {
+        const b = getPipBounds();
+        isStashed = true;
+        stashedSide = side;
+        localPreview.classList.toggle('stashed-left', side === 'left');
+        localPreview.classList.toggle('stashed-right', side === 'right');
+        const targetX = side === 'left' ? b.stashLeftX : b.stashRightX;
+        const targetY = Math.max(b.topMargin, Math.min(b.bottomMargin, pipCurrentY));
+        setPipPosition(targetX, targetY, animate);
+      }
+
+      function toggleFeedSwap() {
+        feedsSwapped = !feedsSwapped;
+        remoteVideoFeed.classList.toggle('swapped-self', feedsSwapped);
+        localPreview.classList.toggle('swapped-peer', feedsSwapped);
+        
+        const swapToggle = document.getElementById('toggleSwapFeeds');
+        if (swapToggle) swapToggle.checked = feedsSwapped;
+
+        // Tactile scale bounce
+        localPreview.style.transform = `translate3d(${pipCurrentX}px, ${pipCurrentY}px, 0) scale(1.08)`;
+        setTimeout(() => {
+          localPreview.style.transform = `translate3d(${pipCurrentX}px, ${pipCurrentY}px, 0) scale(1)`;
+        }, 180);
+      }
+
+      function startPipDrag(clientX, clientY) {
+        isPipDragging = true;
+        pipHasMoved = false;
+        pipDragStartX = clientX;
+        pipDragStartY = clientY;
+        pipInitialX = pipCurrentX;
+        pipInitialY = pipCurrentY;
+        localPreview.classList.add('is-dragging');
+        localPreview.style.transition = 'none';
+      }
+
+      function movePipDrag(clientX, clientY) {
+        if (!isPipDragging) return;
+        const dx = clientX - pipDragStartX;
+        const dy = clientY - pipDragStartY;
+        if (Math.hypot(dx, dy) > 6) {
+          pipHasMoved = true;
+        }
+        const newX = pipInitialX + dx;
+        const newY = pipInitialY + dy;
+        setPipPosition(newX, newY, false);
+      }
+
+      function endPipDrag() {
+        if (!isPipDragging) return;
+        isPipDragging = false;
+        localPreview.classList.remove('is-dragging');
+
+        if (!pipHasMoved) {
+          // Tap / Click action
+          if (isStashed) {
+            snapToCorner(stashedSide === 'left' ? 'TL' : 'TR', true);
+          } else {
+            toggleFeedSwap();
+          }
+          return;
+        }
+
+        // Drag release: Evaluate stash vs 4 corners
+        const b = getPipBounds();
+        if (pipCurrentX < 12) {
+          stashSideways('left', true);
+          return;
+        }
+        if (pipCurrentX + b.pipW > b.width - 12) {
+          stashSideways('right', true);
+          return;
+        }
+
+        // Snap to closest corner
+        let bestCorner = 'TR';
+        let minDistance = Infinity;
+        Object.keys(b.corners).forEach(key => {
+          const c = b.corners[key];
+          const dist = Math.hypot(c.x - pipCurrentX, c.y - pipCurrentY);
+          if (dist < minDistance) {
+            minDistance = dist;
+            bestCorner = key;
+          }
+        });
+        snapToCorner(bestCorner, true);
+      }
+
+      // Pointer / Touch Listeners
+      localPreview.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        startPipDrag(e.clientX, e.clientY);
+      });
+      window.addEventListener('mousemove', (e) => {
+        movePipDrag(e.clientX, e.clientY);
+      });
+      window.addEventListener('mouseup', () => {
+        endPipDrag();
+      });
+
+      localPreview.addEventListener('touchstart', (e) => {
+        e.stopPropagation();
+        if (e.touches.length > 0) {
+          startPipDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: false });
+      window.addEventListener('touchmove', (e) => {
+        if (isPipDragging && e.touches.length > 0) {
+          movePipDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+      window.addEventListener('touchend', () => {
+        endPipDrag();
+      });
+
+      // Studio Panel PiP Controls
+      document.getElementById('toggleSwapFeeds').addEventListener('change', () => {
+        toggleFeedSwap();
+      });
+      document.getElementById('btnPipTL').addEventListener('click', () => snapToCorner('TL', true));
+      document.getElementById('btnPipTR').addEventListener('click', () => snapToCorner('TR', true));
+      document.getElementById('btnPipBL').addEventListener('click', () => snapToCorner('BL', true));
+      document.getElementById('btnPipBR').addEventListener('click', () => snapToCorner('BR', true));
+      document.getElementById('btnPipStash').addEventListener('click', () => {
+        if (isStashed) {
+          snapToCorner('TR', true);
+        } else {
+          stashSideways('right', true);
+        }
+      });
+
+      // Initialize PiP position to Top-Right
+      setTimeout(() => {
+        snapToCorner('TR', false);
+      }, 50);
+
+      // Dynamic Clock update
+      function updateClock() {
+        const now = new Date();
+        const hrs = String(now.getHours()).padStart(2, '0');
+        const mins = String(now.getMinutes()).padStart(2, '0');
+        document.getElementById('statusBarClock').textContent = `${hrs}:${mins}`;
+      }
+      setInterval(updateClock, 30000);
+      updateClock();
+
+      const btnBootSettings = document.getElementById('btnBootSettings');
+      if (btnBootSettings) {
+        btnBootSettings.addEventListener('click', () => toggleSettings(true));
+      }
+
+      // Initial View Setup
+      showScreen('screen-standby');
+      updateStatusDots();
+      checkPairingAddress();
+      updateAudioRoutingUI();
+
+    })();
+  </script>
+</body>
+</html>

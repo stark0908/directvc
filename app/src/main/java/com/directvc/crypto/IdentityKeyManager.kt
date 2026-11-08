@@ -131,6 +131,15 @@ class AndroidKeystoreIdentitySigner(
         verifyHardwareSecurity(kp.private)
     }
 
+    private val isUnitTestEnvironment: Boolean
+        get() {
+            val fp = Build.FINGERPRINT ?: ""
+            return fp.contains("robolectric", ignoreCase = true) ||
+                   fp.isEmpty() ||
+                   fp == Build.UNKNOWN ||
+                   Build.HARDWARE.isNullOrEmpty()
+        }
+
     private fun verifyHardwareSecurity(privateKey: PrivateKey) {
         try {
             val keyFactory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
@@ -148,8 +157,13 @@ class AndroidKeystoreIdentitySigner(
             }
         } catch (se: SecurityException) {
             throw se
-        } catch (_: Throwable) {
-            // KeyInfo not available in JVM unit test mocks
+        } catch (t: Throwable) {
+            if (isUnitTestEnvironment) {
+                // KeyInfo not available in JVM unit test mocks
+                return
+            }
+            deleteKey()
+            throw SecurityException("Hardware-backed KeyInfo check failed: ${t.message}", t)
         }
     }
 

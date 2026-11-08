@@ -605,3 +605,46 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 3. **Proximity Sensor Ear Detection:** Acquires `PROXIMITY_SCREEN_OFF_WAKE_LOCK`. Raising the phone to the ear turns off the screen and routes audio to `TYPE_BUILTIN_EARPIECE`; pulling away restores the display and Loudspeaker.
 4. **Dynamic AudioDeviceCallback:** Registers `AudioDeviceCallback`. When Bluetooth earbuds disconnect, audio instantly switches to `TYPE_BUILTIN_SPEAKER` (preventing inaudible 30 dB drops).
 5. **Always-Accessible Settings Modal:** Adds a discrete Settings Gear (⚙) on the Waiting screen to edit the server URL without unpairing or wiping Keystore identity keys.
+
+---
+
+## 10. State-Driven UI & Developer Diagnostics Architecture (ui.md)
+
+### 10.1 Deterministic Unidirectional Data Flow (UiState)
+* **Elimination of Scattered Mutations:** No network listener, WebRTC callback, or background thread directly mutates view visibilities or text. Every application event maps to a `UiState` sealed class transition.
+* **Single Pure Renderer:** `MainActivity.render(state)` deterministically renders all 18 states across Permission Gates, 3-step Pairing Setup, Server Connection, Standby, In-App Invitations, Active Call, Call Ended, and Error screens.
+* **Un-blockable Controls:** During recovery (`UiState.InCall(isReconnecting = true)`), in-call controls (specifically End Call) remain 100% responsive.
+
+### 10.2 Explicit Mutual Call Consent (No Auto-Connect)
+* **Privacy & Consent Invariant:** When both devices are online, camera and microphone hardware are never opened automatically. The app enters a calm Standby state displaying `[ Start Call ]`.
+* **In-App Call Invitations:** Initiating a call sends `call_request`, transitioning to `UiState.OutgoingCall` with a 45-second timeout. The callee receives `UiState.IncomingCall` with `[ Accept ]` and `[ Decline ]`.
+* **Glare Auto-Accept:** If both peers tap `[ Start Call ]` simultaneously, mutual intent is recognized in 0 RTT, auto-accepting immediately without collision.
+
+### 10.3 Non-Disruptive Developer Diagnostics Overlay
+* **Zero Lifecycle Disruption:** Operates as an in-activity overlay (`diagnostics_container`). Opening, closing, copying, or sharing telemetry never triggers Activity lifecycle pauses, never stops camera capture, and never interrupts active WebRTC streams.
+* **The 16-Metric Specification:** Single 1-second `CallDiagnosticsCollector` monitors:
+  1. Path & Connection (DIRECT P2P vs TURN RELAY via `selectedCandidatePairId`, RTT latency ms, ICE state).
+  2. Network Quality (Tx/Rx Mbps throughput, Video/Audio packet loss %, jitter ms).
+  3. Video Pipeline (Active codec, hardware encoder name `c2.qti.hevc.encoder`, outgoing/incoming resolution & FPS, dropped frames).
+  4. Thermals & Memory (PowerManager thermal headroom, PSS RAM MB).
+  5. Recovery Events (ICE restarts, Watchdog triggers).
+* **Copy & Share:** Instant plain-text clipboard copy and secure `FileProvider` export. Zero private keys, IPs, or candidate strings are exposed.
+
+### 10.4 Ambient Reachability Micro-Dots
+* **Minimalist Dual-Dot Indicator:** In the top-left corner, a subtle translucent dock displays two 8dp micro-dots (`●  ●`):
+  * Left Dot: Server WebSocket connection (🟢 Green / 🔴 Red).
+  * Right Dot: Peer online presence (🟢 Green / 🔴 Red).
+* **Zero Jargon:** Technical labels (`SVR`, `PEER`) are omitted from the UI to preserve complete visual camouflage as a clean "Reminder" app.
+
+### 10.5 Upgraded Settings Dialog (Zero-Pairing-Trap)
+* Accessible via top-right Settings Gear (⚙) on Waiting and Error screens.
+* Displays paired status badge and peer fingerprint, server WebSocket URL editor (allowing immediate Azure VM switching without unpairing), Developer Diagnostics launcher, and a biometric/PIN-secured "Reset & Pair Again" button.
+
+### 10.6 7-Level Back-Gesture Hierarchy
+* Priority 1: Close Developer Diagnostics Overlay.
+* Priority 2: Dismiss Settings Dialog.
+* Priority 3: Active Call $\rightarrow$ Enter Picture-in-Picture (PiP).
+* Priority 4: Outgoing Call Ringing $\rightarrow$ Cancel Call.
+* Priority 5: Incoming Call Ringing $\rightarrow$ Decline Call.
+* Priority 6: Pairing Steps in Progress $\rightarrow$ Return to Step 1.
+* Priority 7: Standby, Permissions, or Idle $\rightarrow$ Minimize to Home (`moveTaskToBack`).

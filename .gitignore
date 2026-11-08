@@ -42,3 +42,9 @@ pending.json
 .DS_Store
 *.swp
 *~
+
+# Operational Runbooks & Private Deployments (Agent Rule 12)
+PAIRING.md
+suggestions.md
+vm.md
+

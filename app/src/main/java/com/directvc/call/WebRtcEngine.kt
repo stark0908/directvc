@@ -49,6 +49,7 @@ interface WebRtcEventListener {
     fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String)
     fun onCipherNegotiationRejected(reason: String)
     fun onRemoteVideoTrack(track: VideoTrack) {}
+    fun onDataChannel(dc: DataChannel) {}
 }
 
 interface IWebRtcEngine {
@@ -79,6 +80,7 @@ interface IWebRtcEngine {
     fun stopScreenShare()
     fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)? = null) {}
     fun pollWatchdogMetrics(onSample: (audioPackets: Long, videoPackets: Long, framesDecoded: Long, bweKbps: Int) -> Unit) {}
+    fun pollStatsReport(callback: (org.webrtc.RTCStatsReport) -> Unit) {}
     fun reinitializeDecoder(): Boolean = false
     fun close()
 }
@@ -242,10 +244,8 @@ class WebRtcEngine(
                 com.directvc.log.DeviceLog.logIceConnection(state.name)
                 when (state) {
                     PeerConnection.IceConnectionState.CONNECTED -> {
-                        // Section 1.1 & 7.3: Disconnect-on-Connect
+                        // Section 1.1 & 7.3: ICE established; full media activation awaits PeerConnectionState.CONNECTED (DTLS completion)
                         isDisconnectedFromDaemon = true
-                        handler.post { listener.onP2PMediaConnected() }
-                        verifyNegotiatedCiphers()
                     }
                     PeerConnection.IceConnectionState.DISCONNECTED -> {
                         // Grace period of 1 second before triggering restart (Section 2.2)
@@ -266,12 +266,14 @@ class WebRtcEngine(
                 com.directvc.log.DeviceLog.logPeerConnection(newState.name)
                 if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
                     isDisconnectedFromDaemon = true
+                    verifyNegotiatedCiphers()
                     handler.post { listener.onP2PMediaConnected() }
                 }
             }
 
             override fun onDataChannel(dc: DataChannel) {
                 dataChannel = dc
+                listener.onDataChannel(dc)
             }
 
             override fun onSignalingChange(state: PeerConnection.SignalingState) {}
@@ -322,7 +324,7 @@ class WebRtcEngine(
 
         audioSource = f.createAudioSource(audioConstraints)
         val audioTrack = f.createAudioTrack("directvc_audio", audioSource)
-        audioTrack.setEnabled(true)
+        audioTrack.setEnabled(false) // Section 3.3: Disabled until DTLS/SRTP cipher is verified
         localAudioTrack = audioTrack
         pc.addTrack(audioTrack, listOf("directvc_stream"))
 
@@ -331,7 +333,7 @@ class WebRtcEngine(
             // Video setup: Camera feed (1080p at 24-30 fps, Section 4.3)
             videoSource = f.createVideoSource(false)
             val videoTrack = f.createVideoTrack("directvc_video", videoSource)
-            videoTrack.setEnabled(true)
+            videoTrack.setEnabled(false) // Section 3.3: Disabled until DTLS/SRTP cipher is verified
             localVideoTrack = videoTrack
             localSink?.let { videoTrack.addSink(it) }
             pc.addTrack(videoTrack, listOf("directvc_stream"))
@@ -437,6 +439,12 @@ class WebRtcEngine(
         }
     }
 
+    override fun pollStatsReport(callback: (org.webrtc.RTCStatsReport) -> Unit) {
+        peerConnection?.getStats { report ->
+            callback(report)
+        }
+    }
+
     override fun pollWatchdogMetrics(onSample: (audioPackets: Long, videoPackets: Long, framesDecoded: Long, bweKbps: Int) -> Unit) {
         peerConnection?.getStats { report ->
             var audioPackets = 0L
@@ -537,8 +545,18 @@ class WebRtcEngine(
                     sender.parameters = params
                 }
             }
-        } catch (_: Throwable) {
-            stopScreenShare()
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngineScreenShare", t.javaClass.simpleName)
+            try {
+                screenCapturer?.stopCapture()
+                screenCapturer?.dispose()
+            } catch (_: Throwable) {}
+            screenCapturer = null
+            isScreenSharing = false
+            if (isVideoDesired) {
+                startCameraCapture()
+            }
+            throw t
         }
     }
 
@@ -647,15 +665,20 @@ class WebRtcEngine(
         peerConnection?.addIceCandidate(candidate)
     }
 
+    private var isAudioDesired: Boolean = true
+    private var isVideoDesired: Boolean = true
+
     override fun setAudioEnabled(enabled: Boolean) {
+        isAudioDesired = enabled
         localAudioTrack?.setEnabled(enabled)
     }
 
     override fun setVideoEnabled(enabled: Boolean) {
+        isVideoDesired = enabled
         localVideoTrack?.setEnabled(enabled)
-        if (enabled) {
+        if (enabled && !isScreenSharing) {
             startCameraCapture()
-        } else {
+        } else if (!enabled) {
             // Section 6.2: Halt camera capture while muted to draw zero power
             stopCameraCapture()
         }
@@ -683,11 +706,15 @@ class WebRtcEngine(
             when (validation) {
                 is com.directvc.security.CipherValidationResult.Allowed -> {
                     com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
+                    localAudioTrack?.setEnabled(!isClosed && isAudioDesired)
+                    localVideoTrack?.setEnabled(!isClosed && isVideoDesired)
                     handler.post {
                         listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
                     }
                 }
                 is com.directvc.security.CipherValidationResult.Rejected -> {
+                    localAudioTrack?.setEnabled(false)
+                    localVideoTrack?.setEnabled(false)
                     com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
                     com.directvc.log.DeviceLog.logSecurityRejected(validation.reason)
                     handler.post {

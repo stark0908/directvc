@@ -33,6 +33,7 @@ class CallService : Service() {
         var activeEngine: IWebRtcEngine? = null
         var activeSessionRouter: Any? = null
         var activeSignalingClient: Any? = null
+        var onSharingUpdatedListener: ((Boolean) -> Unit)? = null
     }
 
     private val binder = CallServiceBinder()
@@ -65,6 +66,7 @@ class CallService : Service() {
             ACTION_UPDATE_SHARING -> {
                 isScreenSharingActive = intent.getBooleanExtra(EXTRA_SHARING_ACTIVE, false)
                 startForegroundWithPermissions()
+                onSharingUpdatedListener?.invoke(isScreenSharingActive)
             }
         }
         return START_NOT_STICKY

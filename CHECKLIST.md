@@ -372,6 +372,20 @@ Section 7.3 is the exact specification.
 
 ### Phase 15.4: Human-Centric Rendezvous & Telecom Integration
 - [x] Eliminate 10-minute timeout in `CallStateMachine.kt` (retain infinite calm waiting for Peer B)
-- [ ] Implement proximity sensor ear detection (`PROXIMITY_SCREEN_OFF_WAKE_LOCK` with earpiece/speaker routing)
+- [x] Implement proximity sensor ear detection (`PROXIMITY_SCREEN_OFF_WAKE_LOCK` with earpiece/speaker routing)
 - [x] Add always-accessible Server URL Settings modal (gear icon on Waiting screen without unpairing or wiping keys)
 - [ ] Implement self-managed `ConnectionService` (`TelecomManager`) for GSM call hold/unhold coordination
+
+## Phase 16: State-Driven UI & Developer Diagnostics (ui.md)
+
+- [x] Implement exhaustive 18-state `UiState` sealed class hierarchy ([UiState.kt](app/src/main/java/com/directvc/ui/UiState.kt))
+- [x] Implement single pure `render(state)` function in `MainActivity.kt` eliminating scattered view mutations
+- [x] Implement explicit mutual call invitations (`call_request`, `call_accepted`, `call_declined`, `call_cancelled`) with 45s ringing timeout
+- [x] Implement 0-RTT glare auto-accept when both peers initiate calls simultaneously
+- [x] Implement 16-metric Developer Diagnostics overlay with `CallDiagnosticsCollector.kt`
+- [x] Implement non-disruptive clipboard copy and `FileProvider` diagnostics sharing
+- [x] Implement ambient reachability micro-dots without technical text labels for complete camouflage
+- [x] Implement upgraded Settings dialog with peer fingerprint badge, server URL editor, and biometric "Reset & Pair Again"
+- [x] Implement 7-level Back navigation hierarchy prioritizing overlays and PiP over activity destruction
+- [ ] Complete real-device verification of explicit call invitations between two phones `(device)`
+- [ ] Complete real-device verification of live Developer Diagnostics telemetry during a 1080p call `(device)`

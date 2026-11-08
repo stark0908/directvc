@@ -10,6 +10,9 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+
+import com.directvc.ui.UiState.AudioDevice
 
 interface AudioFocusListener {
     fun onAudioFocusLost()
@@ -22,8 +25,13 @@ class AudioRouter(
 ) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private var proximityWakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var isDeviceCallbackRegistered = false
+
+    var currentRoute: AudioDevice = AudioDevice.SPEAKER
+        private set
 
     private val audioDeviceCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         object : AudioDeviceCallback() {
@@ -46,6 +54,39 @@ class AudioRouter(
             AudioManager.AUDIOFOCUS_GAIN -> {
                 listener.onAudioFocusGained()
             }
+        }
+    }
+
+    /**
+     * Section 6.5: Call-Scoped Proximity Sensor.
+     * Active ONLY during active calls to prevent cheek touches.
+     */
+    fun startProximitySensor() {
+        try {
+            if (proximityWakeLock == null && powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                proximityWakeLock = powerManager.newWakeLock(
+                    PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
+                    "directvc:proximity_lock"
+                )
+            }
+            if (proximityWakeLock?.isHeld == false) {
+                proximityWakeLock?.acquire()
+            }
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("ProximitySensor", t.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Released immediately when leaving InCall state.
+     */
+    fun stopProximitySensor() {
+        try {
+            if (proximityWakeLock?.isHeld == true) {
+                proximityWakeLock?.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+            }
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("ProximitySensor", t.javaClass.simpleName)
         }
     }
 
@@ -83,6 +124,7 @@ class AudioRouter(
     }
 
     fun abandonAudioFocus() {
+        stopProximitySensor()
         if (isDeviceCallbackRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioDeviceCallback != null) {
             try {
                 audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
@@ -98,6 +140,68 @@ class AudioRouter(
             audioManager.abandonAudioFocus(afChangeListener)
         }
         audioManager.mode = AudioManager.MODE_NORMAL
+    }
+
+    /**
+     * Cycles through available devices: Speaker -> Earpiece -> Bluetooth (if connected).
+     */
+    fun selectNextAudioDevice(): AudioDevice {
+        val available = getAvailableDevices()
+        val nextIndex = (available.indexOf(currentRoute) + 1) % available.size
+        val target = available[nextIndex]
+        setAudioDevice(target)
+        return target
+    }
+
+    fun setAudioDevice(device: AudioDevice) {
+        currentRoute = device
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val commDevices = audioManager.availableCommunicationDevices
+            val targetInfo = when (device) {
+                AudioDevice.SPEAKER -> commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                AudioDevice.EARPIECE -> commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                AudioDevice.BLUETOOTH -> commDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+            }
+            if (targetInfo != null) {
+                audioManager.setCommunicationDevice(targetInfo)
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            when (device) {
+                AudioDevice.SPEAKER -> {
+                    audioManager.isSpeakerphoneOn = true
+                    audioManager.isBluetoothScoOn = false
+                }
+                AudioDevice.EARPIECE -> {
+                    audioManager.isSpeakerphoneOn = false
+                    audioManager.isBluetoothScoOn = false
+                }
+                AudioDevice.BLUETOOTH -> {
+                    audioManager.isSpeakerphoneOn = false
+                    audioManager.isBluetoothScoOn = true
+                }
+            }
+        }
+    }
+
+    fun isBluetoothConnected(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return audioManager.availableCommunicationDevices.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+        }
+        @Suppress("DEPRECATION")
+        return audioManager.isBluetoothScoOn
+    }
+
+    private fun getAvailableDevices(): List<AudioDevice> {
+        val list = mutableListOf(AudioDevice.SPEAKER, AudioDevice.EARPIECE)
+        if (isBluetoothConnected()) {
+            list.add(AudioDevice.BLUETOOTH)
+        }
+        return list
     }
 
     /**
@@ -127,13 +231,20 @@ class AudioRouter(
             val targetDevice = bluetoothDevice ?: wiredDevice ?: speakerDevice
             if (targetDevice != null) {
                 audioManager.setCommunicationDevice(targetDevice)
+                currentRoute = when (targetDevice.type) {
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> AudioDevice.SPEAKER
+                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> AudioDevice.EARPIECE
+                    else -> AudioDevice.BLUETOOTH
+                }
             }
         } else {
             @Suppress("DEPRECATION")
             if (audioManager.isBluetoothScoOn || audioManager.isWiredHeadsetOn) {
                 audioManager.isSpeakerphoneOn = false
+                currentRoute = AudioDevice.BLUETOOTH
             } else {
                 audioManager.isSpeakerphoneOn = true
+                currentRoute = AudioDevice.SPEAKER
             }
         }
     }
@@ -145,8 +256,7 @@ class AudioRouter(
         try {
             val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
             toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 150)
-            // Release after tone completes
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 toneGen.release()
             }, 200)
         } catch (_: Exception) {}

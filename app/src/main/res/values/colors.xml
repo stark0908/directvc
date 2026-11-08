@@ -5,5 +5,20 @@
     <color name="gray_dark">#FF1E1E1E</color>
     <color name="red">#FFFF4444</color>
     <color name="green">#FF44FF44</color>
-    <color name="text_secondary">#88FFFFFF</color>
+    <color name="text_secondary">#FFA1A1AA</color>
+    
+    <!-- DirectVC Design Tokens from directvc_mockup.html -->
+    <color name="bg_canvas">#FFFBFBFA</color>
+    <color name="surface_card">#FFFFFFFF</color>
+    <color name="surface_subtle">#FFF5F4F0</color>
+    <color name="surface_elevated">#FFECEAE4</color>
+    <color name="border_subtle">#FFE8E6E1</color>
+    <color name="border_medium">#FFDCD9D2</color>
+    <color name="text_primary">#FF18181B</color>
+    <color name="text_muted">#FFA1A1AA</color>
+    <color name="accent_green">#FF16A34A</color>
+    <color name="accent_amber">#FFD97706</color>
+    <color name="accent_red">#FFDC2626</color>
+    <color name="dot_green">#FF00E676</color>
+    <color name="dot_red">#FFFF5252</color>
 </resources>

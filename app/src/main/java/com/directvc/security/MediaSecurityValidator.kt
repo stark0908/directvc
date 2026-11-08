@@ -17,12 +17,19 @@ object MediaSecurityValidator {
         return upper == "SRTP_AEAD_AES_256_GCM" || upper == "AEAD_AES_256_GCM"
     }
 
+    private val ALLOWED_DTLS_CIPHERS = setOf(
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "ECDHE_ECDSA_AES_256_GCM_SHA384",
+        "ECDHE_ECDSA_AES256_GCM_SHA384",
+        "ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_ECDSA_AES_256_GCM_SHA384",
+        "TLS_ECDHE_ECDSA_AES256_GCM_SHA384"
+    )
+
     fun isDtlsCipherAllowed(cipher: String?): Boolean {
         if (cipher.isNullOrBlank()) return false
-        val upper = cipher.uppercase().trim()
-        if (upper == "UNKNOWN" || upper == "NULL") return false
-        return (upper.contains("ECDHE_ECDSA") || upper.contains("ECDSA")) &&
-               upper.contains("AES_256_GCM")
+        val normalized = cipher.uppercase().trim().replace('-', '_')
+        return ALLOWED_DTLS_CIPHERS.contains(normalized)
     }
 
     fun validateNegotiatedCiphers(srtpCipher: String?, dtlsCipher: String?): CipherValidationResult {

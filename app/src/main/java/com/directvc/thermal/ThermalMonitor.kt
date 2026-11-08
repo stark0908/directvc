@@ -39,8 +39,11 @@ class ThermalMonitor(
         }
     }
 
+    private var isRunning = false
+
     fun start() {
-        if (isRegistered) return
+        if (isRunning) return
+        isRunning = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
             try {
                 powerManager.addThermalStatusListener(this)
@@ -53,16 +56,17 @@ class ThermalMonitor(
     }
 
     fun stop() {
-        if (!isRegistered) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+        if (!isRunning) return
+        isRunning = false
+        if (isRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
             try {
                 powerManager.removeThermalStatusListener(this)
             } catch (t: Throwable) {
                 com.directvc.log.DeviceLog.logError("ThermalMonitor", t.javaClass.simpleName)
             }
+            isRegistered = false
         }
         handler?.removeCallbacks(pollRunnable)
-        isRegistered = false
         isMitigating = false
     }
 
