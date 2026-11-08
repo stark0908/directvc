@@ -430,7 +430,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun scheduleApprovalCheck() {
         cancelApprovalCheck()
         val runnable = Runnable {
-            if (currentUiState is UiState.Pairing.AwaitingApproval) {
+            if (currentUiState is UiState.Pairing.AwaitingApproval || !storage.isServerApproved()) {
                 signalingClient?.connect()
             }
         }
@@ -1682,7 +1682,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
             when (newState) {
                 CallState.WAITING_FOR_SERVER -> {
-                    setUiState(UiState.ConnectingToServer(0, storage.getServerUrl()))
+                    if (!storage.isServerApproved() && storage.isPairingLocked()) {
+                        if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+                            val codeStr = storage.getPendingApprovalCode() ?: ""
+                            setUiState(UiState.Pairing.AwaitingApproval(codeStr))
+                        }
+                    } else if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+                        setUiState(UiState.ConnectingToServer(0, storage.getServerUrl()))
+                    }
                 }
                 CallState.WAITING_FOR_PEER -> {
                     if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
@@ -1736,7 +1743,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onServerUnreachable(error: String) {
         updatePresenceDots(serverConnected = false, peerOnline = false)
-        if (currentUiState is UiState.Pairing.AwaitingApproval) {
+        if (currentUiState is UiState.Pairing.AwaitingApproval || !storage.isServerApproved()) {
             scheduleApprovalCheck()
             return
         }
@@ -1838,8 +1845,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 return@runOnUiThread
             }
             if (code == 4403) {
-                if (currentUiState is UiState.Pairing.AwaitingApproval) {
-                    val codeStr = (currentUiState as UiState.Pairing.AwaitingApproval).code
+                if (currentUiState is UiState.Pairing.AwaitingApproval || !storage.isServerApproved()) {
+                    val codeStr = (currentUiState as? UiState.Pairing.AwaitingApproval)?.code
+                        ?: storage.getPendingApprovalCode()
+                        ?: ""
+                    if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+                        setUiState(UiState.Pairing.AwaitingApproval(codeStr))
+                    }
                     tvAwaitingApproval.text = "Waiting for terminal approval (directvc approve $codeStr)… Retrying in 4s"
                     scheduleApprovalCheck()
                     return@runOnUiThread
