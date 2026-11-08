@@ -145,6 +145,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private val mainHandler = Handler(Looper.getMainLooper())
     private var statsSummaryRunnable: Runnable? = null
     private var callInvitationTimeoutRunnable: Runnable? = null
+    private var approvalCheckRunnable: Runnable? = null
     private val INVITATION_TIMEOUT_MS = 45_000L
 
     // Managers
@@ -426,6 +427,22 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         controlsAutoHideRunnable = null
     }
 
+    private fun scheduleApprovalCheck() {
+        cancelApprovalCheck()
+        val runnable = Runnable {
+            if (currentUiState is UiState.Pairing.AwaitingApproval) {
+                signalingClient?.connect()
+            }
+        }
+        approvalCheckRunnable = runnable
+        mainHandler.postDelayed(runnable, 4000L)
+    }
+
+    private fun cancelApprovalCheck() {
+        approvalCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        approvalCheckRunnable = null
+    }
+
     private fun toggleInCallControls() {
         if (currentUiState !is UiState.InCall) return
         areInCallControlsVisible = !areInCallControlsVisible
@@ -703,7 +720,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             is UiState.Pairing.AwaitingApproval -> {
                 waitingLayout.visibility = View.VISIBLE
                 btnServerSettings.visibility = View.VISIBLE
-                btnStateAction.visibility = View.GONE
+                btnStateAction.visibility = View.VISIBLE
+                btnStateAction.text = "Check Server Approval"
+                btnStateAction.setOnClickListener {
+                    cancelApprovalCheck()
+                    tvAwaitingApproval.text = "Checking server approval…"
+                    signalingClient?.connect()
+                }
                 pbConnecting.visibility = View.GONE
                 btnStartCall.visibility = View.GONE
                 btnCancelOutgoingCall.visibility = View.GONE
@@ -726,7 +749,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 terminalApprovalCard.visibility = View.VISIBLE
                 tvApprovalCommand.text = "directvc approve ${state.code}"
                 tvAwaitingApproval.visibility = View.VISIBLE
-                tvAwaitingApproval.text = "Awaiting Server Confirmation…"
+                tvAwaitingApproval.text = "Awaiting Server Confirmation (directvc approve)…"
             }
 
             is UiState.Pairing.Failed -> {
@@ -1023,6 +1046,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 // Priority 6: Pairing Steps in Progress -> Return to Step 1
                 if (currentUiState is UiState.Pairing.CompareCode || currentUiState is UiState.Pairing.AwaitingApproval) {
+                    cancelApprovalCheck()
                     setUiState(UiState.Pairing.EnterAddress)
                     return
                 }
@@ -1297,6 +1321,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun showPairingUi() {
+        cancelApprovalCheck()
         setUiState(UiState.Pairing.EnterAddress)
     }
 
@@ -1423,6 +1448,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     fun executeReset() {
+        cancelApprovalCheck()
         com.directvc.log.DeviceLog.reset()
         pairingManager.resetIdentityAndPairing()
         identitySigner.createKeyIfNeeded()
@@ -1453,7 +1479,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             return
         }
 
-        setUiState(UiState.Connecting("Connecting to server…"))
+        if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+            setUiState(UiState.Connecting("Connecting to server…"))
+        }
         callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER)
 
         setupSessionRouter(pinnedKey)
@@ -1690,6 +1718,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onServerUnreachable(error: String) {
         updatePresenceDots(serverConnected = false, peerOnline = false)
+        if (currentUiState is UiState.Pairing.AwaitingApproval) {
+            scheduleApprovalCheck()
+            return
+        }
         if (callStateMachine.currentState != CallState.CONNECTED) {
             callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER, error)
             setUiState(UiState.ConnectingToServer(retryCount = 10, serverUrl = storage.getServerUrl()))
@@ -1711,6 +1743,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onAuthOk() {
         updatePresenceDots(serverConnected = true, peerOnline = false)
         runOnUiThread {
+            cancelApprovalCheck()
+            if (currentUiState is UiState.Pairing.AwaitingApproval) {
+                Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
+            }
             if (callStateMachine.currentState == CallState.RECONNECTING) {
                 if (::recoveryCoordinator.isInitialized) {
                     recoveryCoordinator.flushPendingRecoveryPayloadsIfReady()
@@ -1782,6 +1818,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 return@runOnUiThread
             }
             if (code == 4403) {
+                if (currentUiState is UiState.Pairing.AwaitingApproval) {
+                    val codeStr = (currentUiState as UiState.Pairing.AwaitingApproval).code
+                    tvAwaitingApproval.text = "Waiting for terminal approval (directvc approve $codeStr)… Retrying in 4s"
+                    scheduleApprovalCheck()
+                    return@runOnUiThread
+                }
                 showErrorState("Key Not Approved", "This device is not approved by server.", "Pair Again") {
                     showPairingUi()
                 }
@@ -1808,11 +1850,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onPairDone() {
         pairingManager.onPairingDone()
         runOnUiThread {
-            setUiState(UiState.Standby(
-                peerLabel = "Pairing Complete!",
-                substatus = "Device pinned securely. Waiting for User…",
-                isPeerOnline = false
-            ))
+            val code = pairingManager.derivedCode ?: ""
+            setUiState(UiState.Pairing.AwaitingApproval(code))
+            tvAwaitingApproval.text = "Keys verified! Waiting for terminal approval on server…"
             startCallFlow()
         }
     }
@@ -2601,6 +2641,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onDestroy() {
         super.onDestroy()
+        cancelApprovalCheck()
         stopStatsLogging()
         stopCallTimer()
         cancelControlsAutoHide()
