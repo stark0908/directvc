@@ -138,6 +138,28 @@ class CallEngineTest {
     }
 
     @Test
+    fun testMediaWatchdogDoesNotHardPauseVideoWhenBandwidthPolicyDisabled() {
+        var videoPaused = false
+        var videoResumed = false
+
+        val listener = object : MediaWatchdogListener {
+            override fun onAudioLostTriggerReconnect() {}
+            override fun onRequestKeyframe() {}
+            override fun onDecoderStallReinit() {}
+            override fun onBandwidthLowPauseVideo() { videoPaused = true }
+            override fun onBandwidthRecoveredResumeVideo() { videoResumed = true }
+        }
+
+        val watchdog = MediaWatchdog(listener, bandwidthVideoPauseEnabled = false)
+        repeat(10) {
+            watchdog.onStatsSample(10L + it, 10L + it, 10L + it, 279)
+        }
+
+        assertFalse("Low estimated bandwidth must not permanently disable video", videoPaused)
+        assertFalse(videoResumed)
+    }
+
+    @Test
     fun testMediaWatchdogMultiCallResetPreventsPrematureReconnect() {
         var audioReconnectTriggered = false
         val listener = object : MediaWatchdogListener {

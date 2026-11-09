@@ -272,7 +272,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         callStateMachine = CallStateMachine(this, mainHandler)
         audioRouter = AudioRouter(this, this)
         networkMonitor = NetworkMonitor(this)
-        mediaWatchdog = MediaWatchdog(this, mainHandler)
+        // Let WebRTC adapt the video bitrate. A hard camera pause can become permanent
+        // when the bandwidth estimate stays below the recovery threshold.
+        mediaWatchdog = MediaWatchdog(
+            this,
+            mainHandler,
+            bandwidthVideoPauseEnabled = false
+        )
         dataChannelController = DataChannelController(this)
         thermalMonitor = ThermalMonitor(this, this, mainHandler)
 

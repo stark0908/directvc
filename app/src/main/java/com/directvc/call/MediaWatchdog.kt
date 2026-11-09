@@ -13,7 +13,8 @@ interface MediaWatchdogListener {
 
 class MediaWatchdog(
     private val listener: MediaWatchdogListener,
-    private val handler: Handler? = null
+    private val handler: Handler? = null,
+    private val bandwidthVideoPauseEnabled: Boolean = true
 ) {
 
     companion object {
@@ -175,7 +176,7 @@ class MediaWatchdog(
         }
 
         // 4. Bandwidth Hierarchy (Section 2.3)
-        if (estimatedBandwidthKbps > 0) {
+        if (bandwidthVideoPauseEnabled && estimatedBandwidthKbps > 0) {
             if (estimatedBandwidthKbps < BANDWIDTH_LOW_KBPS && !isVideoLocallyPaused) {
                 isVideoLocallyPaused = true
                 highBandwidthSeconds = 0
