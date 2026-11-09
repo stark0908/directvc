@@ -45,6 +45,8 @@ class TestWebRtcEngine : IWebRtcEngine {
     var lastOfferWasIceRestart: Boolean? = null
     var createAnswerCount = 0
     var closeCount = 0
+    var audioTransmissionEnabled = true
+    var videoTransmissionEnabled = true
 
     override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {}
     override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
@@ -59,8 +61,8 @@ class TestWebRtcEngine : IWebRtcEngine {
     override fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver) { sdpObserver.onSetSuccess() }
     override fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) { sdpObserver.onSetSuccess() }
     override fun addRemoteIceCandidate(candidate: IceCandidate) {}
-    override fun setAudioEnabled(enabled: Boolean) {}
-    override fun setVideoEnabled(enabled: Boolean) {}
+    override fun setAudioEnabled(enabled: Boolean) { audioTransmissionEnabled = enabled }
+    override fun setVideoEnabled(enabled: Boolean) { videoTransmissionEnabled = enabled }
     override fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler?) {}
     override fun requestKeyframe() {}
     override fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {}
@@ -514,6 +516,73 @@ class SessionRouterFlowTest {
         phoneB.onPeerPresent()
         bus.paused = false
         bus.flush()
+    }
+
+    @Test
+    fun testSignalingOutageKeepsOriginalRecoveryDeadline() {
+        val scheduler = TestSessionScheduler()
+        val (a, b, bus) = setupTestPair(scheduler)
+        onPeersPresent(a, b, bus)
+        a.filterOutbound = { false }
+        b.filterOutbound = { false }
+        a.recoveryCoordinator.triggerReconnect()
+        val engine = a.currentEngine!!
+        scheduler.advanceTimeBy(30_000L)
+        assertFalse(a.recoveryCoordinator.onServerUnreachable("offline"))
+        assertEquals(CallState.RECONNECTING, a.callStateMachine.currentState)
+        scheduler.advanceTimeBy(30_000L)
+        assertEquals(CallState.WAITING_FOR_PEER, a.callStateMachine.currentState)
+        assertTrue(engine.isClosed)
+        assertTrue(a.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+    }
+
+    @Test
+    fun testStopCancelsRestartAndIgnoresLateRecoveryWork() {
+        val scheduler = TestSessionScheduler()
+        val (a, b, bus) = setupTestPair(scheduler)
+        onPeersPresent(a, b, bus)
+        val offerer = if (a.router.isOfferer) a else b
+        bus.paused = true
+        offerer.recoveryCoordinator.triggerReconnect()
+        val handshake = offerer.router.activeHandshakeManager!!
+        offerer.pendingRecoveryPayload = JSONObject().put("t", "enc")
+        offerer.recoveryCoordinator.stop()
+        offerer.callStateMachine.transitionTo(CallState.CALL_ENDED)
+        val sent = offerer.sentMessages.size
+        scheduler.advanceTimeBy(70_000L)
+        offerer.recoveryCoordinator.triggerReconnect()
+        offerer.recoveryCoordinator.sendRelayOrRecoveryPayload(JSONObject().put("t", "enc"))
+        assertEquals(sent, offerer.sentMessages.size)
+        assertEquals(RouterState.IDLE, offerer.router.state)
+        assertEquals(CallState.CALL_ENDED, offerer.callStateMachine.currentState)
+        assertNull(handshake.sendKey)
+        assertTrue(offerer.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+    }
+
+    @Test
+    fun testOfferCallbackAfterResetIsIgnored() {
+        val scheduler = TestSessionScheduler()
+        val (a, b, _) = setupTestPair(scheduler)
+        val offerer = if (a.router.isOfferer) a else b
+        val answerer = if (a.router.isOfferer) b else a
+        var ready: ((String) -> Unit)? = null
+        val sent = mutableListOf<JSONObject>()
+        val router = SessionRouter(offerer.signer, offerer.peerPublicKey,
+            object : SessionRouterListener by offerer.router.listener {
+                override fun sendRelayMessage(json: JSONObject) { sent.add(json) }
+                override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (String) -> Unit) {
+                    ready = onOfferReady
+                }
+            }, scheduler)
+        router.startHandshake()
+        val peer = SessionHandshakeManager(answerer.signer, offerer.signer.publicKeyDer)
+        router.onRelayMessageReceived(peer.startSession())
+        assertNotNull(ready)
+        router.reset()
+        val before = sent.size
+        ready!!.invoke("late SDP")
+        assertEquals(before, sent.size)
+        assertEquals(RouterState.IDLE, router.state)
     }
 
     @Test

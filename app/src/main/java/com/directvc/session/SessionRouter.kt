@@ -273,6 +273,7 @@ class SessionRouter(
             iceGeneration = 1
             listener.onCreateOffer(iceGeneration, isIceRestart = false) { offerSdp ->
                 synchronized(this@SessionRouter) {
+                    if (currentHandshakeManager !== hm && activeHandshakeManager !== hm) return@synchronized
                     val encOffer = hm.createEncryptedOffer(offerSdp, iceGeneration)
                     listener.sendRelayMessage(encOffer)
                 }
@@ -307,7 +308,8 @@ class SessionRouter(
                     iceGeneration = 1
                     listener.onCreateOffer(iceGeneration, isIceRestart = false) { offerSdp ->
                         synchronized(this@SessionRouter) {
-                            val encOffer = activeHandshakeManager!!.createEncryptedOffer(offerSdp, iceGeneration)
+                            if (activeHandshakeManager !== pending) return@synchronized
+                            val encOffer = pending.createEncryptedOffer(offerSdp, iceGeneration)
                             listener.sendRelayMessage(encOffer)
                         }
                     }
@@ -318,7 +320,8 @@ class SessionRouter(
                         val sdp = held.getString("sdp")
                         listener.onOfferReceived(sdp, gen) { answerSdp ->
                             synchronized(this@SessionRouter) {
-                                val encAns = activeHandshakeManager!!.createEncryptedAnswer(answerSdp, sdp, gen)
+                                if (activeHandshakeManager !== pending) return@synchronized
+                                val encAns = pending.createEncryptedAnswer(answerSdp, sdp, gen)
                                 listener.sendRelayMessage(encAns)
                             }
                         }
@@ -349,6 +352,7 @@ class SessionRouter(
                     val sdp = held.getString("sdp")
                     listener.onOfferReceived(sdp, gen) { answerSdp ->
                         synchronized(this@SessionRouter) {
+                            if (currentHandshakeManager !== hm && activeHandshakeManager !== hm) return@synchronized
                             val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
                             listener.sendRelayMessage(encAns)
                             activeHandshakeManager = hm
@@ -430,6 +434,7 @@ class SessionRouter(
                 } else {
                     listener.onOfferReceived(sdp, gen) { answerSdp ->
                         synchronized(this@SessionRouter) {
+                            if (currentHandshakeManager !== hm && activeHandshakeManager !== hm) return@synchronized
                             val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
                             listener.sendRelayMessage(encAns)
                             if (state != RouterState.ACTIVE) {
@@ -505,6 +510,7 @@ class SessionRouter(
         com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_SENT_GEN_$gen")
         listener.onCreateOffer(gen, isIceRestart = true) { offerSdp ->
             synchronized(this@SessionRouter) {
+                if (activeHandshakeManager !== hm) return@synchronized
                 val encOffer = hm.createEncryptedOffer(offerSdp, gen)
                 listener.sendRelayMessage(encOffer)
                 scheduleIceRestartRetransmit(gen, encOffer)

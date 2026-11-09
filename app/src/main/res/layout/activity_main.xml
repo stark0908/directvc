@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -181,7 +182,7 @@
         android:elevation="8dp"
         android:padding="8dp"
         android:src="@drawable/ic_settings"
-        android:tint="@color/text_primary" />
+        app:tint="@color/text_primary" />
 
     <!-- 10. Central Card Layout (Unboxed Clean Aesthetic, Bug 10) -->
     <LinearLayout
@@ -234,7 +235,7 @@
             android:layout_height="48dp"
             android:layout_marginBottom="16dp"
             android:contentDescription="Status Icon"
-            android:tint="@color/text_primary"
+            app:tint="@color/text_primary"
             android:visibility="gone" />
 
         <ProgressBar
@@ -462,7 +463,7 @@
         android:contentDescription="Cancel Call"
         android:elevation="12dp"
         android:src="@drawable/ic_call_end"
-        android:tint="@color/white"
+        app:tint="@color/white"
         android:visibility="gone" />
 
     <!-- Incoming Call Action Buttons (Bottom Floating Circular Circles: Decline & Accept) -->
@@ -484,7 +485,7 @@
             android:background="@drawable/bg_circle_button_red"
             android:contentDescription="Decline Call"
             android:src="@drawable/ic_call_end"
-            android:tint="@color/white" />
+            app:tint="@color/white" />
 
         <!-- Accept Call (Green Circle) -->
         <ImageButton
@@ -496,7 +497,7 @@
             android:contentDescription="Accept Call"
             android:rotation="135"
             android:src="@drawable/ic_call_end"
-            android:tint="@color/white" />
+            app:tint="@color/white" />
     </LinearLayout>
 
     <!-- 12. Floating 5-Button In-Call Controls Dock (No Pill Container, Bug 3 & 4) -->
@@ -520,7 +521,7 @@
             android:contentDescription="Mute Audio"
             android:elevation="4dp"
             android:src="@drawable/ic_mic_on"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <!-- Button 2: Toggle Camera -->
         <ImageButton
@@ -532,7 +533,7 @@
             android:contentDescription="Toggle Video"
             android:elevation="4dp"
             android:src="@drawable/ic_camera_on"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <!-- Button 3: Share Screen -->
         <ImageButton
@@ -544,7 +545,7 @@
             android:contentDescription="Share Screen"
             android:elevation="4dp"
             android:src="@drawable/ic_screen_share"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <!-- Button 4: Flip Camera -->
         <ImageButton
@@ -556,7 +557,7 @@
             android:contentDescription="Switch Camera"
             android:elevation="4dp"
             android:src="@drawable/ic_switch_camera"
-            android:tint="@color/text_primary" />
+            app:tint="@color/text_primary" />
 
         <!-- Button 5: End Call -->
         <ImageButton
@@ -568,7 +569,7 @@
             android:contentDescription="End Call"
             android:elevation="6dp"
             android:src="@drawable/ic_call_end"
-            android:tint="@color/white" />
+            app:tint="@color/white" />
     </LinearLayout>
 
     <!-- On-screen Status Line (Debug Builds Only) -->

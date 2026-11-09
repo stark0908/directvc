@@ -40,6 +40,8 @@ type ClientConnection struct {
 	msgLimiter *MessageLimiter
 	ctx        context.Context
 	cancel     context.CancelFunc
+	// Protected by Server.mu. Completion must precede either phone leaving.
+	pairingComplete bool
 }
 
 type Server struct {
@@ -373,7 +375,7 @@ func (s *Server) unregisterClient(client *ClientConnection) {
 		delete(room, client.keyBase64)
 		if client.mode == "pair" {
 			delete(s.pairConfirms, client.keyBase64)
-			if len(room) > 0 {
+			if len(room) > 0 && !client.pairingComplete {
 				s.abortPairingLocked("peer disconnected during pairing", false)
 				return // abortPairingLocked releases s.mu
 			}
@@ -422,6 +424,10 @@ func (s *Server) handleRelay(sender *ClientConnection, rawMsg []byte) {
 
 func (s *Server) handlePairConfirm(sender *ClientConnection, confirm PairConfirmMsg) {
 	s.mu.Lock()
+	if s.pairingRoom[sender.keyBase64] != sender || sender.pairingComplete {
+		s.mu.Unlock()
+		return
+	}
 
 	if len(confirm.Keys) != 2 || len(confirm.Nonces) != 2 {
 		s.abortPairingLocked("invalid confirmation fields")
@@ -507,6 +513,7 @@ func (s *Server) handlePairConfirm(sender *ClientConnection, confirm PairConfirm
 	// 5. Send pair_done to both phones outside lock (SERVER-BLOCK-01 & SERVER-AVAIL-03)
 	var doneClients []*ClientConnection
 	for _, cl := range s.pairingRoom {
+		cl.pairingComplete = true
 		doneClients = append(doneClients, cl)
 	}
 	s.mu.Unlock()

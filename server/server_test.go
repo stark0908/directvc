@@ -327,7 +327,7 @@ func TestPairingPeerDisconnectNotifiesRemainingClient(t *testing.T) {
 }
 
 func TestPairingFlowAndApproval(t *testing.T) {
-	_, storage, ts := setupTestServer(t)
+	srv, storage, ts := setupTestServer(t)
 	clientA := newTestClient(t)
 	clientB := newTestClient(t)
 
@@ -430,6 +430,35 @@ func TestPairingFlowAndApproval(t *testing.T) {
 	_ = json.Unmarshal(doneB, &resB)
 	if resA.T != "pair_done" || resB.T != "pair_done" {
 		t.Fatalf("Expected pair_done, got %s / %s", resA.T, resB.T)
+	}
+
+	// Both participants must already be committed before either receives pair_done.
+	srv.mu.Lock()
+	for _, participant := range srv.pairingRoom {
+		if !participant.pairingComplete {
+			t.Error("pair_done sent before completion was committed")
+		}
+	}
+	srv.mu.Unlock()
+	// Android switches to call mode immediately after pair_done. Its departure
+	// must not abort the other participant, even if that phone has not read yet.
+	connA.Close(websocket.StatusNormalClosure, "switching to call mode")
+	deadline := time.Now().Add(time.Second)
+	for {
+		srv.mu.Lock()
+		_, aPresent := srv.pairingRoom[clientA.b64Key()]
+		b := srv.pairingRoom[clientB.b64Key()]
+		srv.mu.Unlock()
+		if !aPresent {
+			if b == nil || b.ctx.Err() != nil {
+				t.Fatal("completed pairing departure aborted the remaining participant")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("departing participant was not removed")
+		}
+		time.Sleep(time.Millisecond)
 	}
 
 	// Verify pending pairing file

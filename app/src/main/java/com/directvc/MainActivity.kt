@@ -196,8 +196,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var eglBase: EglBase? = null
     lateinit var recoveryCoordinator: RecoveryCoordinator
 
-    private var isMicMuted = false
-    private var isCameraOff = false
+    private val localMediaPolicy = LocalMediaPolicy()
+    private var isMicMuted: Boolean
+        get() = localMediaPolicy.isMicMuted
+        set(value) { localMediaPolicy.isMicMuted = value }
+    private var isCameraOff: Boolean
+        get() = localMediaPolicy.isCameraOff
+        set(value) { localMediaPolicy.isCameraOff = value }
     private var isScreenSharing = false
     private var peerCameraOn = true
     private var peerAudioPaused = false
@@ -1205,6 +1210,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            localMediaPolicy.cameraForegroundAllowed = pm?.isInteractive != false
+            applyLocalMediaPolicy()
+        }
         if (currentUiState is UiState.InCall) {
             setUiState((currentUiState as UiState.InCall).copy(isInPictureInPicture = isInPictureInPictureMode))
         }
@@ -1605,6 +1615,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun setupSessionRouter(pinnedKey: ByteArray) {
+        sessionRouter?.reset()
+        localMediaPolicy.bandwidthPaused = false
         val sdpErrorHandler: (String) -> Unit = { errorMsg ->
             runOnUiThread {
                 com.directvc.log.DeviceLog.logError("SDP", errorMsg)
@@ -1633,6 +1645,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         webRtcEngine = newEngine
                         newEngine.attachLocalSink(localVideoView)
                         newEngine.attachRemoteSink(remoteVideoView)
+                        localMediaPolicy.applyTo(newEngine)
                         newEngine.createPeerConnection(true, startingBitrate)
                         dataChannelController.dataChannel = newEngine.dataChannel
                         newEngine
@@ -1655,6 +1668,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         webRtcEngine = newEngine
                         newEngine.attachLocalSink(localVideoView)
                         newEngine.attachRemoteSink(remoteVideoView)
+                        localMediaPolicy.applyTo(newEngine)
                         newEngine.createPeerConnection(false, startingBitrate)
                         dataChannelController.dataChannel = newEngine.dataChannel
                         newEngine
@@ -1746,6 +1760,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 engine.attachLocalSink(localVideoView)
                 engine.attachRemoteSink(remoteVideoView)
                 val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
+                localMediaPolicy.applyTo(engine)
                 engine.createPeerConnection(isOfferer, startingBitrate)
                 dataChannelController.dataChannel = engine.dataChannel
                 engine
@@ -1860,8 +1875,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             scheduleApprovalCheck()
             return
         }
-        if (callStateMachine.currentState != CallState.CONNECTED) {
-            callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER, error)
+        if (::recoveryCoordinator.isInitialized && recoveryCoordinator.onServerUnreachable(error)) {
             setUiState(UiState.ConnectingToServer(retryCount = 10, serverUrl = storage.getServerUrl()))
         }
     }
@@ -1887,11 +1901,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             if (currentUiState is UiState.Pairing.AwaitingApproval) {
                 Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
             }
-            if (callStateMachine.currentState == CallState.RECONNECTING) {
-                if (::recoveryCoordinator.isInitialized) {
-                    recoveryCoordinator.flushPendingRecoveryPayloadsIfReady()
-                }
-            } else if (signalingClient?.mode == "call") {
+            if (::recoveryCoordinator.isInitialized) {
+                recoveryCoordinator.flushPendingRecoveryPayloadsIfReady()
+            }
+            if (signalingClient?.mode == "call" && callStateMachine.currentState in setOf(
+                    CallState.WAITING_FOR_SERVER, CallState.WAITING_FOR_PEER
+                )) {
                 callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
                 if (currentUiState !is UiState.InCall) {
                     setUiState(UiState.Standby(isPeerOnline = false))
@@ -2383,7 +2398,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             CallService.activeEglBase = eglBase
 
             callStateMachine.transitionTo(CallState.CONNECTED)
-            audioRouter.requestAudioFocus()
+            localMediaPolicy.hasAudioFocus = audioRouter.requestAudioFocus()
+            applyLocalMediaPolicy()
             audioRouter.routeAudioAutomatically()
             audioRouter.playConnectChime()
             networkMonitor.acquireWifiLock()
@@ -2516,40 +2532,42 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         dataChannelController.sendKeyframeRequest()
     }
 
+    private fun applyLocalMediaPolicy() {
+        localMediaPolicy.applyTo(webRtcEngine, isScreenSharing)
+    }
+
     override fun onBandwidthLowPauseVideo() {
-        webRtcEngine?.setVideoEnabled(false)
-        dataChannelController.sendVideoPausedState(true)
+        runOnUiThread {
+            localMediaPolicy.bandwidthPaused = true
+            applyLocalMediaPolicy()
+            dataChannelController.sendVideoPausedState(true)
+        }
     }
 
     override fun onBandwidthRecoveredResumeVideo() {
-        webRtcEngine?.setVideoEnabled(true)
-        dataChannelController.sendVideoPausedState(false)
+        runOnUiThread {
+            localMediaPolicy.bandwidthPaused = false
+            applyLocalMediaPolicy()
+            val videoEnabled = if (isScreenSharing) localMediaPolicy.screenEnabled else localMediaPolicy.cameraEnabled
+            dataChannelController.sendVideoPausedState(!videoEnabled)
+        }
     }
 
-    // AudioFocusListener implementation (CLIENT-SEC-02)
     override fun onAudioFocusLost() {
-        webRtcEngine?.setAudioEnabled(false)
-        if (isScreenSharing) {
-            webRtcEngine?.setScreenShareTrackEnabled(false)
-        } else {
-            webRtcEngine?.setVideoEnabled(false)
-        }
+        localMediaPolicy.hasAudioFocus = false
+        applyLocalMediaPolicy()
         dataChannelController.sendPausedState(true)
     }
 
     override fun onAudioFocusGained() {
-        webRtcEngine?.setAudioEnabled(!isMicMuted)
-        if (isScreenSharing) {
-            webRtcEngine?.setScreenShareTrackEnabled(true)
-        } else {
-            webRtcEngine?.setVideoEnabled(!isCameraOff)
-        }
+        localMediaPolicy.hasAudioFocus = true
+        applyLocalMediaPolicy()
         dataChannelController.sendPausedState(false)
     }
 
     private fun toggleMic() {
         isMicMuted = !isMicMuted
-        webRtcEngine?.setAudioEnabled(!isMicMuted)
+        applyLocalMediaPolicy()
         if (currentUiState is UiState.InCall) {
             setUiState((currentUiState as UiState.InCall).copy(isMicMuted = isMicMuted))
         }
@@ -2557,7 +2575,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun toggleCamera() {
         isCameraOff = !isCameraOff
-        webRtcEngine?.setVideoEnabled(!isCameraOff)
+        applyLocalMediaPolicy()
         dataChannelController.sendCameraState(!isCameraOff)
         if (currentUiState is UiState.InCall) {
             setUiState((currentUiState as UiState.InCall).copy(isCameraOff = isCameraOff))
@@ -2600,6 +2618,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     try {
                         webRtcEngine?.startScreenShare(permissionData, targetW, targetH, callback)
                         isScreenSharing = true
+                        applyLocalMediaPolicy()
                         updateScreenShareUi()
                         clampDisplayRefreshRate(60f)
                         if (currentUiState is UiState.InCall) {
@@ -2654,6 +2673,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun terminateCallLocally(showEnded: Boolean) {
+        sessionRouter?.reset()
+        if (::recoveryCoordinator.isInitialized) recoveryCoordinator.stop()
+        signalingClient?.disconnect()
         CallService.activeEngine = null
         CallService.activeSessionRouter = null
         CallService.activeSignalingClient = null
@@ -2700,14 +2722,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isInteractive = pm?.isInteractive ?: true
 
-        // Phase 15.1: If screen is off (power button or pocket), pause camera capturer only.
-        // NEVER mute microphone! Audio continues streaming uninterrupted.
-        if (!isInteractive && !isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
-            webRtcEngine?.setVideoEnabled(false)
-            dataChannelController.sendVideoPausedState(true)
-        } else if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED && !isInPictureInPictureMode) {
-            webRtcEngine?.setVideoEnabled(false)
-            dataChannelController.sendVideoPausedState(true)
+        localMediaPolicy.cameraForegroundAllowed = isInteractive && isInPictureInPictureMode
+        applyLocalMediaPolicy()
+        if (callStateMachine.currentState == CallState.CONNECTED) {
+            if (!isScreenSharing) {
+                dataChannelController.sendVideoPausedState(!localMediaPolicy.cameraEnabled)
+            }
         } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
                    callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
             signalingClient?.disconnect()
@@ -2717,13 +2737,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onResume() {
         super.onResume()
         com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
-        if (!isScreenSharing && callStateMachine.currentState == CallState.CONNECTED) {
-            webRtcEngine?.setAudioEnabled(!isMicMuted)
-            if (!isCameraOff) {
-                webRtcEngine?.setVideoEnabled(true)
-                if (webRtcEngine?.isCipherVerified == true) {
-                    dataChannelController.sendVideoPausedState(false)
-                }
+        localMediaPolicy.cameraForegroundAllowed = true
+        applyLocalMediaPolicy()
+        if (callStateMachine.currentState == CallState.CONNECTED) {
+            if (!isScreenSharing && webRtcEngine?.isCipherVerified == true) {
+                dataChannelController.sendVideoPausedState(!localMediaPolicy.cameraEnabled)
             }
         } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
                    callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
