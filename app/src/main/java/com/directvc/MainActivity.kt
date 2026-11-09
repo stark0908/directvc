@@ -597,42 +597,18 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun applyVideoFocusLayout() {
         if (!::remoteVideoView.isInitialized || !::localVideoView.isInitialized) return
-        val remoteParams = remoteVideoView.layoutParams as FrameLayout.LayoutParams
-        val localParams = localVideoView.layoutParams as FrameLayout.LayoutParams
-        val density = resources.displayMetrics.density
-        val pipWidth = (110 * density).toInt()
-        val pipHeight = (165 * density).toInt()
-        val topOffset = (84 * density).toInt()
-        val margin = (16 * density).toInt()
-
+        // Keep both SurfaceView surfaces at their original sizes and stack order.
+        // Resizing SurfaceViewRenderer while also changing media-overlay z-order can
+        // leave stale/black compositor regions on some devices. Swap which track each
+        // fixed surface renders instead.
+        val engine = webRtcEngine
         if (isLocalVideoExpanded) {
-            remoteParams.width = pipWidth
-            remoteParams.height = pipHeight
-            remoteParams.gravity = Gravity.TOP or Gravity.END
-            remoteParams.setMargins(0, topOffset, margin, 0)
-            remoteVideoView.elevation = 7f
-            localParams.width = FrameLayout.LayoutParams.MATCH_PARENT
-            localParams.height = FrameLayout.LayoutParams.MATCH_PARENT
-            localParams.gravity = Gravity.CENTER
-            localParams.setMargins(0, 0, 0, 0)
-            localVideoView.elevation = 1f
+            engine?.attachLocalSink(remoteVideoView)
+            engine?.attachRemoteSink(localVideoView)
         } else {
-            remoteParams.width = FrameLayout.LayoutParams.MATCH_PARENT
-            remoteParams.height = FrameLayout.LayoutParams.MATCH_PARENT
-            remoteParams.gravity = Gravity.CENTER
-            remoteParams.setMargins(0, 0, 0, 0)
-            remoteVideoView.elevation = 0f
-            localParams.width = pipWidth
-            localParams.height = pipHeight
-            localParams.gravity = Gravity.TOP or Gravity.END
-            localParams.setMargins(0, topOffset, margin, 0)
-            localVideoView.elevation = 6f
+            engine?.attachLocalSink(localVideoView)
+            engine?.attachRemoteSink(remoteVideoView)
         }
-        remoteVideoView.layoutParams = remoteParams
-        localVideoView.layoutParams = localParams
-        remoteVideoView.setZOrderMediaOverlay(isLocalVideoExpanded)
-        localVideoView.setZOrderMediaOverlay(!isLocalVideoExpanded)
-        if (isLocalVideoExpanded) localVideoView.bringToFront() else remoteVideoView.bringToFront()
         if (::remoteVideoPausedOverlay.isInitialized && remoteVideoPausedOverlay.visibility == View.VISIBLE) {
             applyRemoteOverlayLayout(isLocalVideoExpanded)
             remoteVideoPausedOverlay.bringToFront()
@@ -642,6 +618,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         ivRemoteMuteIndicator.bringToFront()
         controlsLayout.bringToFront()
         btnServerSettings.bringToFront()
+    }
+
+    private fun attachVideoSinks(engine: IWebRtcEngine) {
+        if (isLocalVideoExpanded) {
+            engine.attachLocalSink(remoteVideoView)
+            engine.attachRemoteSink(localVideoView)
+        } else {
+            engine.attachLocalSink(localVideoView)
+            engine.attachRemoteSink(remoteVideoView)
+        }
     }
 
     private fun applyRemoteOverlayLayout(isMini: Boolean) {
@@ -669,6 +655,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         eglBase = base
         localVideoView.init(base.eglBaseContext, null)
         remoteVideoView.init(base.eglBaseContext, null)
+        // The local preview is the small top-right tile in the normal layout.
         localVideoView.setZOrderMediaOverlay(true)
         localVideoView.setEnableHardwareScaler(true)
         remoteVideoView.setEnableHardwareScaler(true)
@@ -726,8 +713,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val existingEngine = CallService.activeEngine
         if (existingEngine != null && !existingEngine.isClosed) {
             webRtcEngine = existingEngine
-            existingEngine.attachLocalSink(localVideoView)
-            existingEngine.attachRemoteSink(remoteVideoView)
+            attachVideoSinks(existingEngine)
             sessionRouter = CallService.activeSessionRouter as? SessionRouter
             signalingClient = CallService.activeSignalingClient as? SignalingClient
             callStateMachine.transitionTo(CallState.CONNECTED)
@@ -1159,6 +1145,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 if (state.isInPictureInPicture) {
                     isLocalVideoExpanded = false
+                    applyVideoFocusLayout()
                     cancelControlsAutoHide()
                     controlsLayout.visibility = View.GONE
                     localVideoView.visibility = View.GONE
@@ -1806,8 +1793,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     val engine = webRtcEngine ?: run {
                         val newEngine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
                         webRtcEngine = newEngine
-                        newEngine.attachLocalSink(localVideoView)
-                        newEngine.attachRemoteSink(remoteVideoView)
+                        attachVideoSinks(newEngine)
                         localMediaPolicy.applyTo(newEngine)
                         newEngine.createPeerConnection(true, startingBitrate)
                         dataChannelController.dataChannel = newEngine.dataChannel
@@ -1829,8 +1815,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     val engine = webRtcEngine ?: run {
                         val newEngine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
                         webRtcEngine = newEngine
-                        newEngine.attachLocalSink(localVideoView)
-                        newEngine.attachRemoteSink(remoteVideoView)
+                        attachVideoSinks(newEngine)
                         localMediaPolicy.applyTo(newEngine)
                         newEngine.createPeerConnection(false, startingBitrate)
                         dataChannelController.dataChannel = newEngine.dataChannel
@@ -1926,8 +1911,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             createEngine = { isOfferer ->
                 val engine = webRtcEngineFactory(this@MainActivity, eglBase!!, this@MainActivity, this@MainActivity)
                 webRtcEngine = engine
-                engine.attachLocalSink(localVideoView)
-                engine.attachRemoteSink(remoteVideoView)
+                attachVideoSinks(engine)
                 val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
                 localMediaPolicy.applyTo(engine)
                 engine.createPeerConnection(isOfferer, startingBitrate)

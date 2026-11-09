@@ -124,6 +124,20 @@ class UiVerificationTest {
     }
 
     @Test
+    fun testVideoFocusSwapsTracksWithoutResizingSurfaceViews() {
+        val layout = File("src/main/res/layout/activity_main.xml").readText()
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val remoteRenderer = layout.substringAfter("@+id/remote_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
+        val localRenderer = layout.substringAfter("@+id/local_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
+        assertTrue(remoteRenderer.contains("android:layout_width=\"match_parent\""))
+        assertTrue(localRenderer.contains("android:layout_width=\"110dp\""))
+        assertTrue(mainActivity.contains("engine?.attachLocalSink(remoteVideoView)"))
+        assertTrue(mainActivity.contains("engine?.attachRemoteSink(localVideoView)"))
+        assertFalse(mainActivity.contains("remoteVideoView.setZOrderMediaOverlay(isLocalVideoExpanded)"))
+        assertFalse(mainActivity.contains("localVideoView.setZOrderMediaOverlay(!isLocalVideoExpanded)"))
+    }
+
+    @Test
     fun testRecoveryFailureReturnsInCallUiToStandby() {
         val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
         val waitingForPeerBlock = mainActivity.substringAfter("CallState.WAITING_FOR_PEER -> {")
