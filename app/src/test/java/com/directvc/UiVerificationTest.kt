@@ -147,4 +147,18 @@ class UiVerificationTest {
         assertTrue(waitingForPeerBlock.contains("UiState.Standby("))
         assertTrue(waitingForPeerBlock.contains("isPeerOnline = isPeerOnline"))
     }
+
+    @Test
+    fun testPeerPresentRefreshesStandbyAfterCallEnded() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val peerPresentBlock = mainActivity.substringAfter("override fun onPeerPresent() {")
+            .substringBefore("override fun onPeerLeft() {")
+        val standbyRefresh = peerPresentBlock.indexOf("if (currentUiState is UiState.Standby)")
+        val callEndedGuard = peerPresentBlock.indexOf("callStateMachine.currentState == CallState.CALL_ENDED")
+
+        assertTrue("Existing standby UI must be reconciled before the CALL_ENDED early return", standbyRefresh >= 0 && standbyRefresh < callEndedGuard)
+        assertTrue(peerPresentBlock.contains("peerLabel = \"User is Online\""))
+        assertTrue(peerPresentBlock.contains("isPeerOnline = true"))
+        assertTrue(peerPresentBlock.contains("onStartCall = { sendCallRequest() }"))
+    }
 }

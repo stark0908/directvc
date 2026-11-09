@@ -2102,17 +2102,34 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onPeerPresent() {
         updatePresenceDots(serverConnected = true, peerOnline = true)
         runOnUiThread {
-            if (signalingClient?.mode == "call") {
-                if (callStateMachine.currentState in setOf(CallState.HANDSHAKE, CallState.CONNECTING,
-                        CallState.CONNECTED, CallState.RECONNECTING, CallState.CALL_ENDED)) return@runOnUiThread
-                if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
-                    setUiState(UiState.Standby(
-                        peerLabel = "User is Online",
-                        substatus = "Ready for a new direct call.",
-                        isPeerOnline = true,
-                        onStartCall = { sendCallRequest() }
-                    ))
-                }
+            if (signalingClient?.mode != "call") return@runOnUiThread
+            if (callStateMachine.currentState in setOf(
+                    CallState.HANDSHAKE, CallState.CONNECTING,
+                    CallState.CONNECTED, CallState.RECONNECTING
+                )) return@runOnUiThread
+
+            // Presence dots update independently. If call teardown already returned
+            // the card to standby, refresh that snapshot even when the state machine
+            // still says CALL_ENDED; otherwise the dots can be green while the card
+            // continues to say the peer is offline.
+            if (currentUiState is UiState.Standby) {
+                setUiState(UiState.Standby(
+                    peerLabel = "User is Online",
+                    substatus = "Ready for a new direct call.",
+                    isPeerOnline = true,
+                    onStartCall = { sendCallRequest() }
+                ))
+                return@runOnUiThread
+            }
+            if (callStateMachine.currentState == CallState.CALL_ENDED) return@runOnUiThread
+
+            if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
+                setUiState(UiState.Standby(
+                    peerLabel = "User is Online",
+                    substatus = "Ready for a new direct call.",
+                    isPeerOnline = true,
+                    onStartCall = { sendCallRequest() }
+                ))
             }
         }
     }
