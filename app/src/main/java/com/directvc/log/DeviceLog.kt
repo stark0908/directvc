@@ -3,6 +3,7 @@ package com.directvc.log
 import android.content.Context
 import android.util.Log
 import com.directvc.BuildConfig
+import com.directvc.call.IceCandidateDescriptor
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
@@ -316,6 +317,31 @@ object DeviceLog {
 
     fun logIceGathering(state: String) {
         logEntry("ICE_GATHERING", "state=$state")
+    }
+
+    fun logIceNetwork(type: String) {
+        val safeType = type.uppercase(Locale.US).takeIf {
+            it in setOf("WIFI", "CELLULAR", "ETHERNET", "VPN", "NONE", "OTHER", "UNKNOWN")
+        } ?: "UNKNOWN"
+        logEntry("ICE_NETWORK", "type=$safeType")
+    }
+
+    fun logIceCandidate(direction: String, generation: Int, candidate: IceCandidateDescriptor) {
+        val safeDirection = direction.uppercase(Locale.US).takeIf { it == "LOCAL" || it == "REMOTE" } ?: "UNKNOWN"
+        fun safe(value: String, allowed: Set<String>) = value.uppercase(Locale.US).takeIf(allowed::contains) ?: "UNKNOWN"
+        val type = safe(candidate.type, setOf("HOST", "SRFLX", "PRFLX", "RELAY"))
+        val protocol = safe(candidate.protocol, setOf("UDP", "TCP", "SSLTCP"))
+        val family = safe(candidate.addressFamily, setOf("IPV4", "IPV6", "MDNS", "OTHER"))
+        logEntry("ICE_CANDIDATE", "direction=$safeDirection generation=${generation.coerceAtLeast(0)} type=$type protocol=$protocol family=$family")
+    }
+
+    fun logIceCandidateSetComplete(direction: String, generation: Int, count: Int) {
+        val safeDirection = direction.uppercase(Locale.US).takeIf { it == "LOCAL" || it == "REMOTE" } ?: "UNKNOWN"
+        logEntry("ICE_CANDIDATES_COMPLETE", "direction=$safeDirection generation=${generation.coerceAtLeast(0)} count=${count.coerceAtLeast(0)}")
+    }
+
+    fun logIcePairSummary(summary: String) {
+        logEntry("ICE_PAIR_SUMMARY", summary)
     }
 
     fun logMediaSecurity(dtlsCipher: String, srtpCipher: String) {

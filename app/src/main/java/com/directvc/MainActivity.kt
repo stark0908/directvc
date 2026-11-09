@@ -175,6 +175,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var isLocalVideoExpanded = false
     private var isPeerMicMuted = false
     private var isPeerOnline = false
+    private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var statsSummaryRunnable: Runnable? = null
@@ -1856,10 +1857,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 }
 
                 override fun onIceCandidateReceived(mid: String, mline: Int, sdp: String) {
+                    recordIceCandidate("REMOTE", sdp)
                     webRtcEngine?.addRemoteIceCandidate(IceCandidate(mid, mline, sdp))
                 }
 
-                override fun onEndOfCandidates() {}
+                override fun onEndOfCandidates() {
+                    val generation = sessionRouter?.iceGeneration ?: 1
+                    com.directvc.log.DeviceLog.logIceCandidateSetComplete(
+                        "REMOTE", generation, iceCandidateCount(generation, "REMOTE")
+                    )
+                }
 
                 override fun onSessionActivated(isOfferer: Boolean) {
                     runOnUiThread {
@@ -2572,12 +2579,30 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onLocalDescriptionCreated(sdp: SessionDescription) {}
 
     override fun onLocalIceCandidateGathered(candidate: IceCandidate) {
+        recordIceCandidate("LOCAL", candidate.sdp)
         sessionRouter?.sendIceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp)
     }
 
     override fun onIceGatheringCompleted() {
+        val generation = sessionRouter?.iceGeneration ?: 1
+        com.directvc.log.DeviceLog.logIceCandidateSetComplete(
+            "LOCAL", generation, iceCandidateCount(generation, "LOCAL")
+        )
         sessionRouter?.sendEndOfCandidates()
     }
+
+    @Synchronized
+    private fun recordIceCandidate(direction: String, sdp: String) {
+        val generation = sessionRouter?.iceGeneration ?: 1
+        val key = generation to direction
+        val count = (iceCandidateCounts[key] ?: 0) + 1
+        iceCandidateCounts[key] = count
+        com.directvc.log.DeviceLog.logIceCandidate(direction, generation, IceDiagnostics.parseCandidate(sdp))
+    }
+
+    @Synchronized
+    private fun iceCandidateCount(generation: Int, direction: String): Int =
+        iceCandidateCounts[generation to direction] ?: 0
 
     override fun onDataChannel(dc: DataChannel) {
         dataChannelController.dataChannel = dc
