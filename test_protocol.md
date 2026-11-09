@@ -96,3 +96,11 @@ For each test run, record the commit, APK version, device, scenario, observed re
 - Upgrade-installed on S24 (`RZCY81J6EBT`) with `adb install -r`, preserving app data. Launched once through ADB for a standby check: logs show `AUTH_OK`, `PEER_PRESENT`, and `WAITING_FOR_PEER`; the UI hierarchy reports `User is Online`, `Ready for a new direct call.`, and `START CALL`. The app process remained alive and recent Logcat showed no DirectVC crash or ANR. No call was placed.
 - The AVD has not been upgraded to this attempt-correlation protocol yet. Do not test a call between the updated S24 and old AVD build: the updated client intentionally drops untagged session relays. Per the protocol, complete the S24 call/recovery checks before refreshing the emulator branch and AVD.
 - Device recovery-timeout, app-process-death/rejoin, and delayed/duplicate-event scenarios remain unchecked in `problem.md`; unit tests and compilation do not replace those two-device checks.
+
+### 2026-11-10 emulator branch refresh and install
+
+- Merged `robustness` into `emulator` as `36aabf9`. The merge includes robustness commits through `46e7ea4`; `git diff robustness..emulator` contains only the existing AVD compatibility changes in `IdentityKeyManager.kt`, `CodecUtils.kt`, and `SessionCrypto.kt`.
+- On `emulator`, `./gradlew testDebugUnitTest assembleDebug --no-daemon` passed.
+- Confirmed the AVD had returned to `WAITING_FOR_PEER` and had no active `CallService`, then upgrade-installed with `adb -s emulator-5554 install -r`. App data was preserved; package reports version `1.3.2`, code `11`.
+- The app was not launched after install and no call was placed. This was an installation check only; the process-restart/rejoin and failure-recovery scenarios still need paired device verification.
+- Checkout returned to `robustness`; no push was made and `main` was not touched.
