@@ -2,7 +2,7 @@
 
 DirectVC is a native Android app for encrypted, peer-to-peer calls between two paired devices. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
-Current release: **1.3.1** (Android version code **10**).
+Current release: **1.3.2** (Android version code **11**).
 
 The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
 
@@ -124,6 +124,8 @@ Replacing the binary preserves pairing data. The daemon stores approved keys und
 4. On the server, run `directvc pending`, then `directvc approve <8-digit-code>` using the matching code.
 5. Wait for both phones to recognize approval. Tap **Start Call** on one phone and accept on the other.
 
+A closed pairing window shows **Pairing Is Closed**. After admission, a lone phone shows **Waiting for the Other Phone**. Tapping **Match** shows **Waiting for Peer Confirmation**; **Codes Matched** appears after the server verifies both confirmations.
+
 Both phones pin their peer when pairing completes and wait for server approval before normal calls. A routine APK update with the same application ID and signing key, or a server binary update, does not require re-pairing. Resetting identity, clearing app data, or changing app variants does.
 
 ## Optional laptop signaling server
@@ -159,7 +161,7 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The latest recorded verification on 2026-11-09 passed 114 Android unit tests, Go race tests and vet, both APK builds, and Android lint with zero errors and 173 warnings. See [the fix checklist](error/issue_new.md) for details. Passing automated checks does not establish physical-device reliability.
+The latest recorded verification on 2026-11-09 passed 120 Android unit tests, both APK builds, and Android lint with zero errors and 164 warnings. Go race tests and vet passed for the unchanged server during v1.3.1 verification. See [the fix checklist](error/issue_new.md) for details. Passing automated checks does not establish physical-device reliability.
 
 Device acceptance procedures:
 
