@@ -1,9 +1,7 @@
 package com.directvc.ui
 
 import android.content.Context
-import android.os.Debug
 import android.os.PowerManager
-import com.directvc.call.IWebRtcEngine
 import com.directvc.call.MediaWatchdog
 import org.webrtc.RTCStatsReport
 import java.util.Locale
@@ -23,10 +21,16 @@ object CallDiagnosticsCollector {
         val videoCodec: String = "unknown",
         val encoderImpl: String = "unknown",
         val isHardwareEnc: Boolean = false,
-        val txResolution: String = "1920x1080",
+        val txResolution: String = "Unknown",
         val txFps: Double = 0.0,
-        val rxResolution: String = "1920x1080",
+        val rxResolution: String = "Unknown",
         val rxFps: Double = 0.0,
+        val receivedVideoPackets: Long = 0,
+        val decodedVideoFrames: Long = 0,
+        val decoderImpl: String = "unknown",
+        val transportState: String = "UNKNOWN",
+        val dtlsCipher: String = "unknown",
+        val srtpCipher: String = "unknown",
         val framesDropped: Long = 0,
         val freezeCount: Int = 0,
         val thermalStatus: String = "NORMAL",
@@ -48,7 +52,7 @@ object CallDiagnosticsCollector {
     private var lastVideoPacketsRecv: Long = 0
     private var lastAudioPacketsLost: Long = 0
     private var lastAudioPacketsRecv: Long = 0
-    private var lastSampleTimeMs: Long = 0
+    private var lastSampleTimeMs: Long? = null
 
     fun reset() {
         lastBytesSent = 0
@@ -59,7 +63,7 @@ object CallDiagnosticsCollector {
         lastVideoPacketsRecv = 0
         lastAudioPacketsLost = 0
         lastAudioPacketsRecv = 0
-        lastSampleTimeMs = 0
+        lastSampleTimeMs = null
         latestSnapshot = Snapshot()
     }
 
@@ -69,13 +73,16 @@ object CallDiagnosticsCollector {
      */
     fun processStatsReport(
         report: RTCStatsReport,
-        context: Context,
+        context: Context?,
         watchdog: MediaWatchdog,
-        secondsCount: Int
+        secondsCount: Int,
+        nowMs: Long = System.nanoTime() / 1_000_000L
     ): Snapshot {
-        val now = System.currentTimeMillis()
-        val dtSec = if (lastSampleTimeMs > 0 && now > lastSampleTimeMs) {
-            (now - lastSampleTimeMs) / 1000.0
+        val previousTime = lastSampleTimeMs
+        val now = nowMs
+        val hasPreviousSample = previousTime != null && now > previousTime
+        val dtSec = if (hasPreviousSample) {
+            (now - previousTime!!) / 1000.0
         } else 1.0
         lastSampleTimeMs = now
 
@@ -84,10 +91,16 @@ object CallDiagnosticsCollector {
         var rttMs = 0
         var bweKbps = 0
         var candidatePairId: String? = null
+        var transportState = "UNKNOWN"
+        var dtlsCipher = "unknown"
+        var srtpCipher = "unknown"
 
         for (stat in report.statsMap.values) {
             if (stat.type == "transport") {
                 candidatePairId = stat.members["selectedCandidatePairId"] as? String
+                transportState = (stat.members["dtlsState"] as? String)?.uppercase(Locale.US) ?: "UNKNOWN"
+                dtlsCipher = stat.members["dtlsCipher"] as? String ?: "unknown"
+                srtpCipher = stat.members["srtpCipher"] as? String ?: "unknown"
                 break
             }
         }
@@ -130,11 +143,12 @@ object CallDiagnosticsCollector {
         var framesDropped = 0L
         var freezeCount = 0
         var encoderImpl = "unknown"
+        var decoderImpl = "unknown"
         var isHardwareEnc = false
-        var txW = 1920
-        var txH = 1080
-        var rxW = 1920
-        var rxH = 1080
+        var txW = 0
+        var txH = 0
+        var rxW = 0
+        var rxH = 0
         var detectedCodec = "unknown"
 
         for (stat in report.statsMap.values) {
@@ -187,6 +201,7 @@ object CallDiagnosticsCollector {
                 "inbound-rtp" -> {
                     val kind = stat.members["kind"] as? String
                     if (kind == "video") {
+                        decoderImpl = stat.members["decoderImplementation"] as? String ?: "unknown"
                         (stat.members["packetsReceived"] as? Number)?.let { videoPacketsRecv = it.toLong() }
                         (stat.members["packetsLost"] as? Number)?.let { videoPacketsLost = it.toLong() }
                         (stat.members["framesDecoded"] as? Number)?.let { framesDecoded = it.toLong() }
@@ -213,15 +228,15 @@ object CallDiagnosticsCollector {
                         !encoderImpl.lowercase(Locale.US).contains("sw")
 
         // 3. Delta rate calculations (Mbps & FPS)
-        val deltaBytesSent = if (lastBytesSent > 0 && bytesSent >= lastBytesSent) bytesSent - lastBytesSent else 0L
-        val deltaBytesRecv = if (lastBytesRecv > 0 && bytesRecv >= lastBytesRecv) bytesRecv - lastBytesRecv else 0L
-        val deltaFramesEnc = if (lastFramesEncoded > 0 && framesEncoded >= lastFramesEncoded) framesEncoded - lastFramesEncoded else 0L
-        val deltaFramesDec = if (lastFramesDecoded > 0 && framesDecoded >= lastFramesDecoded) framesDecoded - lastFramesDecoded else 0L
+        val deltaBytesSent = if (hasPreviousSample && bytesSent >= lastBytesSent) bytesSent - lastBytesSent else 0L
+        val deltaBytesRecv = if (hasPreviousSample && bytesRecv >= lastBytesRecv) bytesRecv - lastBytesRecv else 0L
+        val deltaFramesEnc = if (hasPreviousSample && framesEncoded >= lastFramesEncoded) framesEncoded - lastFramesEncoded else 0L
+        val deltaFramesDec = if (hasPreviousSample && framesDecoded >= lastFramesDecoded) framesDecoded - lastFramesDecoded else 0L
 
-        val deltaVideoLost = if (lastVideoPacketsLost > 0 && videoPacketsLost >= lastVideoPacketsLost) videoPacketsLost - lastVideoPacketsLost else 0L
-        val deltaVideoRecv = if (lastVideoPacketsRecv > 0 && videoPacketsRecv >= lastVideoPacketsRecv) videoPacketsRecv - lastVideoPacketsRecv else 0L
-        val deltaAudioLost = if (lastAudioPacketsLost > 0 && audioPacketsLost >= lastAudioPacketsLost) audioPacketsLost - lastAudioPacketsLost else 0L
-        val deltaAudioRecv = if (lastAudioPacketsRecv > 0 && audioPacketsRecv >= lastAudioPacketsRecv) audioPacketsRecv - lastAudioPacketsRecv else 0L
+        val deltaVideoLost = if (hasPreviousSample && videoPacketsLost >= lastVideoPacketsLost) videoPacketsLost - lastVideoPacketsLost else 0L
+        val deltaVideoRecv = if (hasPreviousSample && videoPacketsRecv >= lastVideoPacketsRecv) videoPacketsRecv - lastVideoPacketsRecv else 0L
+        val deltaAudioLost = if (hasPreviousSample && audioPacketsLost >= lastAudioPacketsLost) audioPacketsLost - lastAudioPacketsLost else 0L
+        val deltaAudioRecv = if (hasPreviousSample && audioPacketsRecv >= lastAudioPacketsRecv) audioPacketsRecv - lastAudioPacketsRecv else 0L
 
         lastBytesSent = bytesSent
         lastBytesRecv = bytesRecv
@@ -246,7 +261,7 @@ object CallDiagnosticsCollector {
         // 4. System thermals & memory
         var thermalStatus = "NORMAL"
         try {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val pm = context?.getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 thermalStatus = when (pm.currentThermalStatus) {
                     PowerManager.THERMAL_STATUS_NONE -> "NORMAL (0)"
@@ -273,7 +288,7 @@ object CallDiagnosticsCollector {
             audioPacketsReceived = audioPacketsRecv,
             videoPacketsReceived = videoPacketsRecv,
             framesDecoded = framesDecoded,
-            estimatedBandwidthKbps = bweKbps.coerceAtLeast((txMbps * 1000).toInt())
+            estimatedBandwidthKbps = bweKbps
         )
 
         // 6. Periodic 10-Second Compact Logging (Single Thread-Safe Tick)
@@ -281,6 +296,9 @@ object CallDiagnosticsCollector {
             val txKbps = (txMbps * 1000).toLong()
             val rxKbps = (rxMbps * 1000).toLong()
             com.directvc.log.DeviceLog.logStatsSummary(txKbps, rxKbps, txFps, rxFps)
+            com.directvc.log.DeviceLog.logReceivePipeline(
+                videoPacketsRecv, framesDecoded, decoderImpl, rttMs, bweKbps, videoLossPct, audioLossPct
+            )
         }
 
         // 7. Build Snapshot
@@ -297,15 +315,21 @@ object CallDiagnosticsCollector {
             videoCodec = detectedCodec,
             encoderImpl = encoderImpl,
             isHardwareEnc = isHardwareEnc,
-            txResolution = "${txW}x${txH}",
+            txResolution = if (txW > 0 && txH > 0) "${txW}x${txH}" else "Unknown",
             txFps = txFps,
-            rxResolution = "${rxW}x${rxH}",
+            rxResolution = if (rxW > 0 && rxH > 0 && framesDecoded > 0) "${rxW}x${rxH}" else "Unknown",
             rxFps = rxFps,
+            receivedVideoPackets = videoPacketsRecv,
+            decodedVideoFrames = framesDecoded,
+            decoderImpl = decoderImpl,
+            transportState = transportState,
+            dtlsCipher = dtlsCipher,
+            srtpCipher = srtpCipher,
             framesDropped = framesDropped,
             freezeCount = freezeCount,
             thermalStatus = thermalStatus,
             memoryPssMb = memoryPssMb,
-            timestampMs = now
+            timestampMs = System.currentTimeMillis()
         )
 
         return latestSnapshot
@@ -317,7 +341,7 @@ object CallDiagnosticsCollector {
             append("1. PATH & CONNECTION (Direct vs Relay Check)\n")
             append("   Path: ").append(snapshot.path).append("\n")
             append("   Latency (RTT): ").append(snapshot.rttMs).append(" ms\n")
-            append("   Transport Status: ACTIVE\n\n")
+            append("   Transport Status: ").append(snapshot.transportState).append("\n\n")
 
             append("2. NETWORK QUALITY (Packet Loss & Throughput)\n")
             append(String.format(Locale.US, "   Bitrate: Tx %.2f Mbps | Rx %.2f Mbps\n", snapshot.txVideoMbps, snapshot.rxVideoMbps))
@@ -328,14 +352,22 @@ object CallDiagnosticsCollector {
             append("   Codec: ").append(snapshot.videoCodec).append(" (").append(snapshot.encoderImpl).append(") [HW: ").append(if (snapshot.isHardwareEnc) "YES" else "NO").append("]\n")
             append(String.format(Locale.US, "   Outgoing: %s @ %.1f fps\n", snapshot.txResolution, snapshot.txFps))
             append(String.format(Locale.US, "   Incoming: %s @ %.1f fps\n", snapshot.rxResolution, snapshot.rxFps))
+            append("   Receive: ").append(when {
+                snapshot.receivedVideoPackets == 0L -> "No video packets received"
+                snapshot.decodedVideoFrames == 0L -> "Packets arriving; no decoded frames"
+                snapshot.rxFps == 0.0 -> "No new decoded frames"
+                else -> "Decoding video"
+            }).append("\n")
+            append("   Decoder: ").append(snapshot.decoderImpl).append("\n")
             append("   Health: ").append(snapshot.framesDropped).append(" dropped | ").append(snapshot.freezeCount).append(" freezes\n\n")
 
             append("4. THERMAL & STABILITY (SD 8 Gen 2/3 Heat Check)\n")
             append("   Thermals: ").append(snapshot.thermalStatus).append("\n")
-            append("   Memory: ").append(snapshot.memoryPssMb).append(" MB PSS\n\n")
+            append("   Java heap: ").append(snapshot.memoryPssMb).append(" MB\n\n")
 
             append("5. SECURITY & CIPHER VERIFICATION\n")
-            append("   Media Security: SRTP_AEAD_AES_256_GCM (DTLS 1.2)\n")
+            append("   Media Security: ").append(snapshot.srtpCipher).append("\n")
+            append("   DTLS Cipher: ").append(snapshot.dtlsCipher).append("\n")
             append("   Signaling Security: Ephemeral X25519 + AES-256-GCM\n")
             append("======================================================")
         }

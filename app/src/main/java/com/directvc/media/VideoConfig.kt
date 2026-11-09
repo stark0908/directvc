@@ -35,6 +35,10 @@ object VideoConfig {
     const val BITRATE_1080P_TARGET = 3_500_000 // 3.5 Mbps
     const val BITRATE_1080P_MAX = 6_000_000    // 6.0 Mbps
 
+    // Profile minima select the starting quality, not a floor during congestion.
+    // Let WebRTC reduce video below 600 kbps and preserve audio on weak paths.
+    const val CONGESTION_MIN_BITRATE_BPS = 0
+
     // Default starting bounds
     const val BITRATE_MIN_BPS = BITRATE_720P_MIN
     const val BITRATE_TARGET_WIFI_5G_BPS = BITRATE_720P_TARGET

@@ -289,6 +289,7 @@ class SimulatedPhone(
     var sessionReplaced = false
     var handshakeFailedReason: String? = null
     var handshakeTimedOut = false
+    var remoteHangupCount = 0
     val sentMessages = mutableListOf<JSONObject>()
     val receivedMessages = mutableListOf<JSONObject>()
 
@@ -334,6 +335,16 @@ class SimulatedPhone(
             listener = object : SessionRouterListener {
                 override fun sendRelayMessage(json: JSONObject) {
                     recoveryCoordinator.sendRelayOrRecoveryPayload(json)
+                }
+
+                override fun sendTerminalMessage(json: JSONObject) {
+                    recoveryCoordinator.sendTerminalPayload(json)
+                }
+
+                override fun onEndCallReceived() {
+                    remoteHangupCount++
+                    callStateMachine.transitionTo(CallState.CALL_ENDED)
+                    recoveryCoordinator.stop()
                 }
 
                 override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (sdp: String) -> Unit) {
@@ -489,6 +500,42 @@ class SimulatedPhone(
 }
 
 class SessionRouterFlowTest {
+
+    @Test
+    fun remoteHangupUsesDaemonWhenOpenDataChannelDropsMessages() {
+        val scheduler = TestSessionScheduler()
+        val (phoneA, phoneB, bus) = setupTestPair(scheduler)
+        onPeersPresent(phoneA, phoneB, bus)
+        phoneA.dataChannelWrapper.peerWrapper = null
+        assertTrue(phoneA.router.sendEndCall())
+        assertEquals(CallState.CALL_ENDED, phoneB.callStateMachine.currentState)
+        assertEquals(1, phoneB.remoteHangupCount)
+        phoneB.recoveryCoordinator.triggerReconnect()
+        phoneB.recoveryCoordinator.handleIncomingReconnect()
+        scheduler.advanceTimeBy(65_000)
+        assertEquals(CallState.CALL_ENDED, phoneB.callStateMachine.currentState)
+    }
+
+    @Test
+    fun remoteHangupOverBothPathsIsHandledOnce() {
+        val scheduler = TestSessionScheduler()
+        val (phoneA, phoneB, bus) = setupTestPair(scheduler)
+        onPeersPresent(phoneA, phoneB, bus)
+        assertTrue(phoneA.router.sendEndCall())
+        assertEquals(1, phoneB.remoteHangupCount)
+        assertEquals(CallState.CALL_ENDED, phoneB.callStateMachine.currentState)
+    }
+
+    @Test
+    fun unencryptedOrForgedHangupCannotEndVerifiedSession() {
+        val scheduler = TestSessionScheduler()
+        val (phoneA, phoneB, bus) = setupTestPair(scheduler)
+        onPeersPresent(phoneA, phoneB, bus)
+        phoneB.router.onRelayMessageReceived(JSONObject().put("t", "end_call"))
+        phoneB.router.onRelayMessageReceived(JSONObject().put("t", "enc").put("ctr", 999).put("ct", "forged"))
+        assertEquals(0, phoneB.remoteHangupCount)
+        assertEquals(CallState.CONNECTED, phoneB.callStateMachine.currentState)
+    }
 
     private fun setupTestPair(scheduler: TestSessionScheduler): Triple<SimulatedPhone, SimulatedPhone, SimulatedNetworkBus> {
         val identityA = SoftwareIdentitySigner()

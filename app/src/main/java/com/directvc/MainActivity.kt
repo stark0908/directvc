@@ -1638,6 +1638,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     recoveryCoordinator.sendRelayOrRecoveryPayload(json)
                 }
 
+                override fun sendTerminalMessage(json: JSONObject) {
+                    recoveryCoordinator.sendTerminalPayload(json)
+                }
+
+                override fun onEndCallReceived() {
+                    this@MainActivity.onEndCallReceived()
+                }
+
                 override fun onCreateOffer(gen: Int, isIceRestart: Boolean, onSdpReady: (String) -> Unit) {
                     val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
                     val engine = webRtcEngine ?: run {
@@ -1919,6 +1927,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         updatePresenceDots(serverConnected = true, peerOnline = true)
         runOnUiThread {
             if (signalingClient?.mode == "call") {
+                if (callStateMachine.currentState in setOf(CallState.HANDSHAKE, CallState.CONNECTING,
+                        CallState.CONNECTED, CallState.RECONNECTING, CallState.CALL_ENDED)) return@runOnUiThread
                 if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
                     setUiState(UiState.Standby(
                         peerLabel = "User is Online",
@@ -2390,7 +2400,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onP2PMediaConnected() {
         runOnUiThread {
-            signalingClient?.disconnect()
+            if (callStateMachine.currentState !in setOf(
+                    CallState.HANDSHAKE, CallState.CONNECTING, CallState.CONNECTED, CallState.RECONNECTING
+                )) return@runOnUiThread
+            // Keep the authenticated control socket for reliable hangup and recovery.
+            // Media still travels exclusively over the direct WebRTC connection.
+            if (callStateMachine.currentState == CallState.CONNECTED) return@runOnUiThread
 
             CallService.activeEngine = webRtcEngine
             CallService.activeSessionRouter = sessionRouter
@@ -2462,6 +2477,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     // DataChannelListener implementation
     override fun onEndCallReceived() {
         runOnUiThread {
+            com.directvc.log.DeviceLog.logRecovery("REMOTE_CALL_ENDED")
             terminateCallLocally(showEnded = true)
         }
     }
@@ -2668,6 +2684,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun terminateCallAndExit() {
+        com.directvc.log.DeviceLog.logRecovery("LOCAL_CALL_ENDED")
+        sessionRouter?.sendEndCall()
         dataChannelController.sendEndCall()
         terminateCallLocally(showEnded = true)
     }
@@ -2819,7 +2837,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                             secondsCount
                         )
                         val advisoryState = networkHealthEvaluator.update(
-                            bweKbps = snapshot.bweKbps.coerceAtLeast((snapshot.txVideoMbps * 1000).toInt()),
+                            bweKbps = snapshot.bweKbps,
                             rttMs = snapshot.rttMs,
                             lossPct = snapshot.videoLossPct,
                             jitterMs = snapshot.videoJitterMs

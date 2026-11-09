@@ -53,6 +53,8 @@ class DefaultSessionScheduler(
 
 interface SessionRouterListener {
     fun sendRelayMessage(json: JSONObject)
+    fun sendTerminalMessage(json: JSONObject) = sendRelayMessage(json)
+    fun onEndCallReceived() {}
     fun onCreateOffer(gen: Int, isIceRestart: Boolean, onOfferReady: (sdp: String) -> Unit)
     fun onOfferReceived(sdp: String, gen: Int, onAnswerReady: (sdp: String) -> Unit)
     fun onAnswerReceived(sdp: String, gen: Int)
@@ -425,6 +427,7 @@ class SessionRouter(
 
     private fun handleDecryptedPayload(hm: SessionHandshakeManager, decrypted: JSONObject) {
         when (decrypted.optString("t")) {
+            "end_call" -> listener.onEndCallReceived()
             "offer" -> {
                 val gen = decrypted.optInt("gen", 1)
                 val sdp = decrypted.getString("sdp")
@@ -497,6 +500,15 @@ class SessionRouter(
                 }
             }
         }
+    }
+
+    /** Bind hangup to the verified session; a stale/forged relay cannot end another call. */
+    @Synchronized
+    fun sendEndCall(): Boolean {
+        val hm = activeHandshakeManager ?: currentHandshakeManager ?: return false
+        if (!hm.peerSignatureVerified || hm.sendKey == null) return false
+        listener.sendTerminalMessage(hm.encryptPayload(JSONObject().put("t", "end_call")))
+        return true
     }
 
     @Synchronized

@@ -343,6 +343,12 @@ object DeviceLog {
         logEntry("ERROR", "component=$component type=$errorType")
     }
 
+    fun logReceivePipeline(packets: Long, frames: Long, decoder: String, rttMs: Int, bweKbps: Int,
+                           videoLoss: Double, audioLoss: Double) {
+        logEntry("RECEIVE_PIPELINE", "packets=$packets frames=$frames decoder=$decoder rtt_ms=$rttMs bwe_kbps=$bweKbps " +
+            String.format(Locale.US, "video_loss_pct=%.1f audio_loss_pct=%.1f", videoLoss, audioLoss))
+    }
+
     fun logRecovery(step: String) {
         logEntry("RECOVERY", "step=$step")
     }

@@ -31,6 +31,13 @@ class RecoveryCoordinator(
         closeEngine()
     }
 
+    /** TCP signaling remains available when the media/data-channel path is congested. */
+    fun sendTerminalPayload(json: JSONObject) {
+        if (stopped) return
+        dataChannelController.sendEncryptedPayload(json)
+        if (isDaemonAuthenticated()) sendDaemonRelay(json)
+    }
+
     /** Transport retries must not replace the deadlines of an active call attempt. */
     fun onServerUnreachable(error: String): Boolean {
         if (stopped) return false
@@ -139,6 +146,7 @@ class RecoveryCoordinator(
 
     fun triggerReconnect() {
         if (stopped) return
+        if (callStateMachine.currentState == CallState.CALL_ENDED) return
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }
@@ -151,6 +159,7 @@ class RecoveryCoordinator(
 
     fun handleIncomingReconnect() {
         if (stopped) return
+        if (callStateMachine.currentState == CallState.CALL_ENDED) return
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }

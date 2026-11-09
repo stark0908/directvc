@@ -10,7 +10,7 @@ The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requir
 
 - Both users open the app and connect to the signaling server.
 - One user taps **Start Call**; the other accepts or declines in the app. Opening the app alone does not start a call.
-- Once the direct connection is established, the clients disconnect from signaling. They can reconnect to the daemon for connection recovery.
+- During calls the authenticated signaling socket stays connected for encrypted hangup and recovery messages. Hangup is sent over both signaling and the data channel; audio and video remain direct P2P.
 - Camera video starts with a 720p profile. The 1080p profile is selected when both peers enable FHD, subject to hardware capabilities, bandwidth, and thermal limits.
 - Hardware HEVC is preferred, with hardware H.264 fallback. The engine supports audio-only operation when suitable video hardware is unavailable.
 - Screen sharing uses Android's capture consent flow and adapts resolution to the display and codec capabilities.

@@ -139,9 +139,6 @@ class WebRtcEngine(
     override var dataChannel: DataChannel? = null
         private set
 
-    var isDisconnectedFromDaemon = false
-        private set
-
     override fun attachLocalSink(sink: VideoSink) {
         localSink?.let { localVideoTrack?.removeSink(it) }
         localSink = sink
@@ -275,14 +272,10 @@ class WebRtcEngine(
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
                 com.directvc.log.DeviceLog.logIceConnection(state.name)
                 when (state) {
-                    PeerConnection.IceConnectionState.CONNECTED -> {
-                        // Section 1.1 & 7.3: ICE established; full media activation awaits PeerConnectionState.CONNECTED (DTLS completion)
-                        isDisconnectedFromDaemon = true
-                    }
                     PeerConnection.IceConnectionState.DISCONNECTED -> {
                         // Grace period of 1 second before triggering restart (Section 2.2)
                         handler.postDelayed({
-                            if (peerConnection?.iceConnectionState() == PeerConnection.IceConnectionState.DISCONNECTED) {
+                            if (!isClosed && peerConnection?.iceConnectionState() == PeerConnection.IceConnectionState.DISCONNECTED) {
                                 listener.onConnectionLostTriggerReconnect()
                             }
                         }, 1000)
@@ -297,7 +290,6 @@ class WebRtcEngine(
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
                 com.directvc.log.DeviceLog.logPeerConnection(newState.name)
                 if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
-                    isDisconnectedFromDaemon = true
                     verifyNegotiatedCiphers()
                     handler.post { if (!isClosed) listener.onP2PMediaConnected() }
                 }
@@ -404,7 +396,7 @@ class WebRtcEngine(
         val initialBitrate = startingBitrateBps.coerceIn(minBps, maxBps)
 
         pc.setBitrate(
-            minBps,
+            VideoConfig.CONGESTION_MIN_BITRATE_BPS,
             initialBitrate,
             maxBps
         )
@@ -416,7 +408,7 @@ class WebRtcEngine(
                 // Section 4.3: Preserve frame rate for camera
                 params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
                 for (encoding in params.encodings) {
-                    encoding.minBitrateBps = minBps
+                    encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
                     encoding.maxBitrateBps = maxBps
                     encoding.maxFramerate = VideoConfig.CAMERA_FPS_TARGET
                 }
@@ -502,7 +494,6 @@ class WebRtcEngine(
         val height = if (is1080p) VideoConfig.CAMERA_HEIGHT_1080P else VideoConfig.CAMERA_HEIGHT_720P
         val fps = VideoConfig.CAMERA_FPS_TARGET
 
-        val minBps = if (is1080p) VideoConfig.BITRATE_1080P_MIN else VideoConfig.BITRATE_720P_MIN
         val targetBps = if (is1080p) VideoConfig.BITRATE_1080P_TARGET else VideoConfig.BITRATE_720P_TARGET
         val maxBps = if (is1080p) VideoConfig.BITRATE_1080P_MAX else VideoConfig.BITRATE_720P_MAX
 
@@ -511,7 +502,7 @@ class WebRtcEngine(
             requestKeyframe()
         } catch (_: Throwable) {}
 
-        peerConnection?.setBitrate(minBps, targetBps, maxBps)
+        peerConnection?.setBitrate(VideoConfig.CONGESTION_MIN_BITRATE_BPS, targetBps, maxBps)
 
         for (sender in peerConnection?.senders ?: emptyList()) {
             val track = sender.track()
@@ -519,7 +510,7 @@ class WebRtcEngine(
                 val params = sender.parameters
                 params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
                 for (encoding in params.encodings) {
-                    encoding.minBitrateBps = minBps
+                    encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
                     encoding.maxBitrateBps = maxBps
                     encoding.maxFramerate = fps
                 }
@@ -580,7 +571,7 @@ class WebRtcEngine(
             // 3. Switch sender parameters to screen share profile:
             // MAINTAIN_RESOLUTION, 4.0 Mbps target, 60 FPS
             peerConnection?.setBitrate(
-                ScreenShareConfig.BITRATE_MIN_BPS,
+                VideoConfig.CONGESTION_MIN_BITRATE_BPS,
                 ScreenShareConfig.BITRATE_TARGET_BPS,
                 ScreenShareConfig.BITRATE_MAX_BPS
             )
@@ -590,7 +581,7 @@ class WebRtcEngine(
                     val params = sender.parameters
                     params.degradationPreference = ScreenShareConfig.DEGRADATION_PREFERENCE
                     for (encoding in params.encodings) {
-                        encoding.minBitrateBps = ScreenShareConfig.BITRATE_MIN_BPS
+                        encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
                         encoding.maxBitrateBps = ScreenShareConfig.BITRATE_MAX_BPS
                         encoding.maxFramerate = finalFps
                     }
@@ -644,19 +635,18 @@ class WebRtcEngine(
             stopCameraCapture()
         }
 
-        val minBps = if (is1080pMode) VideoConfig.BITRATE_1080P_MIN else VideoConfig.BITRATE_720P_MIN
         val targetBps = if (is1080pMode) VideoConfig.BITRATE_1080P_TARGET else VideoConfig.BITRATE_720P_TARGET
         val maxBps = if (is1080pMode) VideoConfig.BITRATE_1080P_MAX else VideoConfig.BITRATE_720P_MAX
 
         // Restore camera bitrate and degradation parameters
-        peerConnection?.setBitrate(minBps, targetBps, maxBps)
+        peerConnection?.setBitrate(VideoConfig.CONGESTION_MIN_BITRATE_BPS, targetBps, maxBps)
 
         for (sender in peerConnection?.senders ?: emptyList()) {
             if (sender.track() is VideoTrack) {
                 val params = sender.parameters
                 params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
                 for (encoding in params.encodings) {
-                    encoding.minBitrateBps = minBps
+                    encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
                     encoding.maxBitrateBps = maxBps
                     encoding.maxFramerate = VideoConfig.CAMERA_FPS_TARGET
                 }

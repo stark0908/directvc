@@ -1,5 +1,15 @@
 # Final review fixes
 
+## Physical-device findings (2026-11-09, v1.3.2)
+
+- [x] ~~Remote hangup falls into recovery.~~ Keep the authenticated signaling socket during calls and send a session-encrypted hangup over both signaling and SCTP before teardown. Ignore recovery/connected callbacks after termination. Regression covers an OPEN data channel that accepts but drops the hangup, duplicate paths, and forged hangup messages. Both phones need the updated app; server source is unchanged.
+- [x] ~~Diagnostics invents incoming 1920x1080 when no decoded dimensions exist.~~ Show Unknown until actual dimensions and decoded frames exist; show transport/ciphers from stats, receive progress, decoder implementation, and correctly label Java heap. Count FPS/loss increments from zero and avoid negative rates after counter resets.
+- [x] ~~Bandwidth handling masks congestion and prevents video from adapting below its profile minimum.~~ Use the actual bandwidth estimate without raising it to the sending rate; remove enforced video bitrate floors for camera and screen sharing. Add sanitized receive-pipeline telemetry.
+- [x] ~~Regression tests, lint, and debug/release compilation for these changes.~~ 129 tests passed, zero failures/errors; both APKs built; lint passed with zero errors and 164 warnings. Build log: `/tmp/directvc-call-fixes-build.log`.
+- [ ] Verify the original missing-video failure on two physical phones with the updated APK. Screenshots show up to 97.5% video loss, 66.7% audio loss, 1,384 ms RTT, and zero incoming decoded frames. These explain the absence of usable video but do not establish the underlying network/codec cause. Only the Samsung is connected to ADB; user selected continuing with that phone only.
+
+Captured original call: connected at 21:56:51 IST, entered final recovery at 22:01:36, hit the 60-second recovery timeout at 22:02:36, and reached CALL_ENDED only at 22:03:02. The incoming renderer received zero frames in the captured WebRTC logs. Device diagnostics are preserved at `/tmp/directvc-hangup-device.log` and process logs at `/tmp/directvc-call-process.log`. These changes are local and have not been published as a new release.
+
 Fix issues in the order below. Checked and struck-through items have been implemented; final verification is recorded below.
 
 - [x] ~~1. [P1] Bandwidth recovery can override camera-off, background, and audio-focus restrictions.~~ Centralized transmission policy combines all restrictions; recovery only removes the bandwidth restriction.
