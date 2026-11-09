@@ -629,6 +629,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 isMicMuted = isMicMuted,
                 isCameraOff = isCameraOff,
                 isScreenSharing = isScreenSharing,
+                isRemoteCameraOff = !peerCameraOn,
                 audioDevice = audioRouter.currentRoute
             ))
             startStatsLogging()
@@ -668,6 +669,28 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun formatEightDigitCode(raw: String): String {
         val clean = raw.filter { it.isDigit() }
         return if (clean.length == 8) "${clean.take(4)}  ${clean.drop(4)}" else raw
+    }
+
+    private fun renderRemoteVideoOverlay(state: UiState.InCall) {
+        val message = when {
+            state.isRemoteOnHold -> "Call on Hold" to "Peer received a cellular phone call."
+            state.isRemoteCameraOff -> "Camera Off" to "Audio continuing. Peer turned their camera off."
+            state.isRemoteVideoPaused -> "Peer's Video Paused" to "Audio continuing. Screen locked or phone in pocket."
+            else -> null
+        }
+        if (message == null) {
+            remoteVideoPausedOverlay.visibility = View.GONE
+            tvRemotePausedTitle.visibility = View.GONE
+            tvRemotePausedSubtext.visibility = View.GONE
+            return
+        }
+
+        remoteVideoPausedOverlay.visibility = View.VISIBLE
+        tvPausedAvatarInitial.text = "U"
+        tvRemotePausedTitle.text = message.first
+        tvRemotePausedSubtext.text = message.second
+        tvRemotePausedTitle.visibility = View.VISIBLE
+        tvRemotePausedSubtext.visibility = View.VISIBLE
     }
 
     private fun render(state: UiState) {
@@ -1032,7 +1055,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     llStatusIndicators.visibility = View.GONE
                     btnServerSettings.visibility = View.GONE
                     remoteVideoView.visibility = View.VISIBLE
-                    remoteVideoPausedOverlay.visibility = if (state.isRemoteVideoPaused || state.isRemoteOnHold) View.VISIBLE else View.GONE
+                    renderRemoteVideoOverlay(state)
                     return
                 }
 
@@ -1044,19 +1067,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 remoteVideoView.visibility = if (state.isVideo) View.VISIBLE else View.GONE
                 localVideoView.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
 
-                if (state.isRemoteOnHold) {
-                    remoteVideoPausedOverlay.visibility = View.VISIBLE
-                    tvPausedAvatarInitial.text = "U"
-                    tvRemotePausedTitle.text = "Call on Hold"
-                    tvRemotePausedSubtext.text = "Peer received a cellular phone call."
-                } else if (state.isRemoteVideoPaused) {
-                    remoteVideoPausedOverlay.visibility = View.VISIBLE
-                    tvPausedAvatarInitial.text = "U"
-                    tvRemotePausedTitle.text = "Peer's Video Paused"
-                    tvRemotePausedSubtext.text = "Audio continuing. Screen locked or phone in pocket."
-                } else {
-                    remoteVideoPausedOverlay.visibility = View.GONE
-                }
+                renderRemoteVideoOverlay(state)
 
                 if (!areInCallControlsVisible) {
                     controlsLayout.visibility = View.GONE
@@ -1868,6 +1879,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         isMicMuted = isMicMuted,
                         isCameraOff = isCameraOff,
                         isScreenSharing = isScreenSharing,
+                        isRemoteCameraOff = !peerCameraOn,
                         audioDevice = audioRouter.currentRoute
                     ))
                 }
@@ -2523,6 +2535,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onCameraStateChanged(isOn: Boolean) {
         peerCameraOn = isOn
         mediaWatchdog.updatePeerState(cameraOn = peerCameraOn, paused = peerAudioPaused, videoPaused = peerVideoPaused)
+        runOnUiThread {
+            if (currentUiState is UiState.InCall) {
+                setUiState((currentUiState as UiState.InCall).copy(isRemoteCameraOff = !isOn))
+            }
+        }
     }
 
     override fun onPausedStateChanged(isPaused: Boolean) {
