@@ -12,6 +12,11 @@ sealed class UiState {
     sealed class Pairing : UiState() {
         object EnterAddress : Pairing()
         object Connecting : Pairing()
+        object WaitingForPeer : Pairing()
+        object ExchangingCodes : Pairing()
+        object Confirming : Pairing()
+        object WindowClosed : Pairing()
+        object ServerUnreachable : Pairing()
         data class CompareCode(val code: String) : Pairing()
         data class AwaitingApproval(val code: String) : Pairing()
         data class Failed(val reason: String) : Pairing()

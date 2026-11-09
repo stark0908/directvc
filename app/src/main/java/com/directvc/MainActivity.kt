@@ -181,6 +181,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var storage: SharedPreferencesAppStorage
     private lateinit var identitySigner: IdentitySigner
     private lateinit var pairingManager: PairingManager
+    private lateinit var pairingConnectionController: PairingConnectionController
     private lateinit var callStateMachine: CallStateMachine
     private lateinit var audioRouter: AudioRouter
     private lateinit var networkMonitor: NetworkMonitor
@@ -267,6 +268,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         storage = SharedPreferencesAppStorage(this)
         identitySigner = AndroidKeystoreIdentitySigner(context = this)
         pairingManager = PairingManager(identitySigner, storage)
+        pairingConnectionController = PairingConnectionController(pairingManager, storage)
         callStateMachine = CallStateMachine(this, mainHandler)
         audioRouter = AudioRouter(this, this)
         networkMonitor = NetworkMonitor(this)
@@ -520,7 +522,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun scheduleApprovalCheck() {
         cancelApprovalCheck()
         val runnable = Runnable {
-            if (currentUiState is UiState.Pairing.AwaitingApproval || !storage.isServerApproved()) {
+            if (signalingClient?.mode == "call" && pairingConnectionController.pendingApproval() != null) {
                 signalingClient?.connect()
             }
         }
@@ -764,7 +766,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 tvAwaitingApproval.visibility = View.GONE
             }
 
-            is UiState.Pairing.Connecting -> {
+            UiState.Pairing.Connecting,
+            UiState.Pairing.WaitingForPeer,
+            UiState.Pairing.ExchangingCodes,
+            UiState.Pairing.Confirming,
+            UiState.Pairing.WindowClosed,
+            UiState.Pairing.ServerUnreachable -> {
                 waitingLayout.visibility = View.VISIBLE
                 btnServerSettings.visibility = View.VISIBLE
                 btnStateAction.visibility = View.GONE
@@ -777,9 +784,27 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
                 tvPeerAvatarInitial.text = "U"
 
-                pbConnecting.visibility = View.VISIBLE
-                tvWaitingText.text = "Connecting to Server…"
-                tvWaitingSubtext.text = "Joining secure pairing room on Azure VM…"
+                pbConnecting.visibility = if (state == UiState.Pairing.WindowClosed) View.GONE else View.VISIBLE
+                val (title, message) = when (state) {
+                    UiState.Pairing.WaitingForPeer -> "Waiting for the Other Phone…" to
+                        "Connected to server. Open the app on the other phone and start pairing."
+                    UiState.Pairing.ExchangingCodes -> "Verifying Peer…" to
+                        "Exchanging verification codes with the other phone."
+                    UiState.Pairing.Confirming -> "Waiting for Peer Confirmation…" to
+                        "You confirmed the code. The other phone must also tap Match."
+                    UiState.Pairing.WindowClosed -> "Pairing Is Closed" to
+                        "Run directvc pair on the server, then tap Try Pairing Again."
+                    UiState.Pairing.ServerUnreachable -> "Unable to Connect to Server" to
+                        "Check the server address and your connection. Retrying…"
+                    else -> "Connecting to Server…" to "Joining the pairing room…"
+                }
+                tvWaitingText.text = title
+                tvWaitingSubtext.text = message
+                if (state == UiState.Pairing.WindowClosed) {
+                    btnStateAction.visibility = View.VISIBLE
+                    btnStateAction.text = "Try Pairing Again"
+                    btnStateAction.setOnClickListener { startPairingFlow() }
+                }
 
                 pairingContainer.visibility = View.VISIBLE
                 btnStartPairing.visibility = View.GONE
@@ -837,8 +862,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
                 tvPeerAvatarInitial.text = "U"
 
-                tvWaitingText.text = "Codes Matched!"
-                tvWaitingSubtext.text = "Run approval command on your VM terminal."
+                val hasCode = state.code.matches(Regex("[0-9]{8}"))
+                tvWaitingText.text = if (hasCode) "Codes Matched!" else "Awaiting Server Approval"
+                tvWaitingSubtext.text = if (hasCode) "Both phones confirmed. Run the approval command on your server."
+                    else "This device has a pinned peer. Check pending pairing on the server with directvc pending."
 
                 pairingContainer.visibility = View.VISIBLE
                 btnStartPairing.visibility = View.GONE
@@ -846,8 +873,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 tvPairingInstructions.visibility = View.GONE
                 pairingActions.visibility = View.GONE
 
-                terminalApprovalCard.visibility = View.VISIBLE
-                tvApprovalCommand.text = "directvc approve ${state.code}"
+                terminalApprovalCard.visibility = if (hasCode) View.VISIBLE else View.GONE
+                tvApprovalCommand.text = if (hasCode) "directvc approve ${state.code}" else ""
                 tvAwaitingApproval.visibility = View.VISIBLE
                 tvAwaitingApproval.text = "Awaiting Server Confirmation (directvc approve)…"
             }
@@ -1171,8 +1198,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 }
 
                 // Priority 6: Pairing Steps in Progress -> Return to Step 1
-                if (currentUiState is UiState.Pairing.CompareCode || currentUiState is UiState.Pairing.AwaitingApproval) {
+                if (currentUiState is UiState.Pairing && currentUiState != UiState.Pairing.EnterAddress) {
                     cancelApprovalCheck()
+                    signalingClient?.disconnect()
                     setUiState(UiState.Pairing.EnterAddress)
                     return
                 }
@@ -1494,6 +1522,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun startPairingFlow() {
+        cancelApprovalCheck()
         requestBatteryOptimizationExemptionIfNeeded()
         if (!ensureIdentityKeyOrHandleMissing()) return
 
@@ -1530,7 +1559,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             confirmPayload.nonces,
             confirmPayload.sig
         )
-        setUiState(UiState.Pairing.AwaitingApproval(pairingManager.derivedCode ?: ""))
+        setUiState(pairingConnectionController.onLocalMatchConfirmed())
     }
 
     private fun requestResetWithScreenLock() {
@@ -1871,7 +1900,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onServerUnreachable(error: String) {
         updatePresenceDots(serverConnected = false, peerOnline = false)
-        if (currentUiState is UiState.Pairing.AwaitingApproval || !storage.isServerApproved()) {
+        if (signalingClient?.mode == "pair") {
+            setUiState(UiState.Pairing.ServerUnreachable)
+            return // SignalingClient owns transport retries; this is not approval polling.
+        }
+        if (pairingConnectionController.pendingApproval() != null) {
             scheduleApprovalCheck()
             return
         }
@@ -1896,8 +1929,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         updatePresenceDots(serverConnected = true, peerOnline = false)
         runOnUiThread {
             cancelApprovalCheck()
-            storage.setServerApproved(true)
-            storage.setPendingApprovalCode(null)
+            val mode = signalingClient?.mode ?: return@runOnUiThread
+            val pairingState = pairingConnectionController.onAuthenticated(mode)
+            if (pairingState != null) {
+                setUiState(pairingState)
+                return@runOnUiThread
+            }
             if (currentUiState is UiState.Pairing.AwaitingApproval) {
                 Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
             }
@@ -1990,15 +2027,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 return@runOnUiThread
             }
             if (code == 4403) {
-                if (currentUiState is UiState.Pairing.AwaitingApproval || !storage.isServerApproved()) {
-                    val codeStr = (currentUiState as? UiState.Pairing.AwaitingApproval)?.code
-                        ?: storage.getPendingApprovalCode()
-                        ?: ""
-                    if (currentUiState !is UiState.Pairing.AwaitingApproval) {
-                        setUiState(UiState.Pairing.AwaitingApproval(codeStr))
+                val pairingState = pairingConnectionController.onForbidden(signalingClient?.mode ?: "")
+                if (pairingState != null) {
+                    cancelApprovalCheck()
+                    setUiState(pairingState)
+                    if (pairingState is UiState.Pairing.AwaitingApproval) {
+                        scheduleApprovalCheck()
+                    } else {
+                        signalingClient?.disconnect()
                     }
-                    tvAwaitingApproval.text = "Waiting for terminal approval (directvc approve $codeStr)… Retrying in 4s"
-                    scheduleApprovalCheck()
                     return@runOnUiThread
                 }
                 showErrorState("Key Not Approved", "This device is not approved by server.", "Pair Again") {
@@ -2021,6 +2058,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     pairingManager.resetPairing()
                 }
                 val commitBytes = pairingManager.startPairing()
+                setUiState(UiState.Pairing.ExchangingCodes)
                 val commitJson = JSONObject().apply {
                     put("t", "commit")
                     put("c", CryptoUtils.toBase64Url(commitBytes))
@@ -2035,17 +2073,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     override fun onPairDone() {
-        pairingManager.onPairingDone()
         runOnUiThread {
-            val code = pairingManager.derivedCode ?: ""
-            setUiState(UiState.Pairing.AwaitingApproval(code))
-            tvAwaitingApproval.text = "Keys verified! Waiting for terminal approval on server…"
+            setUiState(pairingConnectionController.onPairingDone())
             startCallFlow()
         }
     }
 
     override fun onPairFailed(reason: String) {
         runOnUiThread {
+            cancelApprovalCheck()
+            pairingManager.abortPairing(reason)
+            signalingClient?.disconnect()
             setUiState(UiState.Pairing.Failed(reason))
         }
     }
