@@ -46,3 +46,22 @@ Artifacts:
 - [x] 114 Android tests passed; debug/release APK builds and lint passed (zero errors, 173 warnings).
 - [x] Uncached Go race tests, go vet, and static Linux amd64 server build passed.
 - [x] APKs and server binary packaged with SHA-256 checksums for release publication.
+
+## Post-release fix: single-phone pairing status
+
+- [x] ~~Closed pairing windows incorrectly displayed Codes Matched.~~ Pair-mode 4403 now shows Pairing Is Closed with a directvc pair instruction and manual retry.
+- [x] ~~A lone phone had no distinct waiting state.~~ Successful pairing-room admission shows Waiting for the Other Phone without changing approval or pinning a peer.
+- [x] ~~Pair-mode authentication incorrectly marked the device approved and erased pending codes.~~ Only successful call-mode authentication records server approval.
+- [x] ~~Local Match displayed success before peer confirmation.~~ Local confirmation shows Waiting for Peer Confirmation; the approval screen follows verified pair_done.
+- [x] ~~Approval retries ran for unpaired devices.~~ Polling requires an actual locked peer pairing in call mode; pairing transport failures show connection/retry status.
+- [x] Android verification: 120 tests passed (six new pairing regressions), both APK builds passed, lint passed with zero errors and 164 warnings.
+
+This fix is included in release 1.3.2; the previously published v1.3.1 assets are unchanged. No server code changes are required for this fix.
+
+## Release 1.3.2 verification
+
+- [x] Both APK metadata files report version 1.3.2 and version code 11.
+- [x] 120 Android unit tests passed with zero failures/errors.
+- [x] Debug and release APK assembly passed; lint passed with zero errors and 164 warnings.
+- [x] APKs packaged with SHA-256 checksums. The release APK remains unsigned.
+- [x] Server source is unchanged from v1.3.1; no server deployment is required.
