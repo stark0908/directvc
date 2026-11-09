@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var previewStartTop = 0
     private var previewDidDrag = false
     private var previewStashedSide = 0
+    private var previewBottomAnchored = false
 
     // 2. Top-Left Ambient Reachability Dots & Call Info
     private lateinit var llStatusIndicators: LinearLayout
@@ -531,7 +532,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             if (currentUiState is UiState.InCall) {
                 areInCallControlsVisible = false
                 renderInCallChromeVisibility()
-                renderActiveCallEndButton()
+                updateBottomAnchoredPreviewPosition()
                 controlsLayout.animate().alpha(0f).setDuration(250).withEndAction {
                     controlsLayout.visibility = View.GONE
                 }.start()
@@ -585,6 +586,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             }.start()
         }
         renderInCallChromeVisibility()
+        updateBottomAnchoredPreviewPosition()
     }
 
     private fun renderInCallChromeVisibility() {
@@ -599,15 +601,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             View.GONE
         }
         renderActiveCallEndButton()
+        updateBottomAnchoredPreviewPosition()
     }
 
     private fun renderActiveCallEndButton() {
         if (!::btnCancelOutgoingCall.isInitialized) return
         val state = currentUiState
-        val active = state is UiState.OutgoingCall || state is UiState.InCall ||
-            (state is UiState.Connecting && activeCallAttemptId != null)
-        val dockHasEnd = state is UiState.InCall && !state.isInPictureInPicture && areInCallControlsVisible
-        btnCancelOutgoingCall.visibility = if (active && !dockHasEnd) View.VISIBLE else View.GONE
+        val active = state is UiState.OutgoingCall ||
+            (state is UiState.Connecting && activeCallAttemptId != null && callStateMachine.currentState != CallState.CONNECTED)
+        btnCancelOutgoingCall.visibility = if (active) View.VISIBLE else View.GONE
         btnCancelOutgoingCall.setOnClickListener { endActiveCallAttempt() }
         if (active) btnCancelOutgoingCall.contentDescription = "End Call"
     }
@@ -633,6 +635,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 if (previewDidDrag || kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) {
                     previewDidDrag = true
                     previewStashedSide = 0
+                    previewBottomAnchored = false
                     moveLocalPreview(previewStartLeft + dx, previewStartTop + dy)
                 }
                 return true
@@ -660,14 +663,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val x = (localVideoView.layoutParams as FrameLayout.LayoutParams).leftMargin
         val y = (localVideoView.layoutParams as FrameLayout.LayoutParams).topMargin
         val maxX = (rootContainer.width - localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
-        val maxY = (rootContainer.height - localVideoView.height - 120 * density).toInt().coerceAtLeast((84 * density).toInt())
+        val maxY = localPreviewBottomY()
         if (x <= -localVideoView.width / 2) {
             previewStashedSide = -1
+            previewBottomAnchored = y >= (maxY + (84 * density).toInt()) / 2
             moveLocalPreview(-localVideoView.width * 4 / 5, y.coerceIn((84 * density).toInt(), maxY))
             return
         }
         if (x > rootContainer.width - localVideoView.width / 2) {
             previewStashedSide = 1
+            previewBottomAnchored = y >= (maxY + (84 * density).toInt()) / 2
             moveLocalPreview(rootContainer.width - localVideoView.width / 5, y.coerceIn((84 * density).toInt(), maxY))
             return
         }
@@ -675,7 +680,30 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val left = (16 * density).toInt()
         val corners = listOf(left to safeTop, maxX to safeTop, left to maxY, maxX to maxY)
         val nearest = corners.minByOrNull { (cx, cy) -> (x - cx) * (x - cx) + (y - cy) * (y - cy) } ?: return
+        previewBottomAnchored = nearest.second == maxY
         moveLocalPreview(nearest.first, nearest.second)
+    }
+
+    private fun localPreviewBottomY(): Int {
+        if (rootContainer.height == 0 || localVideoView.height == 0) return 0
+        val density = resources.displayMetrics.density
+        val safeTop = (84 * density).toInt()
+        val dockVisible = (currentUiState as? UiState.InCall)?.let { !it.isInPictureInPicture && areInCallControlsVisible } == true
+        val bottomClearance = if (dockVisible) {
+            val dockParams = controlsLayout.layoutParams as? FrameLayout.LayoutParams
+            val dockHeight = controlsLayout.height.takeIf { it > 0 } ?: (50 * density).toInt()
+            val dockBottomMargin = dockParams?.bottomMargin ?: (36 * density).toInt()
+            dockBottomMargin + dockHeight + (12 * density).toInt()
+        } else {
+            (16 * density).toInt()
+        }
+        return (rootContainer.height - localVideoView.height - bottomClearance).coerceAtLeast(safeTop)
+    }
+
+    private fun updateBottomAnchoredPreviewPosition() {
+        if (!previewBottomAnchored || !::localVideoView.isInitialized || rootContainer.width == 0) return
+        val params = localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return
+        moveLocalPreview(params.leftMargin, localPreviewBottomY())
     }
 
     private fun restoreLocalPreview() {
@@ -683,6 +711,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val maxX = (rootContainer.width - localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
         moveLocalPreview(if (previewStashedSide < 0) (16 * density).toInt() else maxX, (84 * density).toInt())
         previewStashedSide = 0
+        previewBottomAnchored = false
     }
 
     private fun toggleVideoFocus() {

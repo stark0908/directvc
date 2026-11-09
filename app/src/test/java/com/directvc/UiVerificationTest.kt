@@ -194,9 +194,9 @@ class UiVerificationTest {
         val cancelBlock = mainActivity.substringAfter("private fun handleCallCancelled(json: JSONObject) {")
             .substringBefore("private fun handlePairingRelay(")
 
-        assertTrue(renderEndButton.contains("state is UiState.OutgoingCall || state is UiState.InCall"))
+        assertTrue(renderEndButton.contains("state is UiState.OutgoingCall"))
         assertTrue(renderEndButton.contains("state is UiState.Connecting && activeCallAttemptId != null"))
-        assertTrue(renderEndButton.contains("active && !dockHasEnd"))
+        assertFalse(renderEndButton.contains("state is UiState.InCall"))
         assertTrue(mainActivity.contains("private fun endActiveCallAttempt()"))
         assertTrue(mainActivity.contains("sendSignedCallCancellation(it)"))
         assertTrue(cancelBlock.contains("callId == activeCallAttemptId"))
@@ -219,5 +219,22 @@ class UiVerificationTest {
         assertTrue(snapBlock.contains("previewStashedSide = -1"))
         assertTrue(snapBlock.contains("previewStashedSide = 1"))
         assertTrue(snapBlock.contains("minByOrNull"))
+    }
+
+    @Test
+    fun testBottomPreviewMakesRoomForVisibleControlsDock() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val bottomPositionBlock = mainActivity.substringAfter("private fun localPreviewBottomY(): Int {")
+            .substringBefore("private fun updateBottomAnchoredPreviewPosition()")
+        val autoHideBlock = mainActivity.substringAfter("controlsAutoHideRunnable = Runnable {")
+            .substringBefore("mainHandler.postDelayed(controlsAutoHideRunnable!!")
+        val toggleBlock = mainActivity.substringAfter("private fun toggleInCallControls() {")
+            .substringBefore("private fun renderInCallChromeVisibility()")
+
+        assertTrue(bottomPositionBlock.contains("dockVisible"))
+        assertTrue(bottomPositionBlock.contains("dockHeight"))
+        assertTrue(bottomPositionBlock.contains("(16 * density).toInt()"))
+        assertTrue(autoHideBlock.contains("updateBottomAnchoredPreviewPosition()"))
+        assertTrue(toggleBlock.contains("updateBottomAnchoredPreviewPosition()"))
     }
 }
