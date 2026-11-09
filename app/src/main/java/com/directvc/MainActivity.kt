@@ -1770,6 +1770,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun setupSessionRouter(pinnedKey: ByteArray) {
         sessionRouter?.reset()
+        resetIceCandidateCounts()
         localMediaPolicy.bandwidthPaused = false
         val sdpErrorHandler: (String) -> Unit = { errorMsg ->
             runOnUiThread {
@@ -2603,6 +2604,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     @Synchronized
     private fun iceCandidateCount(generation: Int, direction: String): Int =
         iceCandidateCounts[generation to direction] ?: 0
+
+    @Synchronized
+    private fun resetIceCandidateCounts() {
+        iceCandidateCounts.clear()
+    }
 
     override fun onDataChannel(dc: DataChannel) {
         dataChannelController.dataChannel = dc
