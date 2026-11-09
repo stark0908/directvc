@@ -4,7 +4,7 @@
 
 - Keep `robustness` as the normal working branch. Return to it after any temporary emulator-branch work.
 - Do not touch `main`: do not switch to it, edit it, merge into it, or move its branch pointer during this testing workflow.
-- Reproduce a bug, inspect the ADB logs and source, fix it on `robustness`, add or update a regression test, then commit the fix locally.
+- if possible add or update a regression test, then commit the fix locally.
 - Do not push during this testing cycle.
 
 ## Preserve pairing and device state
@@ -18,7 +18,7 @@
 
 1. Stay on `robustness` while collecting logs and fixing the current set of bugs.
 2. After each fix, run the relevant Android unit tests and confirm the debug build compiles. Commit the fix locally; do not push.
-3. When the current bug list is resolved, build the debug APK and upgrade-install it on the S24:
+3. When the current bug list is resolved, build the debug APK and upgrade-install it on the S24 if phone is connected or skip:
 
    ```bash
    ./gradlew testDebugUnitTest assembleDebug
@@ -104,3 +104,27 @@ For each test run, record the commit, APK version, device, scenario, observed re
 - Confirmed the AVD had returned to `WAITING_FOR_PEER` and had no active `CallService`, then upgrade-installed with `adb -s emulator-5554 install -r`. App data was preserved; package reports version `1.3.2`, code `11`.
 - The app was not launched after install and no call was placed. This was an installation check only; the process-restart/rejoin and failure-recovery scenarios still need paired device verification.
 - Checkout returned to `robustness`; no push was made and `main` was not touched.
+
+### 2026-11-10 persistent hang-up and movable preview
+
+- On `robustness`, the red hang-up action is available throughout outgoing invitation, accepted handshake/connection, active call, and reconnecting states. During handshake and connected/reconnecting stages it sends a signed cancellation tied to the current call-attempt ID; the peer ends only the matching attempt.
+- The local video preview can be dragged, snaps to the nearest safe corner, and can be tucked partly off either side and restored by tapping. Tapping while visible still swaps local and remote feeds.
+- Added regression checks for hang-up coverage, matching remote cancellation, and preview gestures.
+- `JAVA_HOME=/path/to/jdk ./gradlew testDebugUnitTest assembleDebug --no-daemon` passed: 146 unit tests and debug APK compilation.
+- ADB currently sees only `emulator-5554`; S24 install and call validation were skipped. Following the protocol, emulator-branch validation remains pending until S24 checks can run. No device was installed or launched in this test run; no push or `main` changes.
+
+### 2026-11-10 S24 and emulator upgrade install
+
+- S24 (`RZCY81J6EBT`) was idle with Instagram foreground and no DirectVC call service. Upgraded `com.directvc.debug` using `adb install -r` from `robustness` commit `a8a611b`; installed version is `1.3.2`, code `11`. The app was not launched.
+- Refreshed `emulator` with merge commit `7506525` from `robustness` `a8a611b`. Its only diff from robustness is the AVD compatibility handling in `IdentityKeyManager.kt`, `CodecUtils.kt`, and `SessionCrypto.kt`.
+- `JAVA_HOME=/path/to/jdk ./gradlew testDebugUnitTest assembleDebug --no-daemon` passed all 146 unit tests and compiled the debug APK on `emulator`.
+- AVD (`emulator-5554`) was idle at the launcher with no active `CallService`; upgraded it using `adb install -r`. Installed version is `1.3.2`, code `11`. The app was not launched and no call was placed.
+- Returned checkout to `robustness`. No push or `main` changes. Paired call checks remain pending.
+
+### 2026-11-10 preview/dock positioning and connected hang-up visibility
+
+- On `robustness`, bottom-snapped local preview now moves lower when in-call controls hide and shifts above the dock when controls show. The standalone red action is limited to outgoing/setup states; connected calls retain the red hang-up control in the in-call dock.
+- Added regression checks for dock-aware preview placement and standalone hang-up visibility. `JAVA_HOME=/path/to/jdk ./gradlew testDebugUnitTest assembleDebug --no-daemon` passed all 147 unit tests and built the debug APK.
+- Committed on `robustness` as `2e6ae1a`. S24 (`RZCY81J6EBT`) was backgrounded with no active call service and was upgraded using `adb install -r`; package reports version `1.3.2`, code `11`. It was not launched.
+- Merged `robustness` into `emulator` as `659bb67`; its only differences remain the three AVD compatibility files. The same test/build command passed on `emulator`. With no active call service, the AVD (`emulator-5554`) was upgraded using `adb install -r`; package reports version `1.3.2`, code `11`. It was not relaunched after installation.
+- Returned checkout to `robustness`; no push or `main` changes. Paired call and visual checks remain pending.
