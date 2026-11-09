@@ -110,4 +110,27 @@ class UiVerificationTest {
         assertFalse(statsBlock.contains("?: \"video/H265\""))
         assertFalse(statsBlock.contains("?: \"H265\""))
     }
+
+    @Test
+    fun testInCallMuteAndCameraOffIndicatorsUseCleanOverlay() {
+        val layout = File("src/main/res/layout/activity_main.xml").readText()
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        assertTrue(layout.contains("@+id/iv_remote_mute_indicator"))
+        assertTrue(layout.contains("android:background=\"#18181B\""))
+        assertFalse(layout.contains("Audio continuing • Phone locked or in pocket"))
+        assertFalse(mainActivity.contains("Audio continuing. Peer turned their camera off."))
+        assertTrue(mainActivity.contains("onRemoteMuteStateChanged(isMuted: Boolean)"))
+        assertTrue(mainActivity.contains("if (isLocalVideoExpanded) toggleVideoFocus()"))
+    }
+
+    @Test
+    fun testRecoveryFailureReturnsInCallUiToStandby() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val waitingForPeerBlock = mainActivity.substringAfter("CallState.WAITING_FOR_PEER -> {")
+            .substringBefore("CallState.HANDSHAKE -> {")
+        assertTrue(waitingForPeerBlock.contains("oldState == CallState.RECOVERY_FAILED"))
+        assertTrue(waitingForPeerBlock.contains("currentUiState is UiState.InCall"))
+        assertTrue(waitingForPeerBlock.contains("UiState.Standby("))
+        assertTrue(waitingForPeerBlock.contains("isPeerOnline = isPeerOnline"))
+    }
 }

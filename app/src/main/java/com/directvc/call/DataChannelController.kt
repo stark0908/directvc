@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 interface DataChannelListener {
     fun onEndCallReceived()
     fun onCameraStateChanged(isOn: Boolean)
+    fun onRemoteMuteStateChanged(isMuted: Boolean) {}
     fun onPausedStateChanged(isPaused: Boolean)
     fun onVideoPausedStateChanged(isVideoPaused: Boolean)
     fun onReconnectRequested()
@@ -69,6 +70,14 @@ class DataChannelController(
         val json = JSONObject().apply {
             put("t", "camera")
             put("on", isOn)
+        }
+        sendMessage(json)
+    }
+
+    fun sendMuteState(isMuted: Boolean) {
+        val json = JSONObject().apply {
+            put("t", "mute")
+            put("on", isMuted)
         }
         sendMessage(json)
     }
@@ -139,6 +148,7 @@ class DataChannelController(
             when (json.optString("t")) {
                 "end_call" -> listener.onEndCallReceived()
                 "camera" -> listener.onCameraStateChanged(json.optBoolean("on", true))
+                "mute" -> listener.onRemoteMuteStateChanged(json.optBoolean("on", false))
                 "paused" -> listener.onPausedStateChanged(json.optBoolean("on", false))
                 "video_paused" -> listener.onVideoPausedStateChanged(json.optBoolean("on", false))
                 "reconnect" -> listener.onReconnectRequested()

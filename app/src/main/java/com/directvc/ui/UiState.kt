@@ -63,6 +63,7 @@ sealed class UiState {
         val isCameraOff: Boolean = false,
         val isScreenSharing: Boolean = false,
         val isRemoteCameraOff: Boolean = false,
+        val isRemoteMicMuted: Boolean = false,
         val isRemoteVideoPaused: Boolean = false, // True when peer locks screen/pocket mode
         val isRemoteOnHold: Boolean = false,      // True when peer has cellular phone call / audio focus lost
         val isInPictureInPicture: Boolean = false,  // True when minimized into Android PiP

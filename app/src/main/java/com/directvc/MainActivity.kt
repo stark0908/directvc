@@ -22,6 +22,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
 import android.view.Surface
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -71,6 +72,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var viewDotServer: View
     private lateinit var viewDotPeer: View
     private lateinit var tvCallTimer: TextView
+    private lateinit var ivRemoteMuteIndicator: ImageView
     private lateinit var tvScreenShareIndicator: TextView
     private lateinit var tvReconnectingBanner: TextView
     private lateinit var btnServerSettings: ImageButton
@@ -170,6 +172,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var callTimerRunnable: Runnable? = null
     private var controlsAutoHideRunnable: Runnable? = null
     private var areInCallControlsVisible = true
+    private var isLocalVideoExpanded = false
+    private var isPeerMicMuted = false
+    private var isPeerOnline = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var statsSummaryRunnable: Runnable? = null
@@ -293,19 +298,23 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun bindViews() {
         rootContainer = findViewById(R.id.root_container)
         remoteVideoView = findViewById(R.id.remote_video_view)
-        remoteVideoView.setOnClickListener { toggleInCallControls() }
+        remoteVideoView.setOnClickListener {
+            if (isLocalVideoExpanded) toggleVideoFocus() else toggleInCallControls()
+        }
         pbNetworkDrop = findViewById(R.id.pb_network_drop)
         remoteVideoPausedOverlay = findViewById(R.id.remote_video_paused_overlay)
         tvPausedAvatarInitial = findViewById(R.id.tv_paused_avatar_initial)
         tvRemotePausedTitle = findViewById(R.id.tv_remote_paused_title)
         tvRemotePausedSubtext = findViewById(R.id.tv_remote_paused_subtext)
         localVideoView = findViewById(R.id.local_video_view)
+        localVideoView.setOnClickListener { toggleVideoFocus() }
 
         llStatusIndicators = findViewById(R.id.ll_status_indicators)
         viewDotServer = findViewById(R.id.view_dot_server)
         viewDotPeer = findViewById(R.id.view_dot_peer)
 
         tvCallTimer = findViewById(R.id.tv_call_timer)
+        ivRemoteMuteIndicator = findViewById(R.id.iv_remote_mute_indicator)
         tvScreenShareIndicator = findViewById(R.id.tv_screen_share_indicator)
         tvReconnectingBanner = findViewById(R.id.tv_reconnecting_banner)
         btnServerSettings = findViewById(R.id.btn_server_settings)
@@ -509,6 +518,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         controlsAutoHideRunnable = Runnable {
             if (currentUiState is UiState.InCall) {
                 areInCallControlsVisible = false
+                renderInCallChromeVisibility()
                 controlsLayout.animate().alpha(0f).setDuration(250).withEndAction {
                     controlsLayout.visibility = View.GONE
                 }.start()
@@ -561,6 +571,96 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 btnServerSettings.visibility = View.GONE
             }.start()
         }
+        renderInCallChromeVisibility()
+    }
+
+    private fun renderInCallChromeVisibility() {
+        val state = currentUiState as? UiState.InCall
+        val metadataVisible = state != null && !state.isInPictureInPicture && areInCallControlsVisible
+        val metadataVisibility = if (metadataVisible) View.VISIBLE else View.GONE
+        llStatusIndicators.visibility = metadataVisibility
+        tvCallTimer.visibility = metadataVisibility
+        ivRemoteMuteIndicator.visibility = if (state != null && state.isRemoteMicMuted && !state.isInPictureInPicture) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+    }
+
+    private fun toggleVideoFocus() {
+        val state = currentUiState as? UiState.InCall ?: return
+        if (!state.isVideo || state.isCameraOff) return
+        isLocalVideoExpanded = !isLocalVideoExpanded
+        applyVideoFocusLayout()
+    }
+
+    private fun applyVideoFocusLayout() {
+        if (!::remoteVideoView.isInitialized || !::localVideoView.isInitialized) return
+        val remoteParams = remoteVideoView.layoutParams as FrameLayout.LayoutParams
+        val localParams = localVideoView.layoutParams as FrameLayout.LayoutParams
+        val density = resources.displayMetrics.density
+        val pipWidth = (110 * density).toInt()
+        val pipHeight = (165 * density).toInt()
+        val topOffset = (84 * density).toInt()
+        val margin = (16 * density).toInt()
+
+        if (isLocalVideoExpanded) {
+            remoteParams.width = pipWidth
+            remoteParams.height = pipHeight
+            remoteParams.gravity = Gravity.TOP or Gravity.END
+            remoteParams.setMargins(0, topOffset, margin, 0)
+            remoteVideoView.elevation = 7f
+            localParams.width = FrameLayout.LayoutParams.MATCH_PARENT
+            localParams.height = FrameLayout.LayoutParams.MATCH_PARENT
+            localParams.gravity = Gravity.CENTER
+            localParams.setMargins(0, 0, 0, 0)
+            localVideoView.elevation = 1f
+        } else {
+            remoteParams.width = FrameLayout.LayoutParams.MATCH_PARENT
+            remoteParams.height = FrameLayout.LayoutParams.MATCH_PARENT
+            remoteParams.gravity = Gravity.CENTER
+            remoteParams.setMargins(0, 0, 0, 0)
+            remoteVideoView.elevation = 0f
+            localParams.width = pipWidth
+            localParams.height = pipHeight
+            localParams.gravity = Gravity.TOP or Gravity.END
+            localParams.setMargins(0, topOffset, margin, 0)
+            localVideoView.elevation = 6f
+        }
+        remoteVideoView.layoutParams = remoteParams
+        localVideoView.layoutParams = localParams
+        remoteVideoView.setZOrderMediaOverlay(isLocalVideoExpanded)
+        localVideoView.setZOrderMediaOverlay(!isLocalVideoExpanded)
+        if (isLocalVideoExpanded) localVideoView.bringToFront() else remoteVideoView.bringToFront()
+        if (::remoteVideoPausedOverlay.isInitialized && remoteVideoPausedOverlay.visibility == View.VISIBLE) {
+            applyRemoteOverlayLayout(isLocalVideoExpanded)
+            remoteVideoPausedOverlay.bringToFront()
+        }
+        llStatusIndicators.bringToFront()
+        tvCallTimer.bringToFront()
+        ivRemoteMuteIndicator.bringToFront()
+        controlsLayout.bringToFront()
+        btnServerSettings.bringToFront()
+    }
+
+    private fun applyRemoteOverlayLayout(isMini: Boolean) {
+        val params = remoteVideoPausedOverlay.layoutParams as FrameLayout.LayoutParams
+        val density = resources.displayMetrics.density
+        if (isMini) {
+            params.width = (110 * density).toInt()
+            params.height = (165 * density).toInt()
+            params.gravity = Gravity.TOP or Gravity.END
+            params.setMargins(0, (84 * density).toInt(), (16 * density).toInt(), 0)
+            remoteVideoPausedOverlay.setPadding(0, 0, 0, 0)
+        } else {
+            params.width = FrameLayout.LayoutParams.MATCH_PARENT
+            params.height = FrameLayout.LayoutParams.MATCH_PARENT
+            params.gravity = Gravity.CENTER
+            params.setMargins(0, 0, 0, 0)
+            val padding = (32 * density).toInt()
+            remoteVideoPausedOverlay.setPadding(padding, padding, padding, padding)
+        }
+        remoteVideoPausedOverlay.layoutParams = params
     }
 
     private fun initVideoRenderers() {
@@ -636,6 +736,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 isCameraOff = isCameraOff,
                 isScreenSharing = isScreenSharing,
                 isRemoteCameraOff = !peerCameraOn,
+                isRemoteMicMuted = isPeerMicMuted,
                 audioDevice = audioRouter.currentRoute
             ))
             startStatsLogging()
@@ -663,6 +764,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun updatePresenceDots(serverConnected: Boolean, peerOnline: Boolean) {
         runOnUiThread {
+            isPeerOnline = peerOnline
             viewDotServer.setBackgroundResource(
                 if (serverConnected) R.drawable.bg_dot_green else R.drawable.bg_dot_red
             )
@@ -679,9 +781,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun renderRemoteVideoOverlay(state: UiState.InCall) {
         val message = when {
-            state.isRemoteOnHold -> "Call on Hold" to "Peer received a cellular phone call."
-            state.isRemoteCameraOff -> "Camera Off" to "Audio continuing. Peer turned their camera off."
-            state.isRemoteVideoPaused -> "Peer's Video Paused" to "Audio continuing. Screen locked or phone in pocket."
+            state.isRemoteOnHold -> "Call on Hold"
+            state.isRemoteCameraOff -> "Camera Off"
+            state.isRemoteVideoPaused -> "Peer's Video Paused"
             else -> null
         }
         if (message == null) {
@@ -693,10 +795,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         remoteVideoPausedOverlay.visibility = View.VISIBLE
         tvPausedAvatarInitial.text = "U"
-        tvRemotePausedTitle.text = message.first
-        tvRemotePausedSubtext.text = message.second
+        tvRemotePausedTitle.text = message
         tvRemotePausedTitle.visibility = View.VISIBLE
-        tvRemotePausedSubtext.visibility = View.VISIBLE
+        tvRemotePausedSubtext.visibility = View.GONE
+        applyRemoteOverlayLayout(isLocalVideoExpanded)
     }
 
     private fun render(state: UiState) {
@@ -724,10 +826,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             controlsLayout.visibility = View.GONE
             btnServerSettings.alpha = 1f
             tvCallTimer.visibility = View.GONE
+            ivRemoteMuteIndicator.visibility = View.GONE
             pbNetworkDrop.visibility = View.GONE
             remoteVideoView.visibility = View.GONE
             localVideoView.visibility = View.GONE
             remoteVideoPausedOverlay.visibility = View.GONE
+            isLocalVideoExpanded = false
+            applyRemoteOverlayLayout(false)
             tvReconnectingBanner.visibility = View.GONE
             tvCallEndedDuration.visibility = View.GONE
         }
@@ -972,7 +1077,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 tvWaitingText.text = if (state.isPeerOnline) "User is Online" else state.peerLabel
                 tvWaitingSubtext.text = if (state.isPeerOnline) {
-                    "Tap Start Call to begin encrypted 1080p video call."
+                    state.substatus
                 } else {
                     state.substatus
                 }
@@ -1052,6 +1157,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 waitingLayout.visibility = View.GONE
 
                 if (state.isInPictureInPicture) {
+                    isLocalVideoExpanded = false
                     cancelControlsAutoHide()
                     controlsLayout.visibility = View.GONE
                     localVideoView.visibility = View.GONE
@@ -1062,16 +1168,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     btnServerSettings.visibility = View.GONE
                     remoteVideoView.visibility = View.VISIBLE
                     renderRemoteVideoOverlay(state)
+                    renderInCallChromeVisibility()
                     return
                 }
 
-                llStatusIndicators.visibility = View.VISIBLE
-                tvCallTimer.visibility = View.VISIBLE
+                renderInCallChromeVisibility()
                 pbNetworkDrop.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
                 tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
 
                 remoteVideoView.visibility = if (state.isVideo) View.VISIBLE else View.GONE
                 localVideoView.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
+                applyVideoFocusLayout()
 
                 renderRemoteVideoOverlay(state)
 
@@ -1869,8 +1976,29 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     }
                 }
                 CallState.WAITING_FOR_PEER -> {
-                    if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
-                        setUiState(UiState.Standby(isPeerOnline = false))
+                    if (oldState == CallState.RECOVERY_FAILED) {
+                        mediaWatchdog.stop()
+                        thermalMonitor.stop()
+                        networkMonitor.releaseAll()
+                        audioRouter.abandonAudioFocus()
+                        isPeerMicMuted = false
+                        peerCameraOn = true
+                        peerAudioPaused = false
+                        peerVideoPaused = false
+                        startService(Intent(this@MainActivity, CallService::class.java).apply {
+                            action = CallService.ACTION_STOP_CALL
+                        })
+                    }
+                    if (currentUiState is UiState.InCall || currentUiState is UiState.Connecting) {
+                        setUiState(UiState.Standby(
+                            peerLabel = if (isPeerOnline) "User is Online" else "Waiting for User…",
+                            substatus = if (isPeerOnline) "Ready for a new direct call." else "DirectVC will notify when User opens the app.",
+                            isPeerOnline = isPeerOnline,
+                            onStartCall = if (isPeerOnline) ({ sendCallRequest() }) else ({})
+                        ))
+                    } else if (currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
+                        setUiState(UiState.Standby(isPeerOnline = isPeerOnline,
+                            onStartCall = if (isPeerOnline) ({ sendCallRequest() }) else ({})))
                     }
                 }
                 CallState.HANDSHAKE -> {
@@ -1886,6 +2014,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         isCameraOff = isCameraOff,
                         isScreenSharing = isScreenSharing,
                         isRemoteCameraOff = !peerCameraOn,
+                        isRemoteMicMuted = isPeerMicMuted,
                         audioDevice = audioRouter.currentRoute
                     ))
                 }
@@ -1987,7 +2116,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
                     setUiState(UiState.Standby(
                         peerLabel = "User is Online",
-                        substatus = "Tap Start Call to begin encrypted 1080p video call.",
+                        substatus = "Ready for a new direct call.",
                         isPeerOnline = true,
                         onStartCall = { sendCallRequest() }
                     ))
@@ -2548,6 +2677,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
+    override fun onRemoteMuteStateChanged(isMuted: Boolean) {
+        isPeerMicMuted = isMuted
+        runOnUiThread {
+            val state = currentUiState as? UiState.InCall ?: return@runOnUiThread
+            setUiState(state.copy(isRemoteMicMuted = isMuted))
+        }
+    }
+
     override fun onPausedStateChanged(isPaused: Boolean) {
         peerAudioPaused = isPaused
         mediaWatchdog.updatePeerState(cameraOn = peerCameraOn, paused = peerAudioPaused, videoPaused = peerVideoPaused)
@@ -2593,6 +2730,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     override fun onDataChannelOpen() {
         dataChannelController.sendQualityPreference(storage.isHdVideoEnabled())
+        dataChannelController.sendMuteState(isMicMuted)
+        dataChannelController.sendCameraState(!isCameraOff)
     }
 
     // MediaWatchdogListener implementation
@@ -2645,6 +2784,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun toggleMic() {
         isMicMuted = !isMicMuted
         applyLocalMediaPolicy()
+        dataChannelController.sendMuteState(isMicMuted)
         if (currentUiState is UiState.InCall) {
             setUiState((currentUiState as UiState.InCall).copy(isMicMuted = isMicMuted))
         }
@@ -2652,6 +2792,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun toggleCamera() {
         isCameraOff = !isCameraOff
+        if (isCameraOff) isLocalVideoExpanded = false
         applyLocalMediaPolicy()
         dataChannelController.sendCameraState(!isCameraOff)
         if (currentUiState is UiState.InCall) {

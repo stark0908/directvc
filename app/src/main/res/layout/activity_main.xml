@@ -30,7 +30,7 @@
         android:id="@+id/remote_video_paused_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#E618181B"
+        android:background="#18181B"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="32dp"
@@ -70,7 +70,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:gravity="center"
-            android:text="Audio continuing • Phone locked or in pocket"
+            android:text=""
             android:textColor="#A1A1AA"
             android:textSize="14sp"
             android:visibility="gone" />
@@ -132,6 +132,18 @@
         android:textColor="@color/white"
         android:textSize="14sp"
         android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/iv_remote_mute_indicator"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="52dp"
+        android:contentDescription="Peer microphone muted"
+        android:elevation="8dp"
+        android:src="@drawable/ic_mic_off"
+        android:visibility="gone"
+        app:tint="#FFFF6B6B" />
 
     <!-- 7. Screen Sharing Active Indicator -->
     <TextView

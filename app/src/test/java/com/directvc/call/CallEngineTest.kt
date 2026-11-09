@@ -5,6 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.webrtc.DataChannel
+import java.nio.ByteBuffer
 
 class CallEngineTest {
 
@@ -234,11 +236,13 @@ class CallEngineTest {
         var cameraState: Boolean? = null
         var pausedState: Boolean? = null
         var videoPausedState: Boolean? = null
+        var remoteMicMuted: Boolean? = null
         var reconnectReceived = false
 
         val listener = object : DataChannelListener {
             override fun onEndCallReceived() { endCallReceived = true }
             override fun onCameraStateChanged(isOn: Boolean) { cameraState = isOn }
+            override fun onRemoteMuteStateChanged(isMuted: Boolean) { remoteMicMuted = isMuted }
             override fun onPausedStateChanged(isPaused: Boolean) { pausedState = isPaused }
             override fun onVideoPausedStateChanged(isVideoPaused: Boolean) { videoPausedState = isVideoPaused }
             override fun onReconnectRequested() { reconnectReceived = true }
@@ -253,6 +257,12 @@ class CallEngineTest {
         val msgCamera = JSONObject().apply { put("t", "camera"); put("on", false) }
         assertEquals("camera", msgCamera.getString("t"))
         assertFalse(msgCamera.getBoolean("on"))
+
+        val controller = DataChannelController(listener)
+        val muteBytes = JSONObject().put("t", "mute").put("on", true)
+            .toString().toByteArray(Charsets.UTF_8)
+        controller.onMessage(DataChannel.Buffer(ByteBuffer.wrap(muteBytes), false))
+        assertEquals(true, remoteMicMuted)
 
         val msgPaused = JSONObject().apply { put("t", "paused"); put("on", true) }
         assertTrue(msgPaused.getBoolean("on"))
