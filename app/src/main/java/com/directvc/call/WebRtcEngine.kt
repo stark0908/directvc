@@ -55,11 +55,15 @@ interface WebRtcEventListener {
 
 interface IWebRtcEngine {
     val isClosed: Boolean
+    val isCipherVerified: Boolean
+        get() = false
     val isVideoSupported: Boolean
         get() = true
     val dataChannel: DataChannel?
     fun attachLocalSink(sink: VideoSink) {}
     fun attachRemoteSink(sink: VideoSink) {}
+    fun detachSinks() {}
+    fun isIceConnectingOrConnected(): Boolean = false
     fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
     fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean = false)
     fun createAnswer(sdpObserver: SdpObserver)
@@ -79,9 +83,8 @@ interface IWebRtcEngine {
         projectionCallback: MediaProjection.Callback
     )
     fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int)
+    fun setScreenShareTrackEnabled(enabled: Boolean)
     fun stopScreenShare()
-    fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)? = null) {}
-    fun pollWatchdogMetrics(onSample: (audioPackets: Long, videoPackets: Long, framesDecoded: Long, bweKbps: Int) -> Unit) {}
     fun pollStatsReport(callback: (org.webrtc.RTCStatsReport) -> Unit) {}
     fun reinitializeDecoder(): Boolean = false
     fun close()
@@ -96,6 +99,9 @@ class WebRtcEngine(
 ) : IWebRtcEngine {
 
     override var isClosed: Boolean = false
+        private set
+
+    override var isCipherVerified: Boolean = false
         private set
 
     private var factory: PeerConnectionFactory? = null
@@ -113,6 +119,7 @@ class WebRtcEngine(
     private var videoCapturer: CameraVideoCapturer? = null
     private var screenCapturer: ScreenCapturerAndroid? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var screenTextureHelper: SurfaceTextureHelper? = null
     private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var is1080pMode: Boolean = false
 
@@ -131,14 +138,29 @@ class WebRtcEngine(
         private set
 
     override fun attachLocalSink(sink: VideoSink) {
+        localSink?.let { localVideoTrack?.removeSink(it) }
         localSink = sink
         localVideoTrack?.addSink(sink)
     }
 
     override fun attachRemoteSink(sink: VideoSink) {
+        remoteSink?.let { remoteVideoTrack?.removeSink(it) }
         remoteSink = sink
         remoteVideoTrack?.addSink(sink)
     }
+
+    override fun detachSinks() {
+        localSink?.let { localVideoTrack?.removeSink(it) }
+        remoteSink?.let { remoteVideoTrack?.removeSink(it) }
+        localSink = null
+        remoteSink = null
+    }
+
+    override fun isIceConnectingOrConnected(): Boolean = peerConnection?.iceConnectionState() in setOf(
+        PeerConnection.IceConnectionState.CHECKING,
+        PeerConnection.IceConnectionState.CONNECTED,
+        PeerConnection.IceConnectionState.COMPLETED
+    )
 
     val encoderFactory: CustomHardwareVideoEncoderFactory by lazy {
         CustomHardwareVideoEncoderFactory(eglBase.eglBaseContext, codecErrorHandler)
@@ -289,9 +311,14 @@ class WebRtcEngine(
             override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {
                 val track = receiver?.track()
                 if (track is VideoTrack) {
-                    remoteVideoTrack = track
-                    remoteSink?.let { track.addSink(it) }
-                    listener.onRemoteVideoTrack(track)
+                    handler.post {
+                        if (!isClosed) {
+                            remoteSink?.let { remoteVideoTrack?.removeSink(it) }
+                            remoteVideoTrack = track
+                            remoteSink?.let { track.addSink(it) }
+                            listener.onRemoteVideoTrack(track)
+                        }
+                    }
                 }
             }
         }
@@ -412,7 +439,15 @@ class WebRtcEngine(
                         if (it.hasH265) it.h265EncoderName else it.h264EncoderName
                     }
                     val (camW, camH, camFps) = CodecUtils.selectCameraResolution(activeEncoder, is1080pMode)
-                    videoCapturer?.startCapture(camW, camH, camFps)
+                    val formats = enumerator.getSupportedFormats(frontCamera)
+                    val ranges = formats?.map { com.directvc.media.FpsRange(it.framerate.min, it.framerate.max) }
+                    val bestRange = com.directvc.media.CameraConfigUtils.selectBestFpsRange(ranges)
+                    val targetFps = if (bestRange != null) {
+                        if (bestRange.upper > 1000) bestRange.upper / 1000 else bestRange.upper
+                    } else {
+                        camFps
+                    }
+                    videoCapturer?.startCapture(camW, camH, targetFps)
                 }
             }
         } catch (t: Throwable) {
@@ -421,9 +456,9 @@ class WebRtcEngine(
     }
 
     fun stopCameraCapture() {
-        try {
-            videoCapturer?.stopCapture()
-        } catch (_: Throwable) {}
+        try { videoCapturer?.stopCapture() } catch (_: Throwable) {}
+        try { videoCapturer?.dispose() } catch (_: Throwable) {}
+        videoCapturer = null
     }
 
     override fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler?) {
@@ -447,39 +482,6 @@ class WebRtcEngine(
     override fun pollStatsReport(callback: (org.webrtc.RTCStatsReport) -> Unit) {
         peerConnection?.getStats { report ->
             callback(report)
-        }
-    }
-
-    override fun pollWatchdogMetrics(onSample: (audioPackets: Long, videoPackets: Long, framesDecoded: Long, bweKbps: Int) -> Unit) {
-        peerConnection?.getStats { report ->
-            var audioPackets = 0L
-            var videoPackets = 0L
-            var framesDecoded = 0L
-            var bweKbps = 0
-
-            for (stat in report.statsMap.values) {
-                if (stat.type == "inbound-rtp") {
-                    val kind = stat.members["kind"] as? String
-                    val packets = (stat.members["packetsReceived"] as? Number)?.toLong() ?: 0L
-                    if (kind == "audio") {
-                        audioPackets += packets
-                    } else if (kind == "video") {
-                        videoPackets += packets
-                        val decoded = (stat.members["framesDecoded"] as? Number)?.toLong() ?: 0L
-                        framesDecoded += decoded
-                    }
-                } else if (stat.type == "candidate-pair") {
-                    val isNominated = (stat.members["nominated"] as? Boolean) == true
-                    val state = stat.members["state"] as? String
-                    if (isNominated || state == "succeeded") {
-                        val availableOutgoing = (stat.members["availableOutgoingBitrate"] as? Number)?.toInt()
-                        if (availableOutgoing != null && availableOutgoing > 0) {
-                            bweKbps = availableOutgoing / 1000
-                        }
-                    }
-                }
-            }
-            onSample(audioPackets, videoPackets, framesDecoded, bweKbps)
         }
     }
 
@@ -546,16 +548,17 @@ class WebRtcEngine(
     ) {
         if (isScreenSharing) return
 
+        var capturer: ScreenCapturerAndroid? = null
         try {
             // 1. Stop camera capture without renegotiation
             stopCameraCapture()
 
             // 2. Initialize screen capturer on the same video source
-            val capturer = ScreenCapturerAndroid(mediaProjectionPermissionResultData, projectionCallback)
-            if (surfaceTextureHelper == null) {
-                surfaceTextureHelper = SurfaceTextureHelper.create("DirectVCCaptureThread", eglBase.eglBaseContext)
-            }
-            capturer.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
+            val sc = ScreenCapturerAndroid(mediaProjectionPermissionResultData, projectionCallback)
+            capturer = sc
+            screenTextureHelper = SurfaceTextureHelper.create("DirectVCScreenShareThread", eglBase.eglBaseContext)
+                ?: throw IllegalStateException("Failed to create screen capture helper")
+            sc.initialize(screenTextureHelper, context, videoSource?.capturerObserver)
             val activeEncoder = encoderFactory.supportedHardware.let {
                 if (it.hasH265) it.h265EncoderName else it.h264EncoderName
             }
@@ -565,8 +568,8 @@ class WebRtcEngine(
                 targetHeight
             )
 
-            capturer.startCapture(finalW, finalH, finalFps)
-            screenCapturer = capturer
+            sc.startCapture(finalW, finalH, finalFps)
+            screenCapturer = sc
             isScreenSharing = true
 
             // 3. Switch sender parameters to screen share profile:
@@ -591,13 +594,13 @@ class WebRtcEngine(
             }
         } catch (t: Throwable) {
             com.directvc.log.DeviceLog.logError("WebRtcEngineScreenShare", t.javaClass.simpleName)
-            try {
-                screenCapturer?.stopCapture()
-                screenCapturer?.dispose()
-            } catch (_: Throwable) {}
+            try { capturer?.stopCapture() } catch (_: Throwable) {}
+            try { capturer?.dispose() } catch (_: Throwable) {}
             screenCapturer = null
+            screenTextureHelper?.dispose()
+            screenTextureHelper = null
             isScreenSharing = false
-            if (isVideoDesired) {
+            if (isVideoDesired && isCipherVerified && !isClosed) {
                 startCameraCapture()
             }
             throw t
@@ -611,18 +614,30 @@ class WebRtcEngine(
         } catch (_: Throwable) {}
     }
 
+    override fun setScreenShareTrackEnabled(enabled: Boolean) {
+        if (!isScreenSharing) return
+        val active = !isClosed && isCipherVerified && enabled
+        localVideoTrack?.setEnabled(active)
+    }
+
     override fun stopScreenShare() {
         if (!isScreenSharing) return
         isScreenSharing = false
 
-        try {
-            screenCapturer?.stopCapture()
-            screenCapturer?.dispose()
-        } catch (_: Throwable) {}
+        try { screenCapturer?.stopCapture() } catch (_: Throwable) {}
+        try { screenCapturer?.dispose() } catch (_: Throwable) {}
         screenCapturer = null
+        screenTextureHelper?.dispose()
+        screenTextureHelper = null
 
-        // Restore camera capture
-        startCameraCapture()
+        // Restore camera capture only if video is desired and cipher is verified
+        val videoActive = !isClosed && isCipherVerified && isVideoDesired
+        localVideoTrack?.setEnabled(videoActive)
+        if (videoActive) {
+            startCameraCapture()
+        } else {
+            stopCameraCapture()
+        }
 
         val minBps = if (is1080pMode) VideoConfig.BITRATE_1080P_MIN else VideoConfig.BITRATE_720P_MIN
         val targetBps = if (is1080pMode) VideoConfig.BITRATE_1080P_TARGET else VideoConfig.BITRATE_720P_TARGET
@@ -714,21 +729,21 @@ class WebRtcEngine(
 
     override fun setAudioEnabled(enabled: Boolean) {
         isAudioDesired = enabled
-        localAudioTrack?.setEnabled(enabled)
+        val audioActive = !isClosed && isCipherVerified && enabled
+        localAudioTrack?.setEnabled(audioActive)
         try {
-            audioDeviceModule?.setMicrophoneMute(!enabled)
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            audioManager?.isMicrophoneMute = !enabled
+            audioDeviceModule?.setMicrophoneMute(!audioActive)
         } catch (_: Throwable) {}
     }
 
     override fun setVideoEnabled(enabled: Boolean) {
         isVideoDesired = enabled
-        localVideoTrack?.setEnabled(enabled)
-        if (enabled && !isScreenSharing) {
+        val videoActive = !isClosed && isCipherVerified && enabled
+        localVideoTrack?.setEnabled(videoActive)
+        if (videoActive && !isScreenSharing) {
             startCameraCapture()
-        } else if (!enabled) {
-            // Section 6.2: Halt camera capture while muted to draw zero power
+        } else if (!videoActive) {
+            // Section 6.2: Halt camera capture while muted or unverified to draw zero power
             stopCameraCapture()
         }
     }
@@ -754,26 +769,24 @@ class WebRtcEngine(
             val validation = com.directvc.security.MediaSecurityValidator.validateNegotiatedCiphers(srtpCipher, dtlsCipher)
             when (validation) {
                 is com.directvc.security.CipherValidationResult.Allowed -> {
+                    isCipherVerified = true
                     com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
                     val audioActive = !isClosed && isAudioDesired
                     localAudioTrack?.setEnabled(audioActive)
                     localVideoTrack?.setEnabled(!isClosed && isVideoDesired)
                     try {
                         audioDeviceModule?.setMicrophoneMute(!audioActive)
-                        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                        am?.isMicrophoneMute = !audioActive
                     } catch (_: Throwable) {}
                     handler.post {
                         listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
                     }
                 }
                 is com.directvc.security.CipherValidationResult.Rejected -> {
+                    isCipherVerified = false
                     localAudioTrack?.setEnabled(false)
                     localVideoTrack?.setEnabled(false)
                     try {
                         audioDeviceModule?.setMicrophoneMute(true)
-                        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                        am?.isMicrophoneMute = true
                     } catch (_: Throwable) {}
                     com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
                     com.directvc.log.DeviceLog.logSecurityRejected(validation.reason)
@@ -785,124 +798,29 @@ class WebRtcEngine(
         }
     }
 
-    private var lastStatsBytesSent: Long = 0L
-    private var lastStatsBytesReceived: Long = 0L
-    private var lastStatsFramesSent: Long = 0L
-    private var lastStatsFramesReceived: Long = 0L
-    private var lastLoggedCodec: String? = null
-    private var lastLoggedEncoder: String? = null
-    private var lastLoggedDecoder: String? = null
-
-    override fun pollStatsSummary(onSample: ((codec: String?, enc: String?, dec: String?, txKbps: Long, rxKbps: Long, txFps: Double, rxFps: Double) -> Unit)?) {
-        peerConnection?.getStats { report ->
-            var codecName: String? = null
-            var encImpl: String? = null
-            var decImpl: String? = null
-            var bytesSent = 0L
-            var bytesRecv = 0L
-            var framesSent = 0L
-            var framesRecv = 0L
-            var activeOutboundCodecId: String? = null
-            var activeInboundCodecId: String? = null
-
-            for (stat in report.statsMap.values) {
-                if (stat.type == "outbound-rtp") {
-                    val kind = stat.members["kind"] as? String
-                    if (kind == "video") {
-                        (stat.members["encoderImplementation"] as? String)?.let { encImpl = it }
-                        (stat.members["framesEncoded"] as? Number)?.let { framesSent = it.toLong() }
-                        (stat.members["codecId"] as? String)?.let { activeOutboundCodecId = it }
-                    }
-                    (stat.members["bytesSent"] as? Number)?.let { bytesSent += it.toLong() }
-                } else if (stat.type == "inbound-rtp") {
-                    val kind = stat.members["kind"] as? String
-                    if (kind == "video") {
-                        (stat.members["decoderImplementation"] as? String)?.let { decImpl = it }
-                        (stat.members["framesDecoded"] as? Number)?.let { framesRecv = it.toLong() }
-                        (stat.members["codecId"] as? String)?.let { activeInboundCodecId = it }
-                    }
-                    (stat.members["bytesReceived"] as? Number)?.let { bytesRecv += it.toLong() }
-                }
-            }
-
-            // Requirement 2: Use codecId of active video outbound-rtp and inbound-rtp stats to find real codec.
-            // Remove "video/H265" fallback so unknown stays unknown.
-            val targetCodecId = activeOutboundCodecId ?: activeInboundCodecId
-            if (targetCodecId != null) {
-                val codecStat = report.statsMap[targetCodecId]
-                    ?: report.statsMap.values.find { it.id == targetCodecId && it.type == "codec" }
-                val mime = codecStat?.members?.get("mimeType") as? String
-                if (!mime.isNullOrBlank()) {
-                    codecName = mime
-                }
-            }
-
-            val currentCodec = codecName ?: "unknown"
-            val currentEnc = encImpl ?: "unknown"
-            val currentDec = decImpl ?: "unknown"
-
-            // Requirement 2: Log CODEC_INFO when a value first becomes available and whenever it changes, not only once.
-            if (currentCodec != "unknown" || currentEnc != "unknown" || currentDec != "unknown") {
-                if (currentCodec != lastLoggedCodec || currentEnc != lastLoggedEncoder || currentDec != lastLoggedDecoder) {
-                    lastLoggedCodec = currentCodec
-                    lastLoggedEncoder = currentEnc
-                    lastLoggedDecoder = currentDec
-                    com.directvc.log.DeviceLog.logCodecInfo(
-                        codec = currentCodec,
-                        encoder = currentEnc,
-                        decoder = currentDec
-                    )
-                }
-            }
-
-            val deltaBytesSent = if (lastStatsBytesSent > 0 && bytesSent >= lastStatsBytesSent) bytesSent - lastStatsBytesSent else 0L
-            val deltaBytesRecv = if (lastStatsBytesReceived > 0 && bytesRecv >= lastStatsBytesReceived) bytesRecv - lastStatsBytesReceived else 0L
-            val deltaFramesSent = if (lastStatsFramesSent > 0 && framesSent >= lastStatsFramesSent) framesSent - lastStatsFramesSent else 0L
-            val deltaFramesRecv = if (lastStatsFramesReceived > 0 && framesRecv >= lastStatsFramesReceived) framesRecv - lastStatsFramesReceived else 0L
-
-            lastStatsBytesSent = bytesSent
-            lastStatsBytesReceived = bytesRecv
-            lastStatsFramesSent = framesSent
-            lastStatsFramesReceived = framesRecv
-
-            val txKbps = (deltaBytesSent * 8L) / (1000L * 10L)
-            val rxKbps = (deltaBytesRecv * 8L) / (1000L * 10L)
-            val txFps = deltaFramesSent / 10.0
-            val rxFps = deltaFramesRecv / 10.0
-
-            com.directvc.log.DeviceLog.logStatsSummary(txKbps, rxKbps, txFps, rxFps)
-            onSample?.invoke(codecName, encImpl, decImpl, txKbps, rxKbps, txFps, rxFps)
-        }
-    }
-
     override fun close() {
+        if (isClosed) return
         isClosed = true
-        try {
-            localSink?.let { localVideoTrack?.removeSink(it) }
-            remoteSink?.let { remoteVideoTrack?.removeSink(it) }
-        } catch (_: Throwable) {}
-        localSink = null
-        remoteSink = null
+        try { detachSinks() } catch (_: Throwable) {}
         remoteVideoTrack = null
         dataChannel?.unregisterObserver()
         dataChannel?.close()
         dataChannel = null
 
-        peerConnection?.dispose()
-        peerConnection = null
-
-        try {
-            screenCapturer?.stopCapture()
-            screenCapturer?.dispose()
-        } catch (t: Throwable) {
+        try { screenCapturer?.stopCapture() } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
+        }
+        try { screenCapturer?.dispose() } catch (t: Throwable) {
             com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
         }
         screenCapturer = null
+        screenTextureHelper?.dispose()
+        screenTextureHelper = null
 
-        try {
-            videoCapturer?.stopCapture()
-            videoCapturer?.dispose()
-        } catch (t: Throwable) {
+        try { videoCapturer?.stopCapture() } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
+        }
+        try { videoCapturer?.dispose() } catch (t: Throwable) {
             com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
         }
         videoCapturer = null
@@ -920,9 +838,10 @@ class WebRtcEngine(
         localVideoTrack?.dispose()
         videoSource?.dispose()
 
+        peerConnection?.dispose()
+        peerConnection = null
+
         try {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            am?.isMicrophoneMute = false
             audioDeviceModule?.setMicrophoneMute(false)
             audioDeviceModule?.release()
             audioDeviceModule = null

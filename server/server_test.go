@@ -284,6 +284,48 @@ func TestRelayIsolationAndReplacement(t *testing.T) {
 	}
 }
 
+func TestPairingPeerDisconnectNotifiesRemainingClient(t *testing.T) {
+	_, storage, ts := setupTestServer(t)
+	if err := storage.OpenPairingWindow(10 * time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	a, err := connectAndAuth(t, ts, newTestClient(t), "pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close(websocket.StatusNormalClosure, "")
+	b, err := connectAndAuth(t, ts, newTestClient(t), "pair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close(websocket.StatusNormalClosure, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, conn := range []*websocket.Conn{a, b} {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var msg BaseMsg
+		if err := json.Unmarshal(data, &msg); err != nil || msg.T != "pair_ready" {
+			t.Fatalf("unexpected ready message %s: %v", data, err)
+		}
+	}
+	a.Close(websocket.StatusNormalClosure, "")
+	_, data, err := b.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure PairFailedMsg
+	if err := json.Unmarshal(data, &failure); err != nil || failure.T != "pair_failed" {
+		t.Fatalf("expected pair_failed, got %s: %v", data, err)
+	}
+	open, err := storage.IsPairingWindowOpen()
+	if err != nil || !open {
+		t.Fatalf("disconnect should not penalize pairing window: open=%v err=%v", open, err)
+	}
+}
+
 func TestPairingFlowAndApproval(t *testing.T) {
 	_, storage, ts := setupTestServer(t)
 	clientA := newTestClient(t)
@@ -445,5 +487,69 @@ func TestRateLimiting(t *testing.T) {
 	_, _, err = conn.Read(ctx)
 	if err == nil {
 		t.Fatal("Expected connection to be closed due to rate limiting")
+	}
+}
+
+func TestRevokeAll(t *testing.T) {
+	_, storage, _ := setupTestServer(t)
+	client := newTestClient(t)
+	_ = storage.SaveApprovedKeys([]string{client.b64Key()})
+	_ = storage.SavePendingPair([]string{client.b64Key()}, "12345678", time.Hour)
+
+	approved, _ := storage.IsKeyApproved(client.b64Key())
+	if !approved {
+		t.Fatal("expected key to be approved before revoke")
+	}
+
+	if err := storage.RevokeAll(); err != nil {
+		t.Fatalf("RevokeAll failed: %v", err)
+	}
+
+	approvedAfter, _ := storage.IsKeyApproved(client.b64Key())
+	if approvedAfter {
+		t.Fatal("expected key to be revoked")
+	}
+
+	pending, _ := storage.LoadPendingPair()
+	if pending != nil {
+		t.Fatal("expected pending pairing to be deleted after revoke")
+	}
+}
+
+func TestRoomFullCloseCode(t *testing.T) {
+	_, storage, ts := setupTestServer(t)
+	c1 := newTestClient(t)
+	c2 := newTestClient(t)
+	c3 := newTestClient(t)
+	_ = storage.SaveApprovedKeys([]string{c1.b64Key(), c2.b64Key(), c3.b64Key()})
+
+	conn1, err := connectAndAuth(t, ts, c1, "call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn1.Close(websocket.StatusNormalClosure, "")
+
+	conn2, err := connectAndAuth(t, ts, c2, "call")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn2.Close(websocket.StatusNormalClosure, "")
+
+	// Third client should receive CloseRoomFull (4404)
+	conn3, err := connectAndAuth(t, ts, c3, "call")
+	if err != nil {
+		// Connection rejected during auth or immediately after
+		return
+	}
+	defer conn3.Close(websocket.StatusNormalClosure, "")
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _, readErr := conn3.Read(ctx)
+	if readErr == nil {
+		t.Fatal("expected third connection to be dropped with CloseRoomFull")
+	}
+	if !strings.Contains(readErr.Error(), "4404") && websocket.CloseStatus(readErr) != CloseRoomFull {
+		t.Fatalf("expected close code %d (CloseRoomFull), got error: %v", CloseRoomFull, readErr)
 	}
 }

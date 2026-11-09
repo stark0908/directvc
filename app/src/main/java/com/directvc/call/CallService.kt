@@ -33,6 +33,7 @@ class CallService : Service() {
         var activeEngine: IWebRtcEngine? = null
         var activeSessionRouter: Any? = null
         var activeSignalingClient: Any? = null
+        var activeEglBase: org.webrtc.EglBase? = null
         var onSharingUpdatedListener: ((Boolean) -> Unit)? = null
     }
 
@@ -114,6 +115,7 @@ class CallService : Service() {
         activeEngine = null
         activeSessionRouter = null
         activeSignalingClient = null
+        activeEglBase = null
     }
 
     private fun startForegroundWithPermissions() {
@@ -144,8 +146,16 @@ class CallService : Service() {
                 serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
             }
 
-            // Section 3.4: If all required permissions are denied, no service starts
+            // Section 3.4: If all required permissions are denied, satisfy startForegroundService contract before stopping
             if (serviceType == 0) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                } catch (_: Throwable) {}
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
             }

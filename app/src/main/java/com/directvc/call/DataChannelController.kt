@@ -38,10 +38,15 @@ class DataChannelController(
 
     var channelWrapper: IDataChannelWrapper? = null
         set(value) {
-            field = value
-            value?.registerObserver(this)
-            if (value?.state() == DataChannel.State.OPEN) {
-                listener.onDataChannelOpen()
+            if (field != value) {
+                try {
+                    field?.unregisterObserver()
+                } catch (_: Throwable) {}
+                field = value
+                value?.registerObserver(this)
+                if (value?.state() == DataChannel.State.OPEN) {
+                    listener.onDataChannelOpen()
+                }
             }
         }
 
@@ -148,8 +153,10 @@ class DataChannelController(
     }
 
     fun close() {
-        dataChannel?.unregisterObserver()
-        dataChannel?.close()
-        dataChannel = null
+        try {
+            channelWrapper?.unregisterObserver()
+            channelWrapper?.close()
+        } catch (_: Throwable) {}
+        channelWrapper = null
     }
 }

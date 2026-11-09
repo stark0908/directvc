@@ -17,7 +17,7 @@ object ScreenShareConfig {
     const val BITRATE_TARGET_BPS = 4_000_000  // 4.0 Mbps
     const val BITRATE_MAX_BPS = 6_000_000     // 6.0 Mbps
 
-    const val FPS_MOTION = 60
+    const val FPS_MOTION = 30
     const val FPS_STATIC = 15
 
     val DEGRADATION_PREFERENCE = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION

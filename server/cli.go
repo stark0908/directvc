@@ -234,3 +234,12 @@ func runApprove(storage *Storage, code string) error {
 	fmt.Println("Approved keys updated in ~/.config/directvc/approved_keys.json.")
 	return nil
 }
+
+func runRevoke(storage *Storage) error {
+	if err := storage.RevokeAll(); err != nil {
+		return fmt.Errorf("failed to revoke approved keys: %w", err)
+	}
+	fmt.Println("All approved keys revoked and pending pairings cleared.")
+	fmt.Println("Any subsequent connection will be rejected until a new pair is approved via 'directvc approve'.")
+	return nil
+}

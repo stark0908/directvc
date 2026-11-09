@@ -47,18 +47,20 @@ class AndroidKeystoreIdentitySigner(
     }
 
     override fun hasKey(): Boolean {
-        return try {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            ks.containsAlias(keyAlias) && ks.getKey(keyAlias, null) != null && ks.getCertificate(keyAlias) != null
-        } catch (_: Throwable) {
-            false
-        }
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return ks.containsAlias(keyAlias)
     }
 
     override fun createKeyIfNeeded(): Boolean {
         if (!hasKey()) {
             generateIdentityKey()
             return true
+        }
+        val kp = getExistingKeyPair()
+        if (kp != null) {
+            verifyHardwareSecurity(kp.private)
+        } else {
+            throw IllegalStateException("Identity key exists but could not be loaded")
         }
         return false
     }
@@ -140,30 +142,58 @@ class AndroidKeystoreIdentitySigner(
                    Build.HARDWARE.isNullOrEmpty()
         }
 
+    private val isEmulatorOrTest: Boolean
+        get() {
+            if (isUnitTestEnvironment) return true
+            val hardware = Build.HARDWARE ?: ""
+            val fingerprint = Build.FINGERPRINT ?: ""
+            val model = Build.MODEL ?: ""
+            val product = Build.PRODUCT ?: ""
+            val board = Build.BOARD ?: ""
+            return hardware.contains("goldfish", ignoreCase = true) ||
+                   hardware.contains("ranchu", ignoreCase = true) ||
+                   fingerprint.startsWith("generic", ignoreCase = true) ||
+                   fingerprint.startsWith("unknown", ignoreCase = true) ||
+                   model.contains("google_sdk", ignoreCase = true) ||
+                   model.contains("Emulator", ignoreCase = true) ||
+                   model.contains("Android SDK built for", ignoreCase = true) ||
+                   product.contains("sdk_google", ignoreCase = true) ||
+                   product.contains("google_sdk", ignoreCase = true) ||
+                   product.contains("sdk_gphone", ignoreCase = true) ||
+                   product.contains("vbox86p", ignoreCase = true) ||
+                   board.contains("goldfish", ignoreCase = true)
+        }
+
     private fun verifyHardwareSecurity(privateKey: PrivateKey) {
         try {
             val keyFactory = KeyFactory.getInstance(privateKey.algorithm, ANDROID_KEYSTORE)
             val keyInfo = keyFactory.getKeySpec(privateKey, KeyInfo::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE) {
-                    deleteKey()
-                    throw SecurityException("Software-backed Keystore key rejected; hardware backing required")
-                }
+            val isHardware = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX ||
+                keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
             } else {
-                if (!keyInfo.isInsideSecureHardware) {
-                    deleteKey()
-                    throw SecurityException("Software-backed Keystore key rejected; hardware backing required")
+                keyInfo.isInsideSecureHardware
+            }
+
+            if (!isHardware) {
+                if (isEmulatorOrTest) {
+                    com.directvc.log.DeviceLog.logDeviceSecurity(
+                        Build.VERSION.SDK_INT,
+                        false,
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "EMULATOR_LVL_${keyInfo.securityLevel}" else "EMULATOR_LEGACY"
+                    )
+                    return
                 }
+                throw SecurityException("Software/Unknown Keystore key rejected on physical hardware; StrongBox or TEE required (CLIENT-SEC-03)")
             }
         } catch (se: SecurityException) {
             throw se
         } catch (t: Throwable) {
-            if (isUnitTestEnvironment) {
-                // KeyInfo not available in JVM unit test mocks
+            if (isEmulatorOrTest) {
+                // KeyInfo not available in JVM unit test mocks or certain emulator environments
                 return
             }
-            deleteKey()
-            throw SecurityException("Hardware-backed KeyInfo check failed: ${t.message}", t)
+            throw IllegalStateException("Hardware-backed KeyInfo check failed: ${t.message}", t)
         }
     }
 

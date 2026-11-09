@@ -35,6 +35,13 @@ object CameraConfigUtils {
         } ?: availableRanges[0]
     }
 
+    /**
+     * Camera2 helper utility for selecting the best target auto-exposure FPS range from
+     * CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES when configuring
+     * custom Camera2 CaptureRequests (CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE).
+     *
+     * WebRTC's Camera2Enumerator uses selectBestFpsRange above via its CaptureFormat list.
+     */
     fun selectBestAeFpsRange(availableRanges: Array<Range<Int>>?): Range<Int>? {
         if (availableRanges.isNullOrEmpty()) return null
         val converted = availableRanges.mapNotNull {

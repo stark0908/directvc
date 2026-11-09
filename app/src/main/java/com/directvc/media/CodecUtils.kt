@@ -148,19 +148,16 @@ object CodecUtils {
                 val info = list.codecInfos.firstOrNull { it.name.equals(encoderName, ignoreCase = true) }
                 val mime = if (encoderName.contains("hevc", ignoreCase = true)) H265_MIME else H264_MIME
                 val caps = info?.getCapabilitiesForType(mime)?.videoCapabilities
+                val targetFps = ScreenShareConfig.FPS_MOTION
                 if (caps != null) {
-                    // 1. Full size @ 60 FPS
-                    if (caps.areSizeAndRateSupported(targetW, targetH, 60.0)) {
-                        return Triple(targetW, targetH, 60)
+                    // 1. Full size @ 30 FPS
+                    if (caps.areSizeAndRateSupported(targetW, targetH, targetFps.toDouble())) {
+                        return Triple(targetW, targetH, targetFps)
                     }
-                    // 2. Full size @ 30 FPS
-                    if (caps.areSizeAndRateSupported(targetW, targetH, 30.0)) {
-                        return Triple(targetW, targetH, 30)
-                    }
-                    // 3. 1280-pixel longer side @ 30 FPS
+                    // 2. 1280-pixel longer side @ 30 FPS
                     val (w1280, h1280) = ScreenShareConfig.calculateDimensions(targetW, targetH, targetW >= targetH, maxDim = 1280)
-                    if (caps.areSizeAndRateSupported(w1280, h1280, 30.0)) {
-                        return Triple(w1280, h1280, 30)
+                    if (caps.areSizeAndRateSupported(w1280, h1280, targetFps.toDouble())) {
+                        return Triple(w1280, h1280, targetFps)
                     }
                 }
             } catch (_: Throwable) {}

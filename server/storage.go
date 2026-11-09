@@ -85,12 +85,25 @@ func (s *Storage) atomicWrite(targetPath string, data []byte) error {
 		return fmt.Errorf("failed to write temp file: %w", err)
 	}
 
+	if err := tmpFile.Sync(); err != nil {
+		tmpFile.Close()
+		return fmt.Errorf("failed to sync temp file: %w", err)
+	}
+
 	if err := tmpFile.Close(); err != nil {
 		return fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	if err := os.Rename(tmpName, targetPath); err != nil {
 		return fmt.Errorf("failed to rename temp file: %w", err)
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open directory for sync: %w", err)
+	}
+	defer directory.Close()
+	if err := directory.Sync(); err != nil {
+		return fmt.Errorf("failed to sync directory: %w", err)
 	}
 	return nil
 }
@@ -279,5 +292,23 @@ func (s *Storage) ApprovePending(code string) error {
 
 	_ = s.ClearPendingPair()
 	_ = s.ClosePairingWindow()
+	return nil
+}
+
+// RevokeAll clears all approved keys and pending pairing data atomically (CLIENT-SEC-01)
+func (s *Storage) RevokeAll() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	f := ApprovedKeysFile{Keys: []string{}}
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := s.atomicWrite(s.approvedFile, data); err != nil {
+		return err
+	}
+	_ = os.Remove(s.pendingFile)
+	_ = os.Remove(s.pairStateFile)
 	return nil
 }

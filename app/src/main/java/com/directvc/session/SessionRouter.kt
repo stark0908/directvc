@@ -24,16 +24,26 @@ class DefaultSessionScheduler(
 ) : SessionScheduler {
     private val runnableMap = mutableMapOf<Any, Runnable>()
 
+    @Synchronized
     override fun postDelayed(delayMs: Long, token: Any, action: () -> Unit) {
         cancel(token)
-        val r = Runnable {
-            runnableMap.remove(token)
-            action()
+        lateinit var runnable: Runnable
+        runnable = Runnable {
+            val shouldRun = synchronized(this) {
+                if (runnableMap[token] === runnable) {
+                    runnableMap.remove(token)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldRun) action()
         }
-        runnableMap[token] = r
-        handler.postDelayed(r, delayMs)
+        runnableMap[token] = runnable
+        handler.postDelayed(runnable, delayMs)
     }
 
+    @Synchronized
     override fun cancel(token: Any) {
         runnableMap.remove(token)?.let { handler.removeCallbacks(it) }
     }
@@ -76,23 +86,32 @@ class SessionRouter(
     val listener: SessionRouterListener,
     val scheduler: SessionScheduler = DefaultSessionScheduler()
 ) {
+    @Volatile
     var state: RouterState = RouterState.IDLE
         private set
 
+    @Volatile
     var activeHandshakeManager: SessionHandshakeManager? = null
         private set
 
+    @Volatile
     var currentHandshakeManager: SessionHandshakeManager? = null
         private set
 
+    @Volatile
     var pendingHandshakeManager: SessionHandshakeManager? = null
         private set
 
+    @Volatile
     var lastReceivedHelloNonce: String? = null
         private set
 
+    @Volatile
     var iceGeneration: Int = 1
         private set
+
+    private val pendingEarlyIceCandidates = mutableListOf<Triple<String, Int, String>>()
+    private var pendingEarlyEndOfCandidates = false
 
     private val handshakeTimeoutToken = Any()
     private val pendingHandshakeTimeoutToken = Any()
@@ -106,6 +125,7 @@ class SessionRouter(
     val isOfferer: Boolean =
         CryptoUtils.compareByteArrays(localSigner.publicKeyDer, pinnedPeerPublicKey) < 0
 
+    @Synchronized
     fun startHandshake() {
         if (state == RouterState.ACTIVE) {
             return
@@ -115,6 +135,8 @@ class SessionRouter(
         cancelHandshakeTimeout()
         cancelIceRestartRetry()
         lastReceivedHelloNonce = null
+        pendingEarlyIceCandidates.clear()
+        pendingEarlyEndOfCandidates = false
 
         currentHandshakeManager?.eraseSession()
         val hm = SessionHandshakeManager(localSigner, pinnedPeerPublicKey)
@@ -125,14 +147,17 @@ class SessionRouter(
         listener.sendRelayMessage(hello)
 
         scheduler.postDelayed(HANDSHAKE_TIMEOUT_MS, handshakeTimeoutToken) {
-            if (state == RouterState.HANDSHAKING) {
-                com.directvc.log.DeviceLog.logHandshake("HANDSHAKE_TIMEOUT")
-                reset()
-                listener.onHandshakeTimeout()
+            synchronized(this@SessionRouter) {
+                if (state == RouterState.HANDSHAKING) {
+                    com.directvc.log.DeviceLog.logHandshake("HANDSHAKE_TIMEOUT")
+                    reset()
+                    listener.onHandshakeTimeout()
+                }
             }
         }
     }
 
+    @Synchronized
     fun onRelayMessageReceived(base64Data: String) {
         val rawBytes = try {
             CryptoUtils.fromBase64Url(base64Data)
@@ -149,6 +174,7 @@ class SessionRouter(
         onRelayMessageReceived(json)
     }
 
+    @Synchronized
     fun onRelayMessageReceived(json: JSONObject) {
         when (json.optString("t")) {
             "hello" -> handleHello(json)
@@ -241,12 +267,15 @@ class SessionRouter(
         }
         com.directvc.log.DeviceLog.logHandshake("SIG_SENT")
         listener.sendRelayMessage(sigJson)
+        flushPendingEarlyCandidates(hm)
 
         if (hm.isOfferer) {
             iceGeneration = 1
             listener.onCreateOffer(iceGeneration, isIceRestart = false) { offerSdp ->
-                val encOffer = hm.createEncryptedOffer(offerSdp, iceGeneration)
-                listener.sendRelayMessage(encOffer)
+                synchronized(this@SessionRouter) {
+                    val encOffer = hm.createEncryptedOffer(offerSdp, iceGeneration)
+                    listener.sendRelayMessage(encOffer)
+                }
             }
         }
     }
@@ -272,12 +301,15 @@ class SessionRouter(
                 pendingHandshakeManager = null
                 state = RouterState.ACTIVE
                 cancelHandshakeTimeout()
+                flushPendingEarlyCandidates(pending)
 
                 if (activeHandshakeManager!!.isOfferer) {
                     iceGeneration = 1
                     listener.onCreateOffer(iceGeneration, isIceRestart = false) { offerSdp ->
-                        val encOffer = activeHandshakeManager!!.createEncryptedOffer(offerSdp, iceGeneration)
-                        listener.sendRelayMessage(encOffer)
+                        synchronized(this@SessionRouter) {
+                            val encOffer = activeHandshakeManager!!.createEncryptedOffer(offerSdp, iceGeneration)
+                            listener.sendRelayMessage(encOffer)
+                        }
                     }
                 } else {
                     val held = activeHandshakeManager!!.processHeldOffer()
@@ -285,8 +317,10 @@ class SessionRouter(
                         val gen = held.optInt("gen", 1)
                         val sdp = held.getString("sdp")
                         listener.onOfferReceived(sdp, gen) { answerSdp ->
-                            val encAns = activeHandshakeManager!!.createEncryptedAnswer(answerSdp, sdp, gen)
-                            listener.sendRelayMessage(encAns)
+                            synchronized(this@SessionRouter) {
+                                val encAns = activeHandshakeManager!!.createEncryptedAnswer(answerSdp, sdp, gen)
+                                listener.sendRelayMessage(encAns)
+                            }
                         }
                     }
                 }
@@ -314,13 +348,15 @@ class SessionRouter(
                     val gen = held.optInt("gen", 1)
                     val sdp = held.getString("sdp")
                     listener.onOfferReceived(sdp, gen) { answerSdp ->
-                        val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
-                        listener.sendRelayMessage(encAns)
-                        activeHandshakeManager = hm
-                        currentHandshakeManager = null
-                        state = RouterState.ACTIVE
-                        com.directvc.log.DeviceLog.logHandshake("SESSION_ACTIVE")
-                        listener.onSessionActivated(false)
+                        synchronized(this@SessionRouter) {
+                            val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
+                            listener.sendRelayMessage(encAns)
+                            activeHandshakeManager = hm
+                            currentHandshakeManager = null
+                            state = RouterState.ACTIVE
+                            com.directvc.log.DeviceLog.logHandshake("SESSION_ACTIVE")
+                            listener.onSessionActivated(false)
+                        }
                     }
                 }
             } else {
@@ -393,14 +429,16 @@ class SessionRouter(
                     listener.sendRelayMessage(existingAnswer)
                 } else {
                     listener.onOfferReceived(sdp, gen) { answerSdp ->
-                        val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
-                        listener.sendRelayMessage(encAns)
-                        if (state != RouterState.ACTIVE) {
-                            activeHandshakeManager = hm
-                            currentHandshakeManager = null
-                            state = RouterState.ACTIVE
-                            cancelHandshakeTimeout()
-                            listener.onSessionActivated(false)
+                        synchronized(this@SessionRouter) {
+                            val encAns = hm.createEncryptedAnswer(answerSdp, sdp, gen)
+                            listener.sendRelayMessage(encAns)
+                            if (state != RouterState.ACTIVE) {
+                                activeHandshakeManager = hm
+                                currentHandshakeManager = null
+                                state = RouterState.ACTIVE
+                                cancelHandshakeTimeout()
+                                listener.onSessionActivated(false)
+                            }
                         }
                     }
                 }
@@ -422,8 +460,12 @@ class SessionRouter(
                 val expectedHash = CryptoUtils.computeSha256(expectedOfferSdp.toByteArray(Charsets.UTF_8))
 
                 if (!receivedHash.contentEquals(expectedHash)) {
-                    hm.abortSession("Offer hash mismatch on answer! Handshake binding violated.")
-                    throw SecurityException(hm.failureReason)
+                    val errorMsg = "Offer hash mismatch on answer! Handshake binding violated."
+                    hm.abortSession(errorMsg)
+                    state = RouterState.FAILED
+                    com.directvc.log.DeviceLog.logSecurityRejected(errorMsg)
+                    listener.onHandshakeFailed(errorMsg)
+                    return
                 }
 
                 val sdp = decrypted.getString("sdp")
@@ -452,6 +494,7 @@ class SessionRouter(
         }
     }
 
+    @Synchronized
     fun startIceRestart() {
         val hm = activeHandshakeManager ?: return
         if (!hm.isOfferer) return
@@ -461,55 +504,89 @@ class SessionRouter(
         val gen = iceGeneration
         com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_SENT_GEN_$gen")
         listener.onCreateOffer(gen, isIceRestart = true) { offerSdp ->
-            val encOffer = hm.createEncryptedOffer(offerSdp, gen)
-            listener.sendRelayMessage(encOffer)
-            scheduleIceRestartRetransmit(gen, encOffer)
-        }
-    }
-
-    private fun scheduleIceRestartRetransmit(gen: Int, encOffer: JSONObject) {
-        scheduler.postDelayed(ICE_RESTART_RETRY_MS, iceRetryToken) {
-            if (state == RouterState.ACTIVE && activeHandshakeManager?.isOfferer == true) {
-                com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_RETRANSMIT_GEN_$gen")
-                // Section 4.2 & Phase 15.1: Retransmit identical SDP and gen.
-                // Do NOT increment iceGeneration on retry.
+            synchronized(this@SessionRouter) {
+                val encOffer = hm.createEncryptedOffer(offerSdp, gen)
                 listener.sendRelayMessage(encOffer)
                 scheduleIceRestartRetransmit(gen, encOffer)
             }
         }
     }
 
+    private fun scheduleIceRestartRetransmit(gen: Int, encOffer: JSONObject) {
+        scheduler.postDelayed(ICE_RESTART_RETRY_MS, iceRetryToken) {
+            synchronized(this@SessionRouter) {
+                if (state == RouterState.ACTIVE && activeHandshakeManager?.isOfferer == true) {
+                    com.directvc.log.DeviceLog.logHandshake("ICE_RESTART_OFFER_RETRANSMIT_GEN_$gen")
+                    // Section 4.2 & Phase 15.1: Retransmit identical SDP and gen.
+                    // Do NOT increment iceGeneration on retry.
+                    listener.sendRelayMessage(encOffer)
+                    scheduleIceRestartRetransmit(gen, encOffer)
+                }
+            }
+        }
+    }
+
+    @Synchronized
     fun sendIceCandidate(mid: String, mline: Int, cand: String) {
         val hm = activeHandshakeManager ?: currentHandshakeManager ?: return
+        if (hm.sendKey == null) {
+            pendingEarlyIceCandidates.add(Triple(mid, mline, cand))
+            return
+        }
         val enc = hm.createEncryptedIceCandidate(mid, mline, cand, iceGeneration)
         listener.sendRelayMessage(enc)
     }
 
+    @Synchronized
     fun sendEndOfCandidates() {
         val hm = activeHandshakeManager ?: currentHandshakeManager ?: return
+        if (hm.sendKey == null) {
+            pendingEarlyEndOfCandidates = true
+            return
+        }
         val enc = hm.createEncryptedIceCandidate("", 0, "", iceGeneration)
         listener.sendRelayMessage(enc)
     }
 
+    private fun flushPendingEarlyCandidates(hm: SessionHandshakeManager) {
+        if (hm.sendKey == null) return
+        while (pendingEarlyIceCandidates.isNotEmpty()) {
+            val (mid, mline, cand) = pendingEarlyIceCandidates.removeAt(0)
+            val enc = hm.createEncryptedIceCandidate(mid, mline, cand, iceGeneration)
+            listener.sendRelayMessage(enc)
+        }
+        if (pendingEarlyEndOfCandidates) {
+            pendingEarlyEndOfCandidates = false
+            val enc = hm.createEncryptedIceCandidate("", 0, "", iceGeneration)
+            listener.sendRelayMessage(enc)
+        }
+    }
+
+    @Synchronized
     fun cancelHandshakeTimeout() {
         scheduler.cancel(handshakeTimeoutToken)
     }
 
     private fun schedulePendingHandshakeTimeout() {
         scheduler.postDelayed(HANDSHAKE_TIMEOUT_MS, pendingHandshakeTimeoutToken) {
-            pendingHandshakeManager?.eraseSession()
-            pendingHandshakeManager = null
+            synchronized(this@SessionRouter) {
+                pendingHandshakeManager?.eraseSession()
+                pendingHandshakeManager = null
+            }
         }
     }
 
+    @Synchronized
     fun cancelPendingHandshakeTimeout() {
         scheduler.cancel(pendingHandshakeTimeoutToken)
     }
 
+    @Synchronized
     fun cancelIceRestartRetry() {
         scheduler.cancel(iceRetryToken)
     }
 
+    @Synchronized
     fun reset() {
         cancelHandshakeTimeout()
         cancelPendingHandshakeTimeout()
@@ -521,6 +598,8 @@ class SessionRouter(
         activeHandshakeManager?.eraseSession()
         activeHandshakeManager = null
         lastReceivedHelloNonce = null
+        pendingEarlyIceCandidates.clear()
+        pendingEarlyEndOfCandidates = false
         state = RouterState.IDLE
     }
 }

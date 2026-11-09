@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 	CloseInvalidMessage = 4400
 	CloseAuthFailed     = 4401
 	CloseNotApproved    = 4403
+	CloseRoomFull       = 4404
 	CloseTimedOut       = 4408
 	CloseReplaced       = 4409
 	CloseRateLimited    = 4429
@@ -44,10 +46,10 @@ type Server struct {
 	storage     *Storage
 	rateLimiter *RateLimiter
 
-	mu            sync.Mutex
-	callRoom      map[string]*ClientConnection // keyed by keyBase64 (max 2)
-	pairingRoom   map[string]*ClientConnection // keyed by keyBase64 (max 2)
-	pairConfirms  map[string]PairConfirmMsg    // keyed by keyBase64
+	mu           sync.Mutex
+	callRoom     map[string]*ClientConnection // keyed by keyBase64 (max 2)
+	pairingRoom  map[string]*ClientConnection // keyed by keyBase64 (max 2)
+	pairConfirms map[string]PairConfirmMsg    // keyed by keyBase64
 
 	idleTimer     *time.Timer
 	onIdleTimeout func()
@@ -118,11 +120,25 @@ func (s *Server) resetIdleTimer() {
 }
 
 func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
-	if !s.rateLimiter.TryAcquireConnection() {
+	clientIP, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		parts := strings.Split(fwd, ",")
+		if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
+			clientIP = strings.TrimSpace(parts[0])
+		}
+	}
+	if !s.rateLimiter.TryAcquirePreAuth(clientIP) {
 		http.Error(w, "Rate limit reached", http.StatusTooManyRequests)
 		return
 	}
-	defer s.rateLimiter.ReleaseConnection()
+	isPromoted := false
+	defer func() {
+		if isPromoted {
+			s.rateLimiter.ReleaseConnection()
+		} else {
+			s.rateLimiter.ReleasePreAuth()
+		}
+	}()
 
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true, // Sitting behind Tailscale Funnel proxy on 127.0.0.1
@@ -211,6 +227,12 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.rateLimiter.PromoteToAuthenticated() {
+		c.Close(CloseRateLimited, "concurrent connection limit reached")
+		return
+	}
+	isPromoted = true
+
 	s.resetIdleTimer()
 
 	clientCtx, clientCancel := context.WithCancel(r.Context())
@@ -295,7 +317,6 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) registerClient(client *ClientConnection) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	room := s.callRoom
 	if client.mode == "pair" {
@@ -307,46 +328,71 @@ func (s *Server) registerClient(client *ClientConnection) {
 		existing.conn.Close(CloseReplaced, "replaced by newer connection")
 		existing.cancel()
 		delete(room, client.keyBase64)
+	} else if len(room) >= 2 {
+		s.mu.Unlock()
+		client.conn.Close(CloseRoomFull, "room is full")
+		client.cancel()
+		return
 	}
 
 	room[client.keyBase64] = client
 
-	// Check if room is full (2 clients)
+	// Check if room is full (2 clients) - collect recipients, unlock before writing (SERVER-AVAIL-03)
+	var notifyRecipients []*ClientConnection
+	var notifyMsg []byte
 	if len(room) == 2 {
-		var notifyMsg []byte
 		if client.mode == "call" {
 			notifyMsg, _ = json.Marshal(BaseMsg{V: 1, T: "peer_present"})
 		} else {
 			notifyMsg, _ = json.Marshal(BaseMsg{V: 1, T: "pair_ready"})
 		}
 		for _, peer := range room {
-			_ = peer.conn.Write(peer.ctx, websocket.MessageText, notifyMsg)
+			notifyRecipients = append(notifyRecipients, peer)
 		}
+	}
+	s.mu.Unlock()
+
+	for _, peer := range notifyRecipients {
+		writeCtx, cancel := context.WithTimeout(peer.ctx, 5*time.Second)
+		_ = peer.conn.Write(writeCtx, websocket.MessageText, notifyMsg)
+		cancel()
 	}
 }
 
 func (s *Server) unregisterClient(client *ClientConnection) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	room := s.callRoom
 	if client.mode == "pair" {
 		room = s.pairingRoom
 	}
 
+	var notifyRecipients []*ClientConnection
+	var peerLeftMsg []byte
 	if current, exists := room[client.keyBase64]; exists && current == client {
 		delete(room, client.keyBase64)
 		if client.mode == "pair" {
 			delete(s.pairConfirms, client.keyBase64)
+			if len(room) > 0 {
+				s.abortPairingLocked("peer disconnected during pairing", false)
+				return // abortPairingLocked releases s.mu
+			}
 		}
 
 		// Notify remaining peer if in call room
 		if client.mode == "call" {
-			peerLeftMsg, _ := json.Marshal(BaseMsg{V: 1, T: "peer_left"})
+			peerLeftMsg, _ = json.Marshal(BaseMsg{V: 1, T: "peer_left"})
 			for _, peer := range room {
-				_ = peer.conn.Write(peer.ctx, websocket.MessageText, peerLeftMsg)
+				notifyRecipients = append(notifyRecipients, peer)
 			}
 		}
+	}
+	s.mu.Unlock()
+
+	for _, peer := range notifyRecipients {
+		writeCtx, cancel := context.WithTimeout(peer.ctx, 5*time.Second)
+		_ = peer.conn.Write(writeCtx, websocket.MessageText, peerLeftMsg)
+		cancel()
 	}
 }
 
@@ -368,100 +414,131 @@ func (s *Server) handleRelay(sender *ClientConnection, rawMsg []byte) {
 
 	// Relay messages are never queued; dropped if peer is absent (Section 7.3 Rule 6)
 	if peer != nil {
-		_ = peer.conn.Write(peer.ctx, websocket.MessageText, rawMsg)
+		writeCtx, cancel := context.WithTimeout(peer.ctx, 2*time.Second)
+		_ = peer.conn.Write(writeCtx, websocket.MessageText, rawMsg)
+		cancel()
 	}
 }
 
 func (s *Server) handlePairConfirm(sender *ClientConnection, confirm PairConfirmMsg) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if len(confirm.Keys) != 2 || len(confirm.Nonces) != 2 {
 		s.abortPairingLocked("invalid confirmation fields")
 		return
 	}
 
+	// Confirm keys must match authenticated room participants
+	if _, exists := s.pairingRoom[confirm.Keys[0]]; !exists {
+		s.abortPairingLocked("confirmation key not in pairing room")
+		return
+	}
+	if _, exists := s.pairingRoom[confirm.Keys[1]]; !exists {
+		s.abortPairingLocked("confirmation key not in pairing room")
+		return
+	}
+
 	s.pairConfirms[sender.keyBase64] = confirm
 
-	if len(s.pairConfirms) == 2 {
-		// Both phones sent pair_confirm!
-		var confirms []PairConfirmMsg
-		var clients []*ClientConnection
-		for _, c := range s.pairConfirms {
-			confirms = append(confirms, c)
-		}
-		for _, cl := range s.pairingRoom {
-			clients = append(clients, cl)
-		}
+	if len(s.pairConfirms) < 2 {
+		s.mu.Unlock()
+		return
+	}
 
-		c1, c2 := confirms[0], confirms[1]
+	// Both phones sent pair_confirm!
+	var confirms []PairConfirmMsg
+	for _, c := range s.pairConfirms {
+		confirms = append(confirms, c)
+	}
 
-		// 1. Verify keys and nonces match between both phones
-		if c1.Keys[0] != c2.Keys[0] || c1.Keys[1] != c2.Keys[1] ||
-			c1.Nonces[0] != c2.Nonces[0] || c1.Nonces[1] != c2.Nonces[1] {
-			s.abortPairingLocked("confirmation keys or nonces mismatch")
+	c1, c2 := confirms[0], confirms[1]
+
+	// 1. Verify keys and nonces match between both phones
+	if c1.Keys[0] != c2.Keys[0] || c1.Keys[1] != c2.Keys[1] ||
+		c1.Nonces[0] != c2.Nonces[0] || c1.Nonces[1] != c2.Nonces[1] {
+		s.abortPairingLocked("confirmation keys or nonces mismatch")
+		return
+	}
+
+	pkLow, err1 := base64.RawURLEncoding.DecodeString(c1.Keys[0])
+	pkHigh, err2 := base64.RawURLEncoding.DecodeString(c1.Keys[1])
+	nonceLow, err3 := base64.RawURLEncoding.DecodeString(c1.Nonces[0])
+	nonceHigh, err4 := base64.RawURLEncoding.DecodeString(c1.Nonces[1])
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		s.abortPairingLocked("malformed confirmation base64")
+		return
+	}
+
+	// Verify ordering
+	if CompareByteArrays(pkLow, pkHigh) >= 0 {
+		s.abortPairingLocked("keys not in low then high order")
+		return
+	}
+
+	// 2. Verify each client's signature strictly against its own authenticated public key
+	confirmData := ComputePairConfirmData(pkLow, pkHigh, nonceLow, nonceHigh)
+	for clientKey, c := range s.pairConfirms {
+		sigBytes, err := base64.RawURLEncoding.DecodeString(c.Sig)
+		if err != nil {
+			s.abortPairingLocked("invalid signature encoding")
 			return
 		}
-
-		pkLow, err1 := base64.RawURLEncoding.DecodeString(c1.Keys[0])
-		pkHigh, err2 := base64.RawURLEncoding.DecodeString(c1.Keys[1])
-		nonceLow, err3 := base64.RawURLEncoding.DecodeString(c1.Nonces[0])
-		nonceHigh, err4 := base64.RawURLEncoding.DecodeString(c1.Nonces[1])
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-			s.abortPairingLocked("malformed confirmation base64")
+		clientConn, ok := s.pairingRoom[clientKey]
+		if !ok {
+			s.abortPairingLocked("confirmation sender not in pairing room")
 			return
 		}
-
-		// Verify ordering
-		if CompareByteArrays(pkLow, pkHigh) >= 0 {
-			s.abortPairingLocked("keys not in low then high order")
+		if err := VerifyECDSASignature(clientConn.keyDER, confirmData, sigBytes); err != nil {
+			s.abortPairingLocked("pairing signature verification failed for client")
 			return
 		}
+	}
 
-		// 2. Verify signatures
-		confirmData := ComputePairConfirmData(pkLow, pkHigh, nonceLow, nonceHigh)
-		for _, c := range confirms {
-			sigBytes, err := base64.RawURLEncoding.DecodeString(c.Sig)
-			if err != nil {
-				s.abortPairingLocked("invalid signature encoding")
-				return
-			}
-			// One of the keys must verify this signature
-			err1 := VerifyECDSASignature(pkLow, confirmData, sigBytes)
-			err2 := VerifyECDSASignature(pkHigh, confirmData, sigBytes)
-			if err1 != nil && err2 != nil {
-				s.abortPairingLocked("pairing signature verification failed")
-				return
-			}
-		}
+	// 3. Compute 8-digit code
+	code := DerivePairingCode(pkLow, pkHigh, nonceLow, nonceHigh)
 
-		// 3. Compute 8-digit code
-		code := DerivePairingCode(pkLow, pkHigh, nonceLow, nonceHigh)
+	// 4. Save to pending.json (expires in 30 minutes, Section 7.3)
+	keys := []string{c1.Keys[0], c1.Keys[1]}
+	if err := s.storage.SavePendingPair(keys, code, 30*time.Minute); err != nil {
+		s.abortPairingLocked("failed to write pending pair")
+		return
+	}
 
-		// 4. Save to pending.json (expires in 30 minutes, Section 7.3)
-		keys := []string{c1.Keys[0], c1.Keys[1]}
-		if err := s.storage.SavePendingPair(keys, code, 30*time.Minute); err != nil {
-			s.abortPairingLocked("failed to write pending pair")
-			return
-		}
+	// 5. Send pair_done to both phones outside lock (SERVER-BLOCK-01 & SERVER-AVAIL-03)
+	var doneClients []*ClientConnection
+	for _, cl := range s.pairingRoom {
+		doneClients = append(doneClients, cl)
+	}
+	s.mu.Unlock()
 
-		// 5. Send pair_done to both phones
-		doneBytes, _ := json.Marshal(BaseMsg{V: 1, T: "pair_done"})
-		for _, cl := range clients {
-			_ = cl.conn.Write(cl.ctx, websocket.MessageText, doneBytes)
-		}
+	doneBytes, _ := json.Marshal(BaseMsg{V: 1, T: "pair_done"})
+	for _, cl := range doneClients {
+		writeCtx, cancel := context.WithTimeout(cl.ctx, 5*time.Second)
+		_ = cl.conn.Write(writeCtx, websocket.MessageText, doneBytes)
+		cancel()
 	}
 }
 
-func (s *Server) abortPairingLocked(reason string) {
-	_ = s.storage.RecordPairingFailure()
+func (s *Server) abortPairingLocked(reason string, recordFailure ...bool) {
+	if len(recordFailure) == 0 || recordFailure[0] {
+		_ = s.storage.RecordPairingFailure()
+	}
 	failMsg, _ := json.Marshal(PairFailedMsg{V: 1, T: "pair_failed", Reason: reason})
+	var clients []*ClientConnection
 	for _, cl := range s.pairingRoom {
-		_ = cl.conn.Write(cl.ctx, websocket.MessageText, failMsg)
-		cl.conn.Close(CloseInvalidMessage, reason)
+		clients = append(clients, cl)
 	}
 	s.pairingRoom = make(map[string]*ClientConnection)
 	s.pairConfirms = make(map[string]PairConfirmMsg)
+	s.mu.Unlock()
+
+	for _, cl := range clients {
+		writeCtx, cancel := context.WithTimeout(cl.ctx, 2*time.Second)
+		_ = cl.conn.Write(writeCtx, websocket.MessageText, failMsg)
+		cancel()
+		cl.conn.Close(CloseInvalidMessage, reason)
+		cl.cancel()
+	}
 }
 
 func (s *Server) pingLoop(client *ClientConnection) {

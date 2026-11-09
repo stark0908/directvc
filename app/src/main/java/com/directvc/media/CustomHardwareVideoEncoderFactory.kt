@@ -80,6 +80,8 @@ open class CustomHardwareVideoEncoderFactory(
         private var forceKeyframe = false
         internal var lastSettings: VideoEncoder.Settings? = null
         internal var lastCallback: VideoEncoder.Callback? = null
+        internal var lastBitrateAllocation: VideoEncoder.BitrateAllocation? = null
+        internal var lastFramerate: Int = 0
 
         fun requestKeyframe() {
             forceKeyframe = true
@@ -107,15 +109,21 @@ open class CustomHardwareVideoEncoderFactory(
                 if (!hasReinitialized) {
                     hasReinitialized = true
                     // Section 3.3: Restart through the same customized path, calling initEncode with saved settings/callback
-                    delegate.release()
+                    val oldEncoder = delegate
                     val newEncoder = factory.createCustomEncoder(info)
                     val settings = lastSettings
                     val callback = lastCallback
                     if (newEncoder != null && settings != null && callback != null) {
                         val initStatus = newEncoder.initEncode(settings, callback)
                         if (initStatus == VideoCodecStatus.OK) {
+                            lastBitrateAllocation?.let { alloc ->
+                                newEncoder.setRateAllocation(alloc, lastFramerate)
+                            }
+                            oldEncoder.release()
                             delegate = newEncoder
                             return VideoCodecStatus.OK
+                        } else {
+                            newEncoder.release()
                         }
                     }
                 }
@@ -126,6 +134,8 @@ open class CustomHardwareVideoEncoderFactory(
         }
 
         override fun setRateAllocation(allocation: VideoEncoder.BitrateAllocation, framerate: Int): VideoCodecStatus {
+            lastBitrateAllocation = allocation
+            lastFramerate = framerate
             return delegate.setRateAllocation(allocation, framerate)
         }
 

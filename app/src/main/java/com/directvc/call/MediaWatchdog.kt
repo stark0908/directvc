@@ -26,12 +26,15 @@ class MediaWatchdog(
         const val BANDWIDTH_LOW_KBPS = 350
         const val BANDWIDTH_RECOVERY_KBPS = 500
         const val BANDWIDTH_RECOVERY_HOLD_SEC = 5
+        const val STARTUP_GRACE_SEC = 6
     }
 
     private var isRunning = false
     private var isPeerAudioPaused = false
     private var isPeerVideoPaused = false
     private var isPeerCameraOn = true
+    private var hasReceivedInitialAudio = false
+    private var startupGraceTicks = STARTUP_GRACE_SEC
 
     private var lastAudioPacketsReceived: Long = 0
     private var secondsWithoutAudio: Int = 0
@@ -55,6 +58,7 @@ class MediaWatchdog(
         }
     }
 
+    @Synchronized
     fun start() {
         if (isRunning) return
         isRunning = true
@@ -62,18 +66,33 @@ class MediaWatchdog(
         handler?.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
     }
 
+    @Synchronized
     fun stop() {
         isRunning = false
         handler?.removeCallbacks(checkRunnable)
     }
 
+    @Synchronized
     fun reset() {
         resetCounters()
         lastAudioPacketsReceived = 0L
         lastVideoPacketsReceived = 0L
         lastFramesDecoded = 0L
+        isPeerAudioPaused = false
+        isPeerVideoPaused = false
+        isPeerCameraOn = true
+        hasReceivedInitialAudio = false
+        startupGraceTicks = STARTUP_GRACE_SEC
     }
 
+    @Synchronized
+    fun rearmAudioGrace() {
+        hasReceivedInitialAudio = false
+        startupGraceTicks = STARTUP_GRACE_SEC
+        secondsWithoutAudio = 0
+    }
+
+    @Synchronized
     fun updatePeerState(cameraOn: Boolean, paused: Boolean, videoPaused: Boolean) {
         isPeerCameraOn = cameraOn
         isPeerAudioPaused = paused
@@ -83,6 +102,7 @@ class MediaWatchdog(
     /**
      * Feed updated stats from WebRTC RTCStatsReport (every second)
      */
+    @Synchronized
     fun onStatsSample(
         audioPacketsReceived: Long,
         videoPacketsReceived: Long,
@@ -92,16 +112,25 @@ class MediaWatchdog(
         // 1. Audio Liveness Watchdog (Section 2.3)
         if (!isPeerAudioPaused) {
             if (audioPacketsReceived < lastAudioPacketsReceived) {
+                rearmAudioGrace()
+                lastAudioPacketsReceived = audioPacketsReceived
+            } else if (audioPacketsReceived > lastAudioPacketsReceived && !hasReceivedInitialAudio) {
+                hasReceivedInitialAudio = true
                 lastAudioPacketsReceived = audioPacketsReceived
                 secondsWithoutAudio = 0
             } else if (audioPacketsReceived > lastAudioPacketsReceived) {
                 secondsWithoutAudio = 0
                 lastAudioPacketsReceived = audioPacketsReceived
             } else {
-                secondsWithoutAudio++
-                if (secondsWithoutAudio >= AUDIO_LOST_THRESHOLD_SEC) {
-                    listener.onAudioLostTriggerReconnect()
+                if (!hasReceivedInitialAudio && startupGraceTicks > 0) {
+                    startupGraceTicks--
                     secondsWithoutAudio = 0
+                } else {
+                    secondsWithoutAudio++
+                    if (secondsWithoutAudio >= AUDIO_LOST_THRESHOLD_SEC) {
+                        listener.onAudioLostTriggerReconnect()
+                        secondsWithoutAudio = 0
+                    }
                 }
             }
         } else {

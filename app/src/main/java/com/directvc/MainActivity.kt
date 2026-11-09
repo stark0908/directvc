@@ -199,6 +199,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var isMicMuted = false
     private var isCameraOff = false
     private var isScreenSharing = false
+    private var peerCameraOn = true
+    private var peerAudioPaused = false
+    private var peerVideoPaused = false
 
     private val mediaProjectionManager by lazy {
         getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -548,9 +551,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun initVideoRenderers() {
-        eglBase = EglBase.create()
-        localVideoView.init(eglBase!!.eglBaseContext, null)
-        remoteVideoView.init(eglBase!!.eglBaseContext, null)
+        val base = CallService.activeEglBase ?: EglBase.create()
+        eglBase = base
+        localVideoView.init(base.eglBaseContext, null)
+        remoteVideoView.init(base.eglBaseContext, null)
         localVideoView.setZOrderMediaOverlay(true)
         localVideoView.setEnableHardwareScaler(true)
         remoteVideoView.setEnableHardwareScaler(true)
@@ -1535,7 +1539,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         val confirmIntent = keyguardManager?.createConfirmDeviceCredentialIntent(
             "Reset Identity & Pairing",
-            "Confirm your screen lock to delete your identity key and reset pairing."
+            "Confirm screen lock to reset. Both phones must reset their pairing to pair again."
         )
 
         if (confirmIntent != null) {
@@ -1557,6 +1561,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         pairingManager.resetIdentityAndPairing()
         identitySigner.createKeyIfNeeded()
         showPairingUi()
+        com.directvc.log.DeviceLog.logStateChange("IDENTITY", "RESET", "Local identity and pairing reset. Peer must also reset.")
     }
 
     private fun startCallFlow() {
@@ -1600,6 +1605,19 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private fun setupSessionRouter(pinnedKey: ByteArray) {
+        val sdpErrorHandler: (String) -> Unit = { errorMsg ->
+            runOnUiThread {
+                com.directvc.log.DeviceLog.logError("SDP", errorMsg)
+                if (callStateMachine.currentState == CallState.HANDSHAKE ||
+                    callStateMachine.currentState == CallState.CONNECTING) {
+                    terminateCallLocally(showEnded = false)
+                    showErrorState("Call Setup Failed", errorMsg, "Try Again") {
+                        startCallFlow()
+                    }
+                }
+            }
+        }
+
         val router = SessionRouter(
             localSigner = identitySigner,
             pinnedPeerPublicKey = pinnedKey,
@@ -1619,9 +1637,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         dataChannelController.dataChannel = newEngine.dataChannel
                         newEngine
                     }
-                    engine.createOffer(object : SdpObserverAdapter() {
+                    engine.createOffer(object : SdpObserverAdapter("CreateOffer", sdpErrorHandler) {
                         override fun onCreateSuccess(desc: SessionDescription) {
-                            engine.setLocalDescription(desc, object : SdpObserverAdapter() {
+                            engine.setLocalDescription(desc, object : SdpObserverAdapter("SetLocalOffer", sdpErrorHandler) {
                                 override fun onSetSuccess() {
                                     onSdpReady(desc.description)
                                 }
@@ -1642,11 +1660,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         newEngine
                     }
                     val sanitized = AudioConfig.enforceAudioSdp(sdp)
-                    engine.setRemoteDescription(SessionDescription(SessionDescription.Type.OFFER, sanitized), object : SdpObserverAdapter() {
+                    engine.setRemoteDescription(SessionDescription(SessionDescription.Type.OFFER, sanitized), object : SdpObserverAdapter("SetRemoteOffer", sdpErrorHandler) {
                         override fun onSetSuccess() {
-                            engine.createAnswer(object : SdpObserverAdapter() {
+                            engine.createAnswer(object : SdpObserverAdapter("CreateAnswer", sdpErrorHandler) {
                                 override fun onCreateSuccess(desc: SessionDescription) {
-                                    engine.setLocalDescription(desc, object : SdpObserverAdapter() {
+                                    engine.setLocalDescription(desc, object : SdpObserverAdapter("SetLocalAnswer", sdpErrorHandler) {
                                         override fun onSetSuccess() {
                                             onAnswerReady(desc.description)
                                         }
@@ -1659,7 +1677,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 override fun onAnswerReceived(sdp: String, gen: Int) {
                     val sanitized = AudioConfig.enforceAudioSdp(sdp)
-                    webRtcEngine?.setRemoteDescription(SessionDescription(SessionDescription.Type.ANSWER, sanitized), object : SdpObserverAdapter() {})
+                    webRtcEngine?.setRemoteDescription(SessionDescription(SessionDescription.Type.ANSWER, sanitized), object : SdpObserverAdapter("SetRemoteAnswer", sdpErrorHandler) {})
                 }
 
                 override fun onIceCandidateReceived(mid: String, mline: Int, sdp: String) {
@@ -1694,6 +1712,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 override fun onHandshakeFailed(reason: String) {
                     runOnUiThread {
+                        terminateCallLocally(showEnded = false)
                         showErrorState("Handshake Failed", reason, "Try Again") {
                             startCallFlow()
                         }
@@ -1739,9 +1758,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         CallService.activeEngine = null
         CallService.activeSessionRouter = null
         CallService.activeSignalingClient = null
+        CallService.activeEglBase = null
         webRtcEngine?.close()
         webRtcEngine = null
-        dataChannelController.channelWrapper = null
+        dataChannelController.close()
         remoteHdEnabled = false
         currentEffective1080p = false
     }
@@ -1800,16 +1820,19 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     ))
                 }
                 CallState.RECONNECTING -> {
+                    mediaWatchdog.rearmAudioGrace()
                     if (currentUiState is UiState.InCall) {
                         setUiState((currentUiState as UiState.InCall).copy(isReconnecting = true))
                     }
                 }
                 CallState.NO_DIRECT_PATH -> {
+                    terminateCallLocally(showEnded = false)
                     showErrorState("No Direct Path", "Try changing Wi-Fi / mobile network", "Try Again") {
                         startCallFlow()
                     }
                 }
                 CallState.TIMED_OUT -> {
+                    terminateCallLocally(showEnded = false)
                     showErrorState("Timed Out", "Peer did not appear within timeout", "Try Again") {
                         startCallFlow()
                     }
@@ -1817,7 +1840,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 CallState.CALL_ENDED -> {
                     val duration = getFormattedCallDuration()
                     stopCallTimer()
-                    setUiState(UiState.CallEnded(durationText = duration, onRejoin = { startCallFlow() }))
+                    if (currentUiState is UiState.InCall || currentUiState is UiState.Connecting || currentUiState is UiState.OutgoingCall || currentUiState is UiState.IncomingCall) {
+                        setUiState(UiState.CallEnded(durationText = duration, onRejoin = { startCallFlow() }))
+                    }
                 }
                 else -> {}
             }
@@ -1894,6 +1919,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     override fun onPeerLeft() {
         updatePresenceDots(serverConnected = true, peerOnline = false)
         runOnUiThread {
+            activeInvitationCallId = null
+            activeIncomingCallId = null
             if (currentUiState is UiState.OutgoingCall || currentUiState is UiState.IncomingCall) {
                 cancelCallInvitationTimeout()
                 setUiState(UiState.Standby(
@@ -1901,10 +1928,19 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     substatus = "DirectVC will notify when User opens the app.",
                     isPeerOnline = false
                 ))
-            } else if (callStateMachine.currentState == CallState.HANDSHAKE) {
+            } else if (callStateMachine.currentState == CallState.CONNECTING &&
+                       webRtcEngine?.isIceConnectingOrConnected() == true) {
+                // The peer may have disconnected signaling after establishing ICE.
+            } else if (callStateMachine.currentState == CallState.HANDSHAKE ||
+                       callStateMachine.currentState == CallState.CONNECTING) {
                 sessionRouter?.reset()
-                callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left during handshake")
-                setUiState(UiState.Standby(isPeerOnline = false))
+                terminateCallLocally(showEnded = false)
+                callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left before direct connection")
+                setUiState(UiState.Standby(
+                    peerLabel = "User went offline",
+                    substatus = "DirectVC will notify when User opens the app.",
+                    isPeerOnline = false
+                ))
             } else if (callStateMachine.currentState == CallState.CONNECTED) {
                 // Section 2.1 Rule 4: P2P is connected directly; daemon disconnect is expected.
                 // Do NOT abort healthy P2P calls or transition to RECONNECTING on daemon peer_left!
@@ -1930,6 +1966,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         runOnUiThread {
             if (code == 4409) {
                 onConnectionReplaced()
+                return@runOnUiThread
+            }
+            if (code == 4404) {
+                showErrorState("Room Full", "Another active session is currently occupying the server.", "Retry") {
+                    if (pairingManager.isPairedAndLocked()) startCallFlow() else startPairingFlow()
+                }
                 return@runOnUiThread
             }
             if (code == 4403) {
@@ -2024,8 +2066,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     private var activeInvitationCallId: String? = null
+    private var activeIncomingCallId: String? = null
     private val seenInvitationIds = LinkedHashSet<String>()
-    private val INVITATION_MAX_AGE_MS = 60_000L
+    private val INVITATION_MAX_AGE_MS = 600_000L
 
     private fun startCallInvitationTimeout() {
         cancelCallInvitationTimeout()
@@ -2040,7 +2083,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         onStartCall = { sendCallRequest() }
                     ))
                 } else if (currentUiState is UiState.IncomingCall) {
-                    activeInvitationCallId = null
+                    activeIncomingCallId = null
                     setUiState(UiState.Standby(
                         peerLabel = "Missed Call",
                         substatus = "Incoming call timed out.",
@@ -2112,6 +2155,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun acceptIncomingCall(callId: String) {
         cancelCallInvitationTimeout()
+        activeIncomingCallId = null
         val timestamp = System.currentTimeMillis()
         val signBytes = "DirectVC-invite-accept-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
         val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
@@ -2129,6 +2173,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun declineIncomingCall(callId: String) {
         cancelCallInvitationTimeout()
+        activeIncomingCallId = null
         val timestamp = System.currentTimeMillis()
         val signBytes = "DirectVC-invite-decline-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
         val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
@@ -2150,12 +2195,23 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val sigB64 = json.optString("sig", "")
         if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
 
-        // Freshness & Anti-Replay check
+        // Freshness check
         val now = System.currentTimeMillis()
         if (Math.abs(now - ts) > INVITATION_MAX_AGE_MS) {
             com.directvc.log.DeviceLog.logError("InvitationSecurity", "StaleInvitationDropped")
             return
         }
+
+        val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
+        val signBytes = "DirectVC-invite-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.fromBase64Url(sigB64)
+
+        if (!CryptoUtils.verifyEcdsaSignature(pinnedPeerKey, signBytes, sig)) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "SignatureVerificationFailed")
+            return
+        }
+
+        // Anti-Replay check AFTER signature verification
         synchronized(seenInvitationIds) {
             if (!seenInvitationIds.add(callId)) {
                 com.directvc.log.DeviceLog.logError("InvitationSecurity", "ReplayedInvitationDropped")
@@ -2168,21 +2224,14 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             }
         }
 
-        val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
-        val signBytes = "DirectVC-invite-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
-        val sig = CryptoUtils.fromBase64Url(sigB64)
-
-        if (!CryptoUtils.verifyEcdsaSignature(pinnedPeerKey, signBytes, sig)) {
-            com.directvc.log.DeviceLog.logError("InvitationSecurity", "SignatureVerificationFailed")
-            return
-        }
-
         runOnUiThread {
             if (currentUiState is UiState.OutgoingCall) {
                 // Glare collision auto-accept! Both tapped Start Call
                 cancelCallInvitationTimeout()
+                activeIncomingCallId = null
                 acceptIncomingCall(callId)
             } else if (currentUiState is UiState.Standby) {
+                activeIncomingCallId = callId
                 startCallInvitationTimeout()
                 audioRouter.playConnectChime()
                 setUiState(UiState.IncomingCall(
@@ -2262,7 +2311,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val sigB64 = json.optString("sig", "")
         if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
 
-        if (currentUiState !is UiState.IncomingCall) return
+        if (currentUiState !is UiState.IncomingCall || callId != activeIncomingCallId) return
 
         val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
         val signBytes = "DirectVC-invite-cancel-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
@@ -2273,7 +2322,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
 
         runOnUiThread {
-            if (currentUiState !is UiState.IncomingCall) return@runOnUiThread
+            if (currentUiState !is UiState.IncomingCall || callId != activeIncomingCallId) return@runOnUiThread
+            activeIncomingCallId = null
             cancelCallInvitationTimeout()
             setUiState(UiState.Standby(
                 peerLabel = "Call Cancelled",
@@ -2319,12 +2369,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         sessionRouter?.sendEndOfCandidates()
     }
 
-    override fun onRemoteVideoTrack(track: VideoTrack) {
-        runOnUiThread {
-            track.addSink(remoteVideoView)
-        }
-    }
-
     override fun onDataChannel(dc: DataChannel) {
         dataChannelController.dataChannel = dc
     }
@@ -2336,6 +2380,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             CallService.activeEngine = webRtcEngine
             CallService.activeSessionRouter = sessionRouter
             CallService.activeSignalingClient = signalingClient
+            CallService.activeEglBase = eglBase
 
             callStateMachine.transitionTo(CallState.CONNECTED)
             audioRouter.requestAudioFocus()
@@ -2406,11 +2451,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     override fun onCameraStateChanged(isOn: Boolean) {
-        mediaWatchdog.updatePeerState(cameraOn = isOn, paused = false, videoPaused = false)
+        peerCameraOn = isOn
+        mediaWatchdog.updatePeerState(cameraOn = peerCameraOn, paused = peerAudioPaused, videoPaused = peerVideoPaused)
     }
 
     override fun onPausedStateChanged(isPaused: Boolean) {
-        mediaWatchdog.updatePeerState(cameraOn = !isCameraOff, paused = isPaused, videoPaused = false)
+        peerAudioPaused = isPaused
+        mediaWatchdog.updatePeerState(cameraOn = peerCameraOn, paused = peerAudioPaused, videoPaused = peerVideoPaused)
         runOnUiThread {
             if (currentUiState is UiState.InCall) {
                 setUiState((currentUiState as UiState.InCall).copy(isRemoteOnHold = isPaused))
@@ -2419,7 +2466,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     }
 
     override fun onVideoPausedStateChanged(isVideoPaused: Boolean) {
-        mediaWatchdog.updatePeerState(cameraOn = !isCameraOff, paused = false, videoPaused = isVideoPaused)
+        peerVideoPaused = isVideoPaused
+        mediaWatchdog.updatePeerState(cameraOn = peerCameraOn, paused = peerAudioPaused, videoPaused = peerVideoPaused)
         runOnUiThread {
             if (currentUiState is UiState.InCall) {
                 setUiState((currentUiState as UiState.InCall).copy(isRemoteVideoPaused = isVideoPaused))
@@ -2478,16 +2526,22 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         dataChannelController.sendVideoPausedState(false)
     }
 
-    // AudioFocusListener implementation
+    // AudioFocusListener implementation (CLIENT-SEC-02)
     override fun onAudioFocusLost() {
         webRtcEngine?.setAudioEnabled(false)
-        webRtcEngine?.setVideoEnabled(false)
+        if (isScreenSharing) {
+            webRtcEngine?.setScreenShareTrackEnabled(false)
+        } else {
+            webRtcEngine?.setVideoEnabled(false)
+        }
         dataChannelController.sendPausedState(true)
     }
 
     override fun onAudioFocusGained() {
         webRtcEngine?.setAudioEnabled(!isMicMuted)
-        if (!isScreenSharing) {
+        if (isScreenSharing) {
+            webRtcEngine?.setScreenShareTrackEnabled(true)
+        } else {
             webRtcEngine?.setVideoEnabled(!isCameraOff)
         }
         dataChannelController.sendPausedState(false)
@@ -2603,6 +2657,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         CallService.activeEngine = null
         CallService.activeSessionRouter = null
         CallService.activeSignalingClient = null
+        CallService.activeEglBase = null
         if (isScreenSharing) {
             stopScreenSharing()
         }
@@ -2614,19 +2669,26 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         networkHealthEvaluator.reset()
         remoteHdEnabled = false
         currentEffective1080p = false
+        peerCameraOn = true
+        peerAudioPaused = false
+        peerVideoPaused = false
         networkMonitor.releaseAll()
         audioRouter.abandonAudioFocus()
 
         val serviceIntent = Intent(this, CallService::class.java).apply {
             action = CallService.ACTION_STOP_CALL
         }
-        stopService(serviceIntent)
+        startService(serviceIntent)
 
         val duration = getFormattedCallDuration()
         stopCallTimer()
 
         closeWebRtcEngine()
-        callStateMachine.transitionTo(CallState.CALL_ENDED)
+        if (callStateMachine.currentState != CallState.CALL_ENDED &&
+            callStateMachine.currentState != CallState.NO_DIRECT_PATH &&
+            callStateMachine.currentState != CallState.TIMED_OUT) {
+            callStateMachine.transitionTo(CallState.CALL_ENDED)
+        }
 
         if (showEnded) {
             setUiState(UiState.CallEnded(durationText = duration, onRejoin = { startCallFlow() }))
@@ -2659,7 +2721,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             webRtcEngine?.setAudioEnabled(!isMicMuted)
             if (!isCameraOff) {
                 webRtcEngine?.setVideoEnabled(true)
-                dataChannelController.sendVideoPausedState(false)
+                if (webRtcEngine?.isCipherVerified == true) {
+                    dataChannelController.sendVideoPausedState(false)
+                }
             }
         } else if (callStateMachine.currentState == CallState.WAITING_FOR_PEER ||
                    callStateMachine.currentState == CallState.WAITING_FOR_SERVER) {
@@ -2807,16 +2871,31 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (isFinishing) {
             terminateCallLocally(showEnded = false)
         }
+        webRtcEngine?.detachSinks()
         localVideoView.release()
         remoteVideoView.release()
-        eglBase?.release()
+        if (isFinishing || CallService.activeEngine == null) {
+            eglBase?.release()
+            eglBase = null
+        }
         com.directvc.log.DeviceLog.flush()
     }
 }
 
-open class SdpObserverAdapter : SdpObserver {
+open class SdpObserverAdapter(
+    private val tag: String = "WebRTC_SDP",
+    private val onFailureCallback: ((String) -> Unit)? = null
+) : SdpObserver {
     override fun onCreateSuccess(desc: SessionDescription) {}
     override fun onSetSuccess() {}
-    override fun onCreateFailure(error: String?) {}
-    override fun onSetFailure(error: String?) {}
+    override fun onCreateFailure(error: String?) {
+        val msg = error ?: "Unknown SDP create error"
+        com.directvc.log.DeviceLog.logError(tag, "onCreateFailure: $msg")
+        onFailureCallback?.invoke("SDP creation failed: $msg")
+    }
+    override fun onSetFailure(error: String?) {
+        val msg = error ?: "Unknown SDP set error"
+        com.directvc.log.DeviceLog.logError(tag, "onSetFailure: $msg")
+        onFailureCallback?.invoke("SDP set failed: $msg")
+    }
 }

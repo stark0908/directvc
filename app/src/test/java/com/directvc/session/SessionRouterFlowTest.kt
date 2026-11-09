@@ -66,6 +66,7 @@ class TestWebRtcEngine : IWebRtcEngine {
     override fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {}
     override fun startScreenShare(mediaProjectionPermissionResultData: Intent, targetWidth: Int, targetHeight: Int, projectionCallback: MediaProjection.Callback) {}
     override fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {}
+    override fun setScreenShareTrackEnabled(enabled: Boolean) {}
     override fun stopScreenShare() {}
     override fun close() {
         isClosed = true

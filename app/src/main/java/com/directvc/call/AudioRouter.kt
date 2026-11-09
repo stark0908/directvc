@@ -52,6 +52,8 @@ class AudioRouter(
                 listener.onAudioFocusLost()
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                routeAudioAutomatically()
                 listener.onAudioFocusGained()
             }
         }
@@ -130,6 +132,12 @@ class AudioRouter(
                 audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
             } catch (_: Throwable) {}
             isDeviceCallbackRegistered = false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                audioManager.clearCommunicationDevice()
+            } catch (_: Throwable) {}
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

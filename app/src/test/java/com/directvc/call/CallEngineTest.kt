@@ -190,6 +190,23 @@ class CallEngineTest {
     }
 
     @Test
+    fun audioCounterResetRestartsGracePeriod() {
+        var reconnects = 0
+        val listener = object : MediaWatchdogListener {
+            override fun onAudioLostTriggerReconnect() { reconnects++ }
+            override fun onRequestKeyframe() {}
+            override fun onDecoderStallReinit() {}
+            override fun onBandwidthLowPauseVideo() {}
+            override fun onBandwidthRecoveredResumeVideo() {}
+        }
+        val watchdog = MediaWatchdog(listener)
+        watchdog.onStatsSample(5000, 0, 0, 2000)
+        watchdog.onStatsSample(0, 0, 0, 2000)
+        repeat(4) { watchdog.onStatsSample(0, 0, 0, 2000) }
+        assertEquals(0, reconnects)
+    }
+
+    @Test
     fun testDataChannelMessageFormats() {
         var endCallReceived = false
         var cameraState: Boolean? = null

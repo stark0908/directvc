@@ -74,13 +74,6 @@ class NetworkMonitor(
                     }
                 }
             }
-            if (rssi == null) {
-                @Suppress("DEPRECATION")
-                val legacyRssi = wifiManager?.connectionInfo?.rssi
-                if (legacyRssi != null && legacyRssi != 0 && legacyRssi != -127) {
-                    rssi = legacyRssi
-                }
-            }
             if (rssi != null) {
                 checkWifiSignalAndRequestBackup(rssi)
             }
@@ -149,17 +142,24 @@ class NetworkMonitor(
             null
         } ?: return 1_000_000
 
-        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-            val rssi = try {
-                wifiManager?.connectionInfo?.rssi ?: 0
-            } catch (_: Exception) {
-                0
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            return 2_500_000
+        }
+
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            val strength = try {
+                caps.signalStrength
+            } catch (_: Throwable) {
+                NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED
             }
-            if (rssi != 0 && rssi <= WEAK_WIFI_RSSI_THRESHOLD) {
-                return 1_000_000 // Weak Wi-Fi -> 1.0 Mbps
+            if (strength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED &&
+                strength != 0 && strength != -127 && strength != Int.MIN_VALUE
+            ) {
+                if (strength <= WEAK_WIFI_RSSI_THRESHOLD) {
+                    return 1_000_000 // Weak Wi-Fi -> 1.0 Mbps
+                }
             }
-            return 2_500_000 // Good Wi-Fi -> 2.5 Mbps
+            return 2_500_000 // Good Wi-Fi (or unknown signal strength) -> 2.5 Mbps
         }
 
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {

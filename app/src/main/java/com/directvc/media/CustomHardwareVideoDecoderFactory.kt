@@ -56,6 +56,7 @@ open class CustomHardwareVideoDecoderFactory(
         }
     }
 
+    @Volatile
     private var activeDecoder: ResilientVideoDecoder? = null
 
     open fun reinitializeDecoder(): Boolean {
@@ -70,73 +71,88 @@ open class CustomHardwareVideoDecoderFactory(
     }
 
     internal class ResilientVideoDecoder(
-        internal var delegate: VideoDecoder,
+        @Volatile internal var delegate: VideoDecoder,
         private val info: VideoCodecInfo,
         private val factory: CustomHardwareVideoDecoderFactory,
         private val errorHandler: CodecErrorHandler?
     ) : VideoDecoder {
 
+        private val lock = Any()
         internal var hasReinitialized = false
         internal var lastSettings: VideoDecoder.Settings? = null
         internal var lastCallback: VideoDecoder.Callback? = null
 
         fun forceRestartDecoder(): Boolean {
-            val settings = lastSettings ?: return false
-            val callback = lastCallback ?: return false
-            return try {
-                delegate.release()
-                val newDecoder = factory.createCustomDecoder(info) ?: return false
-                val initStatus = newDecoder.initDecode(settings, callback)
-                if (initStatus == VideoCodecStatus.OK) {
-                    delegate = newDecoder
-                    hasReinitialized = true
-                    com.directvc.log.DeviceLog.logStateChange("DECODER", "REINITIALIZED", "Decoder stall recovery")
-                    true
-                } else {
-                    newDecoder.release()
+            synchronized(lock) {
+                val settings = lastSettings ?: return false
+                val callback = lastCallback ?: return false
+                return try {
+                    val oldDecoder = delegate
+                    val newDecoder = factory.createCustomDecoder(info) ?: return false
+                    val initStatus = newDecoder.initDecode(settings, callback)
+                    if (initStatus == VideoCodecStatus.OK) {
+                        delegate = newDecoder
+                        oldDecoder.release()
+                        hasReinitialized = true
+                        com.directvc.log.DeviceLog.logStateChange("DECODER", "REINITIALIZED", "Decoder stall recovery")
+                        true
+                    } else {
+                        newDecoder.release()
+                        false
+                    }
+                } catch (t: Throwable) {
+                    com.directvc.log.DeviceLog.logError("DecoderReinit", t.javaClass.simpleName)
                     false
                 }
-            } catch (t: Throwable) {
-                com.directvc.log.DeviceLog.logError("DecoderReinit", t.javaClass.simpleName)
-                false
             }
         }
 
         override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus {
-            lastSettings = settings
-            lastCallback = callback
-            return delegate.initDecode(settings, callback)
+            synchronized(lock) {
+                lastSettings = settings
+                lastCallback = callback
+                return delegate.initDecode(settings, callback)
+            }
         }
 
         override fun release(): VideoCodecStatus {
-            return delegate.release()
+            synchronized(lock) {
+                return delegate.release()
+            }
         }
 
         override fun decode(frame: EncodedImage, decodeInfo: VideoDecoder.DecodeInfo?): VideoCodecStatus {
-            val status = delegate.decode(frame, decodeInfo)
-            if (status != VideoCodecStatus.OK && status != VideoCodecStatus.NO_OUTPUT) {
-                if (!hasReinitialized) {
-                    hasReinitialized = true
-                    // Section 3.3: Reinitialize through the same customized path with saved settings and callback
-                    delegate.release()
-                    val newDecoder = factory.createCustomDecoder(info)
-                    val settings = lastSettings
-                    val callback = lastCallback
-                    if (newDecoder != null && settings != null && callback != null) {
-                        val initStatus = newDecoder.initDecode(settings, callback)
-                        if (initStatus == VideoCodecStatus.OK) {
-                            delegate = newDecoder
-                            return VideoCodecStatus.OK
+            synchronized(lock) {
+                val currentDelegate = delegate
+                val status = currentDelegate.decode(frame, decodeInfo)
+                if (status != VideoCodecStatus.OK && status != VideoCodecStatus.NO_OUTPUT) {
+                    if (!hasReinitialized) {
+                        hasReinitialized = true
+                        // Section 3.3: Reinitialize through the same customized path with saved settings and callback
+                        currentDelegate.release()
+                        val newDecoder = factory.createCustomDecoder(info)
+                        val settings = lastSettings
+                        val callback = lastCallback
+                        if (newDecoder != null && settings != null && callback != null) {
+                            val initStatus = newDecoder.initDecode(settings, callback)
+                            if (initStatus == VideoCodecStatus.OK) {
+                                delegate = newDecoder
+                                return VideoCodecStatus.OK
+                            } else {
+                                newDecoder.release()
+                            }
                         }
                     }
+                    errorHandler?.onVideoDecoderFatalError(status)
                 }
-                errorHandler?.onVideoDecoderFatalError(status)
+                return status
             }
-            return status
         }
 
         override fun getImplementationName(): String {
-            return delegate.implementationName
+            synchronized(lock) {
+                return delegate.implementationName
+            }
         }
     }
 }

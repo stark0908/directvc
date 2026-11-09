@@ -20,9 +20,9 @@ object CallDiagnosticsCollector {
         val audioLossPct: Double = 0.0,
         val videoJitterMs: Int = 0,
         val audioJitterMs: Int = 0,
-        val videoCodec: String = "HEVC",
+        val videoCodec: String = "unknown",
         val encoderImpl: String = "unknown",
-        val isHardwareEnc: Boolean = true,
+        val isHardwareEnc: Boolean = false,
         val txResolution: String = "1920x1080",
         val txFps: Double = 0.0,
         val rxResolution: String = "1920x1080",
@@ -130,12 +130,12 @@ object CallDiagnosticsCollector {
         var framesDropped = 0L
         var freezeCount = 0
         var encoderImpl = "unknown"
-        var isHardwareEnc = true
+        var isHardwareEnc = false
         var txW = 1920
         var txH = 1080
         var rxW = 1920
         var rxH = 1080
-        var detectedCodec = "HEVC"
+        var detectedCodec = "unknown"
 
         for (stat in report.statsMap.values) {
             when (stat.type) {
@@ -207,7 +207,8 @@ object CallDiagnosticsCollector {
         }
 
         // Hardware encoder check
-        isHardwareEnc = !encoderImpl.lowercase(Locale.US).startsWith("omx.google.") &&
+        isHardwareEnc = encoderImpl != "unknown" &&
+                        !encoderImpl.lowercase(Locale.US).startsWith("omx.google.") &&
                         !encoderImpl.lowercase(Locale.US).startsWith("c2.android.") &&
                         !encoderImpl.lowercase(Locale.US).contains("sw")
 
@@ -261,7 +262,8 @@ object CallDiagnosticsCollector {
         } catch (_: Throwable) {}
 
         val memoryPssMb = try {
-            (Debug.getPss() / 1024).toInt()
+            val runtime = Runtime.getRuntime()
+            ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).toInt()
         } catch (_: Throwable) {
             0
         }

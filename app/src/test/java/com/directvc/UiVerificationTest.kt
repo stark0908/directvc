@@ -92,19 +92,19 @@ class UiVerificationTest {
 
     @Test
     fun testCodecLogUsesStatsIdWithoutHardcodedFallback() {
-        val webrtcFile = listOf(
-            File("src/main/java/com/directvc/call/WebRtcEngine.kt"),
-            File("app/src/main/java/com/directvc/call/WebRtcEngine.kt")
+        val diagFile = listOf(
+            File("src/main/java/com/directvc/ui/CallDiagnosticsCollector.kt"),
+            File("app/src/main/java/com/directvc/ui/CallDiagnosticsCollector.kt")
         ).firstOrNull { it.exists() }
-        assertTrue("WebRtcEngine.kt must exist", webrtcFile != null && webrtcFile.exists())
-        val code = webrtcFile!!.readText()
+        assertTrue("CallDiagnosticsCollector.kt must exist", diagFile != null && diagFile.exists())
+        val code = diagFile!!.readText()
 
-        val statsBlock = code.substringAfter("peerConnection?.getStats")
+        val statsBlock = code.substringAfter("fun onStatsReport(report: RTCStatsReport)")
             .substringBefore("val deltaBytesSent")
 
         // Must look up codecId directly from statsMap
-        assertTrue(statsBlock.contains("activeOutboundCodecId"))
-        assertTrue(statsBlock.contains("report.statsMap[targetCodecId]"))
+        assertTrue(statsBlock.contains("val codecId = stat.members[\"codecId\"] as? String"))
+        assertTrue(statsBlock.contains("report.statsMap[codecId]"))
         assertTrue(statsBlock.contains("\"mimeType\""))
         // Must NOT have hardcoded video/H265 fallback
         assertFalse(statsBlock.contains("?: \"video/H265\""))

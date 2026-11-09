@@ -56,6 +56,12 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "revoke":
+		if err := runRevoke(storage); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
 	case "serve":
 		srv := NewServer(storage, func() {
 			fmt.Println("Daemon idle timeout reached (4 hours without activity). Shutting down.")
@@ -90,5 +96,6 @@ func printUsage() {
 	fmt.Println("  directvc pair             Open pairing slot for 10 minutes")
 	fmt.Println("  directvc pending          Show pending pairing awaiting approval")
 	fmt.Println("  directvc approve <code>   Authorize pending pairing with 8-digit code")
+	fmt.Println("  directvc revoke           Wipe all approved keys and pending pairings immediately")
 	fmt.Println("  directvc serve            Run daemon server process (for directvc.service)")
 }
