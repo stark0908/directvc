@@ -1,137 +1,175 @@
 # DirectVC
 
-DirectVC is a minimal, cryptographically hardened, peer-to-peer video calling system designed strictly for two known individuals. It provides direct 1080p HEVC video and low-latency screen sharing between two pinned devices with zero intermediate media relays and zero telemetry.
+DirectVC is a native Android app for encrypted, peer-to-peer calls between two paired devices. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
----
+Current release: **1.3.1** (Android version code **10**).
 
-## Target Hardware & Scope
+The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
 
-* **Device A:** OnePlus 12R (Qualcomm Snapdragon 8 Gen 2 / SM8550-AB)
-* **Device B:** Samsung Galaxy S24 (Qualcomm Snapdragon 8 Gen 3 / SM8650)
-* **Signaling Host:** Laptop running Tailscale Funnel on port 8787
-* **Operating Scope:** Strictly two pinned devices. No multi-user support, no public accounts, no push notifications (FCM), and no background services when idle. A foreground service runs only during an active call.
+## Call behavior
 
----
+- Both users open the app and connect to the signaling server.
+- One user taps **Start Call**; the other accepts or declines in the app. Opening the app alone does not start a call.
+- Once the direct connection is established, the clients disconnect from signaling. They can reconnect to the daemon for connection recovery.
+- Camera video starts with a 720p profile. The 1080p profile is selected when both peers enable FHD, subject to hardware capabilities, bandwidth, and thermal limits.
+- Hardware HEVC is preferred, with hardware H.264 fallback. The engine supports audio-only operation when suitable video hardware is unavailable.
+- Screen sharing uses Android's capture consent flow and adapts resolution to the display and codec capabilities.
 
-## Core Architecture & Philosophy
+There are no push notifications or background incoming-call delivery. A foreground service supports an active call. Networks that cannot establish a direct path will fail to connect because there is no relay fallback.
 
-1. **Consent-by-Launch Automatic Connect:**
-   Opening the app represents intent to call. When both devices launch DirectVC, the call establishes automatically. There are no ringtones, push notifications, or "Accept/Decline" dialogs.
-2. **Zero Intermediate Media (Disconnect-on-Connect):**
-   The laptop signaling daemon is used solely to exchange initial session descriptions and ICE candidates. Once the WebRTC peer connection is established, both phones immediately disconnect from the daemon. Media flows strictly peer-to-peer over direct IPv6 or STUN hole punching—no TURN relay or cloud media server is ever in the path.
-3. **Hardware-Accelerated 1080p HEVC:**
-   Video is encoded using Qualcomm hardware VPUs (`c2.qti.hevc.encoder`) with periodic intra-refresh to avoid keyframe pulsing. Display refresh rates are clamped (30 Hz for camera, 60 Hz for screen share) to prevent GPU compositing waste on 120 Hz LTPO panels.
-4. **End-to-End Cryptographic Security:**
-   * **Pinned Identity:** Hardware Keystore-backed Ed25519 identity keys paired out-of-band via an 8-digit Short Authentication String (SAS).
-   * **Encrypted Signaling:** Ephemeral X25519 Diffie-Hellman handshakes signed by identity keys, encrypting all signaling payloads with ChaCha20-Poly1305.
-   * **Enforced Ciphers:** WebRTC peer connection strictly enforces DTLS 1.2 (`TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384`) and SRTP (`SRTP_AEAD_AES_256_GCM`). Calls terminate immediately if any weaker cipher suite is negotiated.
-5. **Private Local Diagnostics:**
-   Diagnostic logs are kept strictly on-device in a rotating 2 MB file (`directvc.log`). All IP addresses, URLs, SDP strings, and cryptographic secrets are sanitized before writing. Logs are never uploaded automatically.
+## Security and diagnostics
 
----
+The implementation uses:
 
-## Repository Structure
+- Android Keystore ECDSA P-256 identity keys, backed by StrongBox or TEE on physical devices.
+- Commitment/reveal pairing with an 8-digit verification code, peer-key pinning, and separate server approval.
+- Signed ephemeral X25519 session handshakes and directional AES-256-GCM keys for encrypted SDP and ICE messages. Call invitations carry identity signatures.
+- Negotiated-cipher validation requiring `SRTP_AEAD_AES_256_GCM` and ECDHE-ECDSA with AES-256-GCM for DTLS. Rejected or missing cipher information ends the call.
+- Local diagnostic logs with sanitization, two rotating files of approximately 1 MiB each, and seven-day pruning. Users can explicitly export logs; there is no automatic log upload.
 
-```
-├── app/                  # Android native client (Kotlin, View-based, custom WebRTC)
-│   ├── src/main/         # Application source, assets, and AndroidManifest
-│   └── src/test/         # Unit test suite (81 tests covering crypto, state machine, codecs)
-├── server/               # Go signaling daemon & laptop CLI
-│   ├── main.go           # CLI entry point (up, down, pair, approve)
-│   ├── daemon.go         # Ephemeral relay and authentication daemon
-│   └── directvc.service  # Systemd user service unit
-├── icon.svg              # Official DirectVC tactile embossed checkmark logo
-├── DESIGN.md             # Complete system design & architecture specification
-├── CHECKLIST.md          # Implementation and phase gating checklist
-├── DECISIONS.md          # Architectural decisions and rationale log
-├── HUMAN_TESTS.md        # Physical device and multi-network test procedures
-└── ONE_PHONE_TEST.md     # Single-device laptop & mobile data verification guide
-```
+The source code defines current behavior. Design documents may describe older plans.
 
----
+## Repository
 
-## Getting Started
+| Path | Contents |
+| --- | --- |
+| `app/` | Android client, resources, unit tests, and custom WebRTC AAR |
+| `server/` | Go daemon, CLI, storage, rate limiting, and server tests |
+| `server/directvc.service` | Laptop systemd **user** service with sleep inhibition |
+| `scripts/build_webrtc_custom.sh` | Custom WebRTC build script |
+| `patches/` | WebRTC patches |
+| `docs/` | Decisions, pairing notes, and UI documentation |
+| `check/` | Acceptance procedures and previous test records |
+| `error/` | Review findings and fix checklists |
+| `DESIGN.md` | Architecture and design notes |
 
-### 1. Signaling Daemon (Laptop)
+## Build the Android app
 
-Build and install the Go CLI tool:
+Requirements:
+
+- JDK 17, available through `JAVA_HOME` and `PATH`.
+- Android SDK with platform 34; configure `ANDROID_HOME` or `sdk.dir` in `local.properties`.
+- The custom `app/libs/libwebrtc.aar`. If it is missing, see [the WebRTC build script](scripts/build_webrtc_custom.sh); rebuilding it is separate from the normal APK build.
+
+From the repository root:
 
 ```bash
-cd server
-mkdir -p ~/.local/bin ~/.config/systemd/user
-go build -o ~/.local/bin/directvc .
-cp directvc.service ~/.config/systemd/user/
-systemctl --user daemon-reload
+./gradlew assembleDebug assembleRelease
 ```
 
-Start the signaling server and Tailscale Funnel:
+Outputs:
 
-```bash
-directvc up
-```
+- Debug: `app/build/outputs/apk/debug/app-debug.apk`
+- Release without signing configuration: `app/build/outputs/apk/release/app-release-unsigned.apk`
 
-Check server status:
-```bash
-directvc status
-```
+Debug builds use application ID `com.directvc.debug`; release builds use `com.directvc`. They have separate app data and pairings. Release minification is currently disabled.
 
-### 2. Android Client
+For a signed release, copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` and configure your release keystore before building. Keep the signing key and passwords outside version control.
 
-Build debug and release APKs:
-
-```bash
-# Debug APK (signed with local debug key, ready to install)
-./gradlew assembleDebug
-
-# Release APK (optimized, unsigned until signed with production keystore)
-./gradlew assembleRelease
-```
-
-Install the debug APK to a connected phone:
+Install the debug APK on each connected target phone:
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
----
+## Build and update the Azure server
 
-## Remote Pairing Procedure
+For a self-hosted deployment, replace the example hostname and SSH user below with your own values:
 
-Pairing establishes cryptographic identity pinning between both phones:
+- SSH: `deploy@signaling.example.com`
+- App endpoint: `wss://signaling.example.com/ws`
+- Binary: `/usr/local/bin/directvc`
+- System service: `directvc.service`
 
-1. **Open Pairing Window (Laptop):**
-   ```bash
-   directvc pair
-   ```
-2. **Start Pairing (Phones):**
-   Launch DirectVC on Phone A and Phone B, enter the daemon WebSocket URL (`wss://<laptop>.<tailnet>.ts.net/ws`), and tap **Start Pairing**.
-3. **Verify SAS Code:**
-   Both phones display the same 8-digit verification code. Compare the digits over an out-of-band channel (e.g. Signal audio).
-4. **Confirm Match:**
-   Tap **Match** on both phones.
-5. **Approve (Laptop):**
-   ```bash
-   directvc approve <8-digit-code>
-   ```
-   Both phones lock pairing permanently against future modifications.
+The daemon listens on `127.0.0.1:8787/ws`. The HTTPS reverse proxy provides public WSS access. The following procedure updates an existing VM deployment; see [server/DEPLOYMENT.md](server/DEPLOYMENT.md) for initial setup.
 
----
+The server module declares Go 1.27.1. On the development laptop:
 
-## Testing & Verification
+```bash
+cd server
 
-* **Android Unit Tests:**
-  ```bash
-  ./gradlew testDebugUnitTest
-  ```
-* **Go Server Race Detector Tests:**
-  ```bash
-  cd server && go test -count=1 -race -v ./...
-  ```
-* **Single-Phone Verification:** Follow [ONE_PHONE_TEST.md](ONE_PHONE_TEST.md) to verify server and mobile data path before multi-device calls.
-* **Two-Device Acceptance Testing:** Follow [HUMAN_TESTS.md](HUMAN_TESTS.md) for 5G inter-city traversal, Wi-Fi handoff, and HEVC hardware VPU confirmation.
+go test -race -count=1 ./...
+go vet ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/directvc.new .
 
----
+scp /tmp/directvc.new deploy@signaling.example.com:~/directvc.new
+ssh deploy@signaling.example.com
+```
+
+On the VM:
+
+```bash
+sudo systemctl stop directvc
+sudo install -m 755 ~/directvc.new /usr/local/bin/directvc
+sudo systemctl start directvc
+sudo systemctl status directvc --no-pager
+```
+
+Confirm `active (running)` and the message `DirectVC daemon listening on 127.0.0.1:8787/ws`.
+
+Useful VM checks:
+
+```bash
+sudo journalctl -u directvc -n 50 --no-pager
+sudo systemctl status caddy --no-pager
+```
+
+Replacing the binary preserves pairing data. The daemon stores approved keys under its service user's `~/.config/directvc/` and pending pairing state under `~/.local/state/directvc/`. Run pairing commands as the same user configured in the service, so the CLI and daemon use the same files.
+
+## Pair the phones and make a call
+
+1. On the server, run `directvc pair` to open a ten-minute pairing window.
+2. On both phones, enter the WSS endpoint above and start pairing.
+3. Compare the displayed 8-digit code over a separate trusted channel, then tap **Match** on both phones.
+4. On the server, run `directvc pending`, then `directvc approve <8-digit-code>` using the matching code.
+5. Wait for both phones to recognize approval. Tap **Start Call** on one phone and accept on the other.
+
+Both phones pin their peer when pairing completes and wait for server approval before normal calls. A routine APK update with the same application ID and signing key, or a server binary update, does not require re-pairing. Resetting identity, clearing app data, or changing app variants does.
+
+## Optional laptop signaling server
+
+For the Tailscale Funnel deployment, build and install from the repository root:
+
+```bash
+mkdir -p ~/.local/bin ~/.config/systemd/user
+go build -C server -o "$HOME/.local/bin/directvc" .
+cp server/directvc.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+~/.local/bin/directvc up
+```
+
+Check with `systemctl --user status directvc --no-pager` and `tailscale funnel status`. Stop with `~/.local/bin/directvc down`.
+
+The laptop `up` and `down` commands manage Tailscale Funnel and a user service or fallback process. For the Azure deployment, manage the system service with `sudo systemctl`; the bundled laptop service is a separate configuration.
+
+## Verification
+
+Run Android unit tests, lint, and both APK builds from the repository root:
+
+```bash
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
+```
+
+Run server checks:
+
+```bash
+cd server
+go test -race -count=1 ./...
+go vet ./...
+go build -o /tmp/directvc-check .
+```
+
+The latest recorded verification on 2026-11-09 passed 114 Android unit tests, Go race tests and vet, both APK builds, and Android lint with zero errors and 173 warnings. See [the fix checklist](error/issue_new.md) for details. Passing automated checks does not establish physical-device reliability.
+
+Device acceptance procedures:
+
+- [Single-phone checks](check/ONE_PHONE_TEST.md)
+- [Two-phone and network tests](check/HUMAN_TESTS.md)
+- [Implementation checklist](check/CHECKLIST.md)
+- [Design decisions](docs/DECISIONS.md)
+
+Physical-device calling, Wi-Fi/mobile handoffs, codec operation, and screen sharing still require acceptance testing on the target phones.
 
 ## License
 
-Private and confidential. Designed for personal peer-to-peer use.
+Private and confidential. Intended for personal peer-to-peer use.

@@ -36,7 +36,12 @@ class SignalingClient(
     var postRunner: ((Runnable) -> Unit) = { handler.post(it) }
 ) {
 
-    private fun postToListener(block: () -> Unit) = postRunner(Runnable { block() })
+    @Volatile private var connectionGeneration = 0L
+
+    private fun postToListener(block: () -> Unit) {
+        val generation = connectionGeneration
+        postRunner(Runnable { if (generation == connectionGeneration) block() })
+    }
 
     private val httpClient = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
@@ -108,6 +113,7 @@ class SignalingClient(
         if (socketState == SocketState.CONNECTING || socketState == SocketState.OPEN) {
             return
         }
+        connectionGeneration++
         isClosed = false
         cancelRetry()
         if (!ServerAddress.isValid(serverUrl)) {
@@ -126,6 +132,7 @@ class SignalingClient(
     }
 
     fun disconnect() {
+        connectionGeneration++
         isClosed = true
         isAuthenticated = false
         socketState = SocketState.DISCONNECTED
@@ -135,6 +142,7 @@ class SignalingClient(
     }
 
     fun clearDeadSocket() {
+        connectionGeneration++
         isAuthenticated = false
         socketState = SocketState.DISCONNECTED
         cancelRetry()
@@ -216,6 +224,7 @@ class SignalingClient(
         if (wasCurrentSocket) {
             isAuthenticated = false
         }
+        if (!wasCurrentSocket) return
         if (code == 4401 || code == 4403) {
             postToListener { listener.onAuthFailed(code, reason) }
             return

@@ -98,6 +98,7 @@ class WebRtcEngine(
     private val handler: Handler = Handler(Looper.getMainLooper())
 ) : IWebRtcEngine {
 
+    @Volatile
     override var isClosed: Boolean = false
         private set
 
@@ -107,6 +108,10 @@ class WebRtcEngine(
     private var factory: PeerConnectionFactory? = null
     var peerConnection: PeerConnection? = null
         private set
+
+    private val remoteCandidates = RemoteIceCandidateQueue<IceCandidate> { candidate ->
+        peerConnection?.addIceCandidate(candidate)
+    }
 
     private var audioSource: AudioSource? = null
     var localAudioTrack: AudioTrack? = null
@@ -255,7 +260,7 @@ class WebRtcEngine(
 
         val pcObserver = object : PeerConnection.Observer {
             override fun onIceCandidate(candidate: IceCandidate) {
-                handler.post { listener.onLocalIceCandidateGathered(candidate) }
+                handler.post { if (!isClosed) listener.onLocalIceCandidateGathered(candidate) }
             }
 
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
@@ -263,7 +268,7 @@ class WebRtcEngine(
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
                 com.directvc.log.DeviceLog.logIceGathering(state.name)
                 if (state == PeerConnection.IceGatheringState.COMPLETE) {
-                    handler.post { listener.onIceGatheringCompleted() }
+                    handler.post { if (!isClosed) listener.onIceGatheringCompleted() }
                 }
             }
 
@@ -283,7 +288,7 @@ class WebRtcEngine(
                         }, 1000)
                     }
                     PeerConnection.IceConnectionState.FAILED -> {
-                        handler.post { listener.onConnectionLostTriggerReconnect() }
+                        handler.post { if (!isClosed) listener.onConnectionLostTriggerReconnect() }
                     }
                     else -> {}
                 }
@@ -294,7 +299,7 @@ class WebRtcEngine(
                 if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
                     isDisconnectedFromDaemon = true
                     verifyNegotiatedCiphers()
-                    handler.post { listener.onP2PMediaConnected() }
+                    handler.post { if (!isClosed) listener.onP2PMediaConnected() }
                 }
             }
 
@@ -371,7 +376,7 @@ class WebRtcEngine(
             configureVideoSenderParameters(pc, startingBitrateBps)
 
             // Start camera capture using zero-copy SurfaceTexture
-            startCameraCapture()
+            if (isVideoDesired) startCameraCapture()
         }
 
         // Apply Opus audio bitrate (32 kbps CBR) and priority protection
@@ -717,15 +722,33 @@ class WebRtcEngine(
     override fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver) {
         val secureSdp = com.directvc.security.MediaSecurityValidator.enforceSdpSecurity(sdp.description)
         val sanitized = AudioConfig.enforceAudioSdp(secureSdp)
-        peerConnection?.setRemoteDescription(sdpObserver, SessionDescription(sdp.type, sanitized))
+        handler.post {
+            if (isClosed) return@post
+            remoteCandidates.beginDescription()
+            peerConnection?.setRemoteDescription(object : SdpObserver {
+                override fun onSetSuccess() {
+                    handler.post {
+                        if (!isClosed) {
+                            remoteCandidates.descriptionSucceeded()
+                            sdpObserver.onSetSuccess()
+                        }
+                    }
+                }
+                override fun onSetFailure(error: String?) {
+                    handler.post { if (!isClosed) sdpObserver.onSetFailure(error) }
+                }
+                override fun onCreateSuccess(desc: SessionDescription?) = sdpObserver.onCreateSuccess(desc)
+                override fun onCreateFailure(error: String?) = sdpObserver.onCreateFailure(error)
+            }, SessionDescription(sdp.type, sanitized))
+        }
     }
 
     override fun addRemoteIceCandidate(candidate: IceCandidate) {
-        peerConnection?.addIceCandidate(candidate)
+        handler.post { if (!isClosed) remoteCandidates.add(candidate) }
     }
 
-    private var isAudioDesired: Boolean = true
-    private var isVideoDesired: Boolean = true
+    @Volatile private var isAudioDesired: Boolean = true
+    @Volatile private var isVideoDesired: Boolean = true
 
     override fun setAudioEnabled(enabled: Boolean) {
         isAudioDesired = enabled
@@ -754,6 +777,7 @@ class WebRtcEngine(
      */
     fun verifyNegotiatedCiphers() {
         peerConnection?.getStats { report ->
+            if (isClosed) return@getStats
             var srtpCipher: String? = null
             var dtlsCipher: String? = null
 
@@ -773,12 +797,12 @@ class WebRtcEngine(
                     com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
                     val audioActive = !isClosed && isAudioDesired
                     localAudioTrack?.setEnabled(audioActive)
-                    localVideoTrack?.setEnabled(!isClosed && isVideoDesired)
+                    setVideoEnabled(isVideoDesired)
                     try {
                         audioDeviceModule?.setMicrophoneMute(!audioActive)
                     } catch (_: Throwable) {}
                     handler.post {
-                        listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
+                        if (!isClosed) listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
                     }
                 }
                 is com.directvc.security.CipherValidationResult.Rejected -> {
@@ -791,7 +815,7 @@ class WebRtcEngine(
                     com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
                     com.directvc.log.DeviceLog.logSecurityRejected(validation.reason)
                     handler.post {
-                        listener.onCipherNegotiationRejected(validation.reason)
+                        if (!isClosed) listener.onCipherNegotiationRejected(validation.reason)
                     }
                 }
             }
@@ -801,6 +825,7 @@ class WebRtcEngine(
     override fun close() {
         if (isClosed) return
         isClosed = true
+        handler.post { remoteCandidates.clear() }
         try { detachSinks() } catch (_: Throwable) {}
         remoteVideoTrack = null
         dataChannel?.unregisterObserver()

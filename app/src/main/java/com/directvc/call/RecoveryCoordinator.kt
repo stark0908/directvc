@@ -21,8 +21,29 @@ class RecoveryCoordinator(
     private val closeEngine: () -> Unit
 ) {
     val pendingRecoveryPayloads = ArrayDeque<JSONObject>()
+    private var stopped = false
+
+    fun stop() {
+        stopped = true
+        sessionRouter.reset()
+        pendingRecoveryPayloads.clear()
+        disconnectDaemon()
+        closeEngine()
+    }
+
+    /** Transport retries must not replace the deadlines of an active call attempt. */
+    fun onServerUnreachable(error: String): Boolean {
+        if (stopped) return false
+        if (callStateMachine.currentState in setOf(
+                CallState.HANDSHAKE, CallState.CONNECTING,
+                CallState.CONNECTED, CallState.RECONNECTING
+            )) return false
+        callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER, error)
+        return true
+    }
 
     fun onPeerPresent() {
+        if (stopped) return
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             flushPendingRecoveryPayloadsIfReady()
             return
@@ -38,6 +59,7 @@ class RecoveryCoordinator(
      * and the daemon as identical bytes. If daemon is not authenticated, queue its copy in order.
      */
     fun sendRelayOrRecoveryPayload(json: JSONObject) {
+        if (stopped) return
         val isEnc = json.optString("t") == "enc"
         val isReconnecting = callStateMachine.currentState == CallState.RECONNECTING
         val isConnected = callStateMachine.currentState == CallState.CONNECTED
@@ -72,6 +94,7 @@ class RecoveryCoordinator(
     }
 
     fun flushPendingRecoveryPayloadsIfReady() {
+        if (stopped) return
         if (isDaemonAuthenticated()) {
             while (!pendingRecoveryPayloads.isEmpty()) {
                 val payload = pendingRecoveryPayloads.removeFirst()
@@ -85,6 +108,7 @@ class RecoveryCoordinator(
      * reconnects, and transitions to WAITING_FOR_PEER (never RECONNECTING).
      */
     fun handleHandshakeTimeout() {
+        if (stopped) return
         com.directvc.log.DeviceLog.logRecovery("HANDSHAKE_TIMEOUT")
         sessionRouter.reset()
         closeEngine()
@@ -101,6 +125,7 @@ class RecoveryCoordinator(
      * clears queued messages, and transitions to WAITING_FOR_PEER so next peer_present starts fresh handshake.
      */
     fun handleRecoveryFailure() {
+        if (stopped) return
         com.directvc.log.DeviceLog.logRecovery("RECOVERY_FAILURE")
         sessionRouter.cancelIceRestartRetry()
         sessionRouter.reset()
@@ -113,6 +138,7 @@ class RecoveryCoordinator(
     }
 
     fun triggerReconnect() {
+        if (stopped) return
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }
@@ -124,6 +150,7 @@ class RecoveryCoordinator(
     }
 
     fun handleIncomingReconnect() {
+        if (stopped) return
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }

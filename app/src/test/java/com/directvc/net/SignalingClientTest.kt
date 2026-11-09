@@ -81,6 +81,25 @@ class SignalingClientTest {
     }
 
     @Test
+    fun testDisconnectDiscardsAlreadyQueuedCallbacks() {
+        val callbacks = mutableListOf<Runnable>()
+        val listener = TestSignalingListener()
+        val client = SignalingClient("wss://localhost:8787/ws", SoftwareIdentitySigner(),
+            listener = listener, postRunner = { callbacks.add(it) })
+        val socket = MockWebSocket()
+        client.webSocketFactory = { _, _ -> socket }
+        client.connect()
+        client.wsListener.onOpen(socket, dummyResponse())
+        client.wsListener.onMessage(socket, "{\"v\":1,\"t\":\"auth_ok\"}")
+        assertTrue(client.isAuthenticated)
+        client.disconnect()
+        callbacks.forEach { it.run() }
+        assertEquals(0, listener.connectedCount)
+        assertEquals(0, listener.authOkCount)
+        assertFalse(client.isAuthenticated)
+    }
+
+    @Test
     fun testConnectDoesNothingIfSocketIsAlreadyConnectingOrOpen() {
         val identity = SoftwareIdentitySigner()
         val listener = TestSignalingListener()

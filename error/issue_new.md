@@ -1,0 +1,38 @@
+# Final review fixes
+
+Fix issues in the order below. Checked and struck-through items have been implemented; final verification is recorded below.
+
+- [x] ~~1. [P1] Bandwidth recovery can override camera-off, background, and audio-focus restrictions.~~ Centralized transmission policy combines all restrictions; recovery only removes the bandwidth restriction.
+- [x] ~~2. [P1] New/replacement engines can transmit despite retained mute/camera-off controls.~~ Apply retained preferences before creating tracks on all engine creation paths; camera startup and cipher activation honor those preferences.
+- [x] ~~3. [P1] Signaling failure cancels the recovery deadline and strands queued recovery payloads.~~ Transport failures preserve active call deadlines; successful authentication drains pending payloads without replacing active call state.
+- [x] ~~4. [P2] Hanging up leaves session retries and queued recovery messages alive.~~ Teardown resets the router, clears queued payloads, disconnects signaling, and stops the coordinator from accepting further recovery work.
+- [x] ~~5. [P2] Incoming ICE candidates arriving before remote SDP are discarded.~~ Candidates are queued in order on the engine handler and drained only after remote SDP succeeds; closing clears the queue.
+- [x] ~~6. [P2] Pairing completion races with disconnect cleanup.~~ Mark both authenticated participants complete under the room lock before sending pair_done; completed departures no longer abort the peer.
+- [x] ~~7. [P2] Android lint fails with 11 errors.~~ Use AppCompat tint attributes and explicitly declare camera hardware optional.
+
+## Verification
+
+- [x] ~~Android regression/unit tests.~~ 114 passed, zero failures/errors (including nine new regressions).
+- [x] ~~Go tests with race detector and go vet.~~ `go test -race -count=1 ./...` and `go vet ./...` passed; daemon compiled to `/tmp/directvc-review`.
+- [x] ~~Android debug and release compilation/APK assembly.~~ Both APK variants built successfully. Release APK is unsigned because no release signing configuration is present.
+- [x] ~~Android lint.~~ Passed with zero errors; existing warnings remain.
+
+Physical-device call, network handoff, and screen-sharing acceptance tests require the target phones.
+
+Final Android verification: `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --rerun-tasks --no-daemon` — BUILD SUCCESSFUL; all 103 tasks executed.
+
+Regression coverage includes media restrictions and retained mute settings, recovery deadlines during signaling outages, stopped coordinator behavior, stale SDP/signaling callbacks, candidate buffering/cleanup, and completed pairing departures.
+
+Artifacts:
+- `app/build/outputs/apk/debug/app-debug.apk`
+- `app/build/outputs/apk/release/app-release-unsigned.apk`
+- `app/build/reports/lint-results-debug.html`
+
+`git diff --check` passed.
+
+## Release 1.3.1 verification
+
+- [x] Android version name 1.3.1 and version code 10 verified in both APK metadata files.
+- [x] 114 Android tests passed; debug/release APK builds and lint passed (zero errors, 173 warnings).
+- [x] Uncached Go race tests, go vet, and static Linux amd64 server build passed.
+- [x] APKs and server binary packaged with SHA-256 checksums for release publication.
