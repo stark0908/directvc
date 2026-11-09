@@ -185,4 +185,39 @@ class UiVerificationTest {
         assertTrue(relayBlock.contains("CallAttemptCorrelation.matches(json, activeCallAttemptId)"))
         assertTrue(relayBlock.contains("json.remove(CallAttemptCorrelation.FIELD)"))
     }
+
+    @Test
+    fun testHangupIsAvailableAcrossAnActiveCallAttempt() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val renderEndButton = mainActivity.substringAfter("private fun renderActiveCallEndButton() {")
+            .substringBefore("private fun handleLocalPreviewTouch(")
+        val cancelBlock = mainActivity.substringAfter("private fun handleCallCancelled(json: JSONObject) {")
+            .substringBefore("private fun handlePairingRelay(")
+
+        assertTrue(renderEndButton.contains("state is UiState.OutgoingCall || state is UiState.InCall"))
+        assertTrue(renderEndButton.contains("state is UiState.Connecting && activeCallAttemptId != null"))
+        assertTrue(renderEndButton.contains("active && !dockHasEnd"))
+        assertTrue(mainActivity.contains("private fun endActiveCallAttempt()"))
+        assertTrue(mainActivity.contains("sendSignedCallCancellation(it)"))
+        assertTrue(cancelBlock.contains("callId == activeCallAttemptId"))
+        assertTrue(cancelBlock.contains("terminateCallLocally(showEnded = true)"))
+    }
+
+    @Test
+    fun testLocalPreviewSupportsDragSnapAndStashRestore() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val touchBlock = mainActivity.substringAfter("private fun handleLocalPreviewTouch(view: View, event: MotionEvent): Boolean {")
+            .substringBefore("private fun moveLocalPreview(")
+        val snapBlock = mainActivity.substringAfter("private fun snapLocalPreview() {")
+            .substringBefore("private fun restoreLocalPreview()")
+
+        assertTrue(touchBlock.contains("ViewConfiguration.get(this).scaledTouchSlop"))
+        assertTrue(touchBlock.contains("snapLocalPreview()"))
+        assertTrue(touchBlock.contains("restoreLocalPreview()"))
+        assertTrue(touchBlock.contains("view.performClick()"))
+        assertTrue(mainActivity.contains("localVideoView.setOnClickListener { toggleVideoFocus() }"))
+        assertTrue(snapBlock.contains("previewStashedSide = -1"))
+        assertTrue(snapBlock.contains("previewStashedSide = 1"))
+        assertTrue(snapBlock.contains("minByOrNull"))
+    }
 }

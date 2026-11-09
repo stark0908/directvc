@@ -23,6 +23,8 @@ import android.provider.Settings
 import android.util.Rational
 import android.view.Surface
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -66,6 +68,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private lateinit var tvRemotePausedTitle: TextView
     private lateinit var tvRemotePausedSubtext: TextView
     private lateinit var localVideoView: SurfaceViewRenderer
+    private var previewDragStartX = 0f
+    private var previewDragStartY = 0f
+    private var previewStartLeft = 0
+    private var previewStartTop = 0
+    private var previewDidDrag = false
+    private var previewStashedSide = 0
 
     // 2. Top-Left Ambient Reachability Dots & Call Info
     private lateinit var llStatusIndicators: LinearLayout
@@ -310,6 +318,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         tvRemotePausedSubtext = findViewById(R.id.tv_remote_paused_subtext)
         localVideoView = findViewById(R.id.local_video_view)
         localVideoView.setOnClickListener { toggleVideoFocus() }
+        localVideoView.setOnTouchListener { view, event -> handleLocalPreviewTouch(view, event) }
 
         llStatusIndicators = findViewById(R.id.ll_status_indicators)
         viewDotServer = findViewById(R.id.view_dot_server)
@@ -443,8 +452,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         btnEndCall.setOnClickListener {
             scheduleControlsAutoHide()
-            terminateCallAndExit()
+            endActiveCallAttempt()
         }
+        btnCancelOutgoingCall.setOnClickListener { endActiveCallAttempt() }
         btnMute.setOnClickListener {
             scheduleControlsAutoHide()
             toggleMic()
@@ -521,6 +531,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             if (currentUiState is UiState.InCall) {
                 areInCallControlsVisible = false
                 renderInCallChromeVisibility()
+                renderActiveCallEndButton()
                 controlsLayout.animate().alpha(0f).setDuration(250).withEndAction {
                     controlsLayout.visibility = View.GONE
                 }.start()
@@ -587,6 +598,91 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         } else {
             View.GONE
         }
+        renderActiveCallEndButton()
+    }
+
+    private fun renderActiveCallEndButton() {
+        if (!::btnCancelOutgoingCall.isInitialized) return
+        val state = currentUiState
+        val active = state is UiState.OutgoingCall || state is UiState.InCall ||
+            (state is UiState.Connecting && activeCallAttemptId != null)
+        val dockHasEnd = state is UiState.InCall && !state.isInPictureInPicture && areInCallControlsVisible
+        btnCancelOutgoingCall.visibility = if (active && !dockHasEnd) View.VISIBLE else View.GONE
+        btnCancelOutgoingCall.setOnClickListener { endActiveCallAttempt() }
+        if (active) btnCancelOutgoingCall.contentDescription = "End Call"
+    }
+
+    private fun handleLocalPreviewTouch(view: View, event: MotionEvent): Boolean {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                previewDragStartX = event.rawX
+                previewDragStartY = event.rawY
+                val loc = IntArray(2)
+                view.getLocationOnScreen(loc)
+                val rootLoc = IntArray(2)
+                rootContainer.getLocationOnScreen(rootLoc)
+                previewStartLeft = loc[0] - rootLoc[0]
+                previewStartTop = loc[1] - rootLoc[1]
+                previewDidDrag = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = (event.rawX - previewDragStartX).toInt()
+                val dy = (event.rawY - previewDragStartY).toInt()
+                if (previewDidDrag || kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) {
+                    previewDidDrag = true
+                    previewStashedSide = 0
+                    moveLocalPreview(previewStartLeft + dx, previewStartTop + dy)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (previewDidDrag) snapLocalPreview() else if (previewStashedSide != 0) restoreLocalPreview() else view.performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
+        }
+        return false
+    }
+
+    private fun moveLocalPreview(left: Int, top: Int) {
+        val params = localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return
+        params.gravity = Gravity.TOP or Gravity.LEFT
+        params.leftMargin = left.coerceIn(-localVideoView.width * 4 / 5, (rootContainer.width - localVideoView.width / 5).coerceAtLeast(0))
+        params.topMargin = top.coerceIn(0, (rootContainer.height - localVideoView.height).coerceAtLeast(0))
+        localVideoView.layoutParams = params
+    }
+
+    private fun snapLocalPreview() {
+        if (rootContainer.width == 0 || localVideoView.width == 0) return
+        val density = resources.displayMetrics.density
+        val x = (localVideoView.layoutParams as FrameLayout.LayoutParams).leftMargin
+        val y = (localVideoView.layoutParams as FrameLayout.LayoutParams).topMargin
+        val maxX = (rootContainer.width - localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
+        val maxY = (rootContainer.height - localVideoView.height - 120 * density).toInt().coerceAtLeast((84 * density).toInt())
+        if (x <= -localVideoView.width / 2) {
+            previewStashedSide = -1
+            moveLocalPreview(-localVideoView.width * 4 / 5, y.coerceIn((84 * density).toInt(), maxY))
+            return
+        }
+        if (x > rootContainer.width - localVideoView.width / 2) {
+            previewStashedSide = 1
+            moveLocalPreview(rootContainer.width - localVideoView.width / 5, y.coerceIn((84 * density).toInt(), maxY))
+            return
+        }
+        val safeTop = (84 * density).toInt()
+        val left = (16 * density).toInt()
+        val corners = listOf(left to safeTop, maxX to safeTop, left to maxY, maxX to maxY)
+        val nearest = corners.minByOrNull { (cx, cy) -> (x - cx) * (x - cx) + (y - cy) * (y - cy) } ?: return
+        moveLocalPreview(nearest.first, nearest.second)
+    }
+
+    private fun restoreLocalPreview() {
+        val density = resources.displayMetrics.density
+        val maxX = (rootContainer.width - localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
+        moveLocalPreview(if (previewStashedSide < 0) (16 * density).toInt() else maxX, (84 * density).toInt())
+        previewStashedSide = 0
     }
 
     private fun toggleVideoFocus() {
@@ -1109,8 +1205,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
                 btnStartCall.visibility = View.GONE
                 incomingCallActions.visibility = View.GONE
-                btnCancelOutgoingCall.visibility = View.VISIBLE
-                btnCancelOutgoingCall.setOnClickListener { state.onCancel() }
+                renderActiveCallEndButton()
             }
 
             is UiState.IncomingCall -> {
@@ -1144,7 +1239,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 terminalApprovalCard.visibility = View.GONE
                 btnStartCall.visibility = View.GONE
                 incomingCallActions.visibility = View.GONE
-                btnCancelOutgoingCall.visibility = View.GONE
+                renderActiveCallEndButton()
                 ivStatusIcon.visibility = View.GONE
 
                 peerAvatarContainer.visibility = View.VISIBLE
@@ -1164,6 +1259,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     applyVideoFocusLayout()
                     cancelControlsAutoHide()
                     controlsLayout.visibility = View.GONE
+                    renderActiveCallEndButton()
                     localVideoView.visibility = View.GONE
                     tvReconnectingBanner.visibility = View.GONE
                     pbNetworkDrop.visibility = View.GONE
@@ -1196,6 +1292,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                     btnServerSettings.alpha = 1f
                     scheduleControlsAutoHide()
                 }
+                renderActiveCallEndButton()
 
                 if (state.isMicMuted) {
                     btnMute.setImageResource(R.drawable.ic_mic_off)
@@ -2577,7 +2674,15 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val sigB64 = json.optString("sig", "")
         if (callId.isEmpty() || ts <= 0L || sigB64.isEmpty()) return
 
-        if (currentUiState !is UiState.IncomingCall || callId != activeIncomingCallId) return
+        val pendingInvite = currentUiState is UiState.IncomingCall && callId == activeIncomingCallId
+        val activeAttempt = currentUiState.let { it is UiState.Connecting || it is UiState.InCall } &&
+            callId == activeCallAttemptId && callStateMachine.currentState in setOf(
+                CallState.HANDSHAKE, CallState.CONNECTING, CallState.CONNECTED, CallState.RECONNECTING
+            )
+        if (!pendingInvite && !activeAttempt) return
+
+        val now = System.currentTimeMillis()
+        if (kotlin.math.abs(now - ts) > INVITATION_MAX_AGE_MS) return
 
         val pinnedPeerKey = storage.getPinnedPeerKey() ?: return
         val signBytes = "DirectVC-invite-cancel-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + ts.toString().toByteArray(Charsets.UTF_8)
@@ -2588,14 +2693,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
 
         runOnUiThread {
-            if (currentUiState !is UiState.IncomingCall || callId != activeIncomingCallId) return@runOnUiThread
-            activeIncomingCallId = null
+            if (pendingInvite && (currentUiState !is UiState.IncomingCall || callId != activeIncomingCallId)) return@runOnUiThread
+            if (activeAttempt && (callId != activeCallAttemptId || currentUiState !is UiState.Connecting && currentUiState !is UiState.InCall)) return@runOnUiThread
             cancelCallInvitationTimeout()
-            setUiState(standbyState(
-                peerLabel = "Call Cancelled",
-                substatus = "User cancelled the call invitation.",
-                isPeerOnline = true
-            ))
+            if (pendingInvite) {
+                activeIncomingCallId = null
+                setUiState(standbyState(peerLabel = "Call Cancelled", substatus = "User cancelled the call invitation.", isPeerOnline = true))
+            } else {
+                com.directvc.log.DeviceLog.logRecovery("REMOTE_CALL_ENDED")
+                terminateCallLocally(showEnded = true)
+            }
         }
     }
 
@@ -2965,9 +3072,36 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private fun terminateCallAndExit() {
         com.directvc.log.DeviceLog.logRecovery("LOCAL_CALL_ENDED")
+        activeCallAttemptId?.let { sendSignedCallCancellation(it) }
         sessionRouter?.sendEndCall()
         dataChannelController.sendEndCall()
         terminateCallLocally(showEnded = true)
+    }
+
+    private fun endActiveCallAttempt() {
+        when (val state = currentUiState) {
+            is UiState.OutgoingCall -> state.onCancel()
+            is UiState.InCall -> terminateCallAndExit()
+            is UiState.Connecting -> {
+                val callId = activeCallAttemptId ?: return
+                sendSignedCallCancellation(callId)
+                terminateCallLocally(showEnded = true)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun sendSignedCallCancellation(callId: String) {
+        val timestamp = System.currentTimeMillis()
+        val signBytes = "DirectVC-invite-cancel-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
+        val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
+        val json = JSONObject().apply {
+            put("t", "call_cancelled")
+            put("call_id", callId)
+            put("ts", timestamp)
+            put("sig", sig)
+        }
+        signalingClient?.sendRelay(CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8)))
     }
 
     private fun terminateCallLocally(showEnded: Boolean) {
