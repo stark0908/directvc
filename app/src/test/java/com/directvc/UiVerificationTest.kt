@@ -144,8 +144,7 @@ class UiVerificationTest {
             .substringBefore("CallState.HANDSHAKE -> {")
         assertTrue(waitingForPeerBlock.contains("oldState == CallState.RECOVERY_FAILED"))
         assertTrue(waitingForPeerBlock.contains("currentUiState is UiState.InCall"))
-        assertTrue(waitingForPeerBlock.contains("UiState.Standby("))
-        assertTrue(waitingForPeerBlock.contains("isPeerOnline = isPeerOnline"))
+        assertTrue(waitingForPeerBlock.contains("standbyState(isPeerOnline)"))
     }
 
     @Test
@@ -157,8 +156,33 @@ class UiVerificationTest {
         val callEndedGuard = peerPresentBlock.indexOf("callStateMachine.currentState == CallState.CALL_ENDED")
 
         assertTrue("Existing standby UI must be reconciled before the CALL_ENDED early return", standbyRefresh >= 0 && standbyRefresh < callEndedGuard)
-        assertTrue(peerPresentBlock.contains("peerLabel = \"User is Online\""))
-        assertTrue(peerPresentBlock.contains("isPeerOnline = true"))
-        assertTrue(peerPresentBlock.contains("onStartCall = { sendCallRequest() }"))
+        assertTrue(peerPresentBlock.contains("standbyState(isPeerOnline = true)"))
+    }
+
+    @Test
+    fun testInterruptedCallOffersRejoinAndRecoveryAcceptsFreshInvitation() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val incomingRequestBlock = mainActivity.substringAfter("private fun handleIncomingCallRequest(json: JSONObject) {")
+            .substringBefore("private fun handleCallAccepted(json: JSONObject) {")
+        val standbyBlock = mainActivity.substringAfter("private fun standbyState(")
+            .substringBefore("private fun updatePresenceDots(")
+        val standbyRenderBlock = mainActivity.substringAfter("is UiState.Standby -> {")
+            .substringBefore("is UiState.OutgoingCall -> {")
+
+        assertTrue(standbyBlock.contains("storage.getCallAttemptId() != null"))
+        assertTrue(standbyBlock.contains("\"Rejoin\" else \"Start Call\""))
+        assertTrue(standbyRenderBlock.contains("btnStartCall.text = state.actionText"))
+        assertTrue(incomingRequestBlock.contains("CallState.CONNECTED, CallState.RECONNECTING"))
+        assertTrue(incomingRequestBlock.contains("acceptIncomingCall(callId)"))
+    }
+
+    @Test
+    fun testSessionRelayRequiresMatchingCallAttemptId() {
+        val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText()
+        val relayBlock = mainActivity.substringAfter("override fun onRelayMessageReceived(dataBase64: String) {")
+            .substringBefore("private var activeInvitationCallId")
+
+        assertTrue(relayBlock.contains("CallAttemptCorrelation.matches(json, activeCallAttemptId)"))
+        assertTrue(relayBlock.contains("json.remove(CallAttemptCorrelation.FIELD)"))
     }
 }

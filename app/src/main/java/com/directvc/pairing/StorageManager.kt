@@ -17,6 +17,8 @@ interface AppStorage {
     fun setServerUrl(url: String)
     fun isHdVideoEnabled(): Boolean
     fun setHdVideoEnabled(enabled: Boolean)
+    fun getCallAttemptId(): String?
+    fun setCallAttemptId(callId: String?)
     fun clearPinnedPeer()
     fun clearAll()
 }
@@ -34,6 +36,7 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         private const val KEY_PENDING_APPROVAL_CODE = "pending_approval_code"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_HD_VIDEO_ENABLED = "hd_video_enabled"
+        private const val KEY_CALL_ATTEMPT_ID = "call_attempt_id"
         private const val DEFAULT_SERVER_URL = ""
     }
 
@@ -97,12 +100,21 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         prefs.edit().putBoolean(KEY_HD_VIDEO_ENABLED, enabled).apply()
     }
 
+    override fun getCallAttemptId(): String? = prefs.getString(KEY_CALL_ATTEMPT_ID, null)
+
+    override fun setCallAttemptId(callId: String?) {
+        prefs.edit().apply {
+            if (callId == null) remove(KEY_CALL_ATTEMPT_ID) else putString(KEY_CALL_ATTEMPT_ID, callId)
+        }.apply()
+    }
+
     override fun clearPinnedPeer() {
         prefs.edit()
             .remove(KEY_PINNED_PEER)
             .putBoolean(KEY_PAIRING_LOCKED, false)
             .putBoolean(KEY_SERVER_APPROVED, false)
             .remove(KEY_PENDING_APPROVAL_CODE)
+            .remove(KEY_CALL_ATTEMPT_ID)
             .apply()
     }
 
@@ -122,6 +134,7 @@ class InMemoryAppStorage(
     private var approved: Boolean = false
     private var pendingCode: String? = null
     private var hdVideoEnabled: Boolean = false
+    private var callAttemptId: String? = null
 
     override fun getPinnedPeerKey(): ByteArray? = pinnedKey
     override fun setPinnedPeerKey(key: ByteArray) { pinnedKey = key }
@@ -135,11 +148,14 @@ class InMemoryAppStorage(
     override fun setServerUrl(url: String) { serverUrl = url }
     override fun isHdVideoEnabled(): Boolean = hdVideoEnabled
     override fun setHdVideoEnabled(enabled: Boolean) { hdVideoEnabled = enabled }
+    override fun getCallAttemptId(): String? = callAttemptId
+    override fun setCallAttemptId(callId: String?) { callAttemptId = callId }
     override fun clearPinnedPeer() {
         pinnedKey = null
         locked = false
         approved = false
         pendingCode = null
+        callAttemptId = null
     }
     override fun clearAll() {
         pinnedKey = null
@@ -148,5 +164,6 @@ class InMemoryAppStorage(
         pendingCode = null
         serverUrl = ""
         hdVideoEnabled = false
+        callAttemptId = null
     }
 }

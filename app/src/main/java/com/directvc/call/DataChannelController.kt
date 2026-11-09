@@ -34,7 +34,8 @@ class RealDataChannelWrapper(private val dc: DataChannel) : IDataChannelWrapper 
 }
 
 class DataChannelController(
-    private val listener: DataChannelListener
+    private val listener: DataChannelListener,
+    private val callIdProvider: () -> String? = { null }
 ) : DataChannel.Observer {
 
     var channelWrapper: IDataChannelWrapper? = null
@@ -125,7 +126,9 @@ class DataChannelController(
         val dc = channelWrapper ?: return false
         if (dc.state() != DataChannel.State.OPEN) return false
 
-        val bytes = json.toString().toByteArray(Charsets.UTF_8)
+        val callId = callIdProvider()
+        val message = if (callId.isNullOrBlank()) json else CallAttemptCorrelation.tag(json, callId)
+        val bytes = message.toString().toByteArray(Charsets.UTF_8)
         val buffer = DataChannel.Buffer(ByteBuffer.wrap(bytes), false)
         return dc.send(buffer)
     }
@@ -145,6 +148,11 @@ class DataChannelController(
 
         try {
             val json = JSONObject(text)
+            val callId = callIdProvider()
+            if (!callId.isNullOrBlank()) {
+                if (!CallAttemptCorrelation.matches(json, callId)) return
+                json.remove(CallAttemptCorrelation.FIELD)
+            }
             when (json.optString("t")) {
                 "end_call" -> listener.onEndCallReceived()
                 "camera" -> listener.onCameraStateChanged(json.optBoolean("on", true))

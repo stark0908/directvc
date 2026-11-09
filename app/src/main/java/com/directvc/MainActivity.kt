@@ -272,6 +272,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         setContentView(R.layout.activity_main)
 
         storage = SharedPreferencesAppStorage(this)
+        activeCallAttemptId = storage.getCallAttemptId()
         identitySigner = AndroidKeystoreIdentitySigner(context = this)
         pairingManager = PairingManager(identitySigner, storage)
         pairingConnectionController = PairingConnectionController(pairingManager, storage)
@@ -285,7 +286,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             mainHandler,
             bandwidthVideoPauseEnabled = false
         )
-        dataChannelController = DataChannelController(this)
+        dataChannelController = DataChannelController(this) { activeCallAttemptId }
         thermalMonitor = ThermalMonitor(this, this, mainHandler)
 
         bindViews()
@@ -749,6 +750,20 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
     }
 
+    private fun standbyState(
+        isPeerOnline: Boolean,
+        peerLabel: String = if (isPeerOnline) "User is Online" else "Waiting for User…",
+        substatus: String = if (isPeerOnline) "Ready for a new direct call." else "DirectVC will notify when User opens the app."
+    ) = UiState.Standby(
+        peerLabel = peerLabel,
+        substatus = if (isPeerOnline && storage.getCallAttemptId() != null) {
+            "Previous call was interrupted. Rejoin to start a fresh secure session."
+        } else substatus,
+        isPeerOnline = isPeerOnline,
+        actionText = if (storage.getCallAttemptId() != null) "Rejoin" else "Start Call",
+        onStartCall = { sendCallRequest() }
+    )
+
     private fun updatePresenceDots(serverConnected: Boolean, peerOnline: Boolean) {
         runOnUiThread {
             isPeerOnline = peerOnline
@@ -1070,6 +1085,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 }
 
                 btnStartCall.visibility = if (state.isPeerOnline) View.VISIBLE else View.GONE
+                btnStartCall.text = state.actionText
                 btnStartCall.setOnClickListener { state.onStartCall() }
                 incomingCallActions.visibility = View.GONE
                 btnCancelOutgoingCall.visibility = View.GONE
@@ -1553,7 +1569,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 "Address must be a valid wss:// URL.",
                 "Back"
             ) {
-                setUiState(UiState.Standby(isPeerOnline = false))
+                setUiState(standbyState(isPeerOnline = false))
             }
         }
     }
@@ -1902,7 +1918,8 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             sessionRouter = router,
             dataChannelController = dataChannelController,
             sendDaemonRelay = { json ->
-                val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
+                val correlated = CallAttemptCorrelation.tag(json, activeCallAttemptId)
+                val dataB64 = CryptoUtils.toBase64Url(correlated.toString().toByteArray(Charsets.UTF_8))
                 signalingClient?.sendRelay(dataB64)
             },
             isDaemonAuthenticated = { signalingClient?.isAuthenticated == true },
@@ -1982,15 +1999,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         })
                     }
                     if (currentUiState is UiState.InCall || currentUiState is UiState.Connecting) {
-                        setUiState(UiState.Standby(
-                            peerLabel = if (isPeerOnline) "User is Online" else "Waiting for User…",
-                            substatus = if (isPeerOnline) "Ready for a new direct call." else "DirectVC will notify when User opens the app.",
-                            isPeerOnline = isPeerOnline,
-                            onStartCall = if (isPeerOnline) ({ sendCallRequest() }) else ({})
-                        ))
+                        setUiState(standbyState(isPeerOnline))
                     } else if (currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
-                        setUiState(UiState.Standby(isPeerOnline = isPeerOnline,
-                            onStartCall = if (isPeerOnline) ({ sendCallRequest() }) else ({})))
+                        setUiState(standbyState(isPeerOnline))
                     }
                 }
                 CallState.HANDSHAKE -> {
@@ -2093,7 +2104,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 )) {
                 callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
                 if (currentUiState !is UiState.InCall) {
-                    setUiState(UiState.Standby(isPeerOnline = false))
+                    setUiState(standbyState(isPeerOnline = false))
                 }
             }
         }
@@ -2113,23 +2124,13 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             // still says CALL_ENDED; otherwise the dots can be green while the card
             // continues to say the peer is offline.
             if (currentUiState is UiState.Standby) {
-                setUiState(UiState.Standby(
-                    peerLabel = "User is Online",
-                    substatus = "Ready for a new direct call.",
-                    isPeerOnline = true,
-                    onStartCall = { sendCallRequest() }
-                ))
+                setUiState(standbyState(isPeerOnline = true))
                 return@runOnUiThread
             }
             if (callStateMachine.currentState == CallState.CALL_ENDED) return@runOnUiThread
 
             if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
-                setUiState(UiState.Standby(
-                    peerLabel = "User is Online",
-                    substatus = "Ready for a new direct call.",
-                    isPeerOnline = true,
-                    onStartCall = { sendCallRequest() }
-                ))
+                setUiState(standbyState(isPeerOnline = true))
             }
         }
     }
@@ -2141,10 +2142,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             activeIncomingCallId = null
             if (currentUiState is UiState.OutgoingCall || currentUiState is UiState.IncomingCall) {
                 cancelCallInvitationTimeout()
-                setUiState(UiState.Standby(
+                setUiState(standbyState(
+                    isPeerOnline = false,
                     peerLabel = "User went offline",
-                    substatus = "DirectVC will notify when User opens the app.",
-                    isPeerOnline = false
+                    substatus = "DirectVC will notify when User opens the app."
                 ))
             } else if (callStateMachine.currentState == CallState.CONNECTING &&
                        webRtcEngine?.isIceConnectingOrConnected() == true) {
@@ -2154,16 +2155,16 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 sessionRouter?.reset()
                 terminateCallLocally(showEnded = false)
                 callStateMachine.transitionTo(CallState.WAITING_FOR_PEER, "Peer left before direct connection")
-                setUiState(UiState.Standby(
+                setUiState(standbyState(
+                    isPeerOnline = false,
                     peerLabel = "User went offline",
-                    substatus = "DirectVC will notify when User opens the app.",
-                    isPeerOnline = false
+                    substatus = "DirectVC will notify when User opens the app."
                 ))
             } else if (callStateMachine.currentState == CallState.CONNECTED) {
                 // Section 2.1 Rule 4: P2P is connected directly; daemon disconnect is expected.
                 // Do NOT abort healthy P2P calls or transition to RECONNECTING on daemon peer_left!
             } else if (currentUiState is UiState.Standby) {
-                setUiState(UiState.Standby(isPeerOnline = false))
+                setUiState(standbyState(isPeerOnline = false))
             }
         }
     }
@@ -2277,6 +2278,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                         callStateMachine.currentState == CallState.CONNECTING ||
                         callStateMachine.currentState == CallState.CONNECTED ||
                         callStateMachine.currentState == CallState.RECONNECTING) {
+                        if (!CallAttemptCorrelation.matches(json, activeCallAttemptId)) {
+                            com.directvc.log.DeviceLog.logError("CallAttempt", "StaleOrUncorrelatedRelayDropped")
+                            return
+                        }
+                        json.remove(CallAttemptCorrelation.FIELD)
                         sessionRouter?.onRelayMessageReceived(json)
                     }
                 }
@@ -2286,6 +2292,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
     private var activeInvitationCallId: String? = null
     private var activeIncomingCallId: String? = null
+    @Volatile private var activeCallAttemptId: String? = null
     private val seenInvitationIds = LinkedHashSet<String>()
     private val INVITATION_MAX_AGE_MS = 600_000L
 
@@ -2295,19 +2302,17 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             runOnUiThread {
                 if (currentUiState is UiState.OutgoingCall) {
                     cancelOutgoingCall()
-                    setUiState(UiState.Standby(
+                    setUiState(standbyState(
                         peerLabel = "No Answer",
                         substatus = "Call was not answered.",
-                        isPeerOnline = true,
-                        onStartCall = { sendCallRequest() }
+                        isPeerOnline = true
                     ))
                 } else if (currentUiState is UiState.IncomingCall) {
                     activeIncomingCallId = null
-                    setUiState(UiState.Standby(
+                    setUiState(standbyState(
                         peerLabel = "Missed Call",
                         substatus = "Incoming call timed out.",
-                        isPeerOnline = true,
-                        onStartCall = { sendCallRequest() }
+                        isPeerOnline = true
                     ))
                 }
             }
@@ -2321,10 +2326,22 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         callInvitationTimeoutRunnable = null
     }
 
+    private fun setCallAttemptId(callId: String) {
+        activeCallAttemptId = callId
+        storage.setCallAttemptId(callId)
+    }
+
+    private fun clearCallAttemptId(expectedCallId: String? = null) {
+        if (expectedCallId != null && activeCallAttemptId != expectedCallId) return
+        activeCallAttemptId = null
+        storage.setCallAttemptId(null)
+    }
+
     private fun sendCallRequest() {
         startCallInvitationTimeout()
         val callId = CryptoUtils.toBase64Url(CryptoUtils.generateRandomNonce(16))
         activeInvitationCallId = callId
+        setCallAttemptId(callId)
         val timestamp = System.currentTimeMillis()
         val signBytes = "DirectVC-invite-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
         val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
@@ -2345,6 +2362,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val callId = activeInvitationCallId
         activeInvitationCallId = null
         if (callId != null) {
+            clearCallAttemptId(callId)
             val timestamp = System.currentTimeMillis()
             val signBytes = "DirectVC-invite-cancel-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
             val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
@@ -2358,7 +2376,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
             signalingClient?.sendRelay(dataB64)
         }
-        setUiState(UiState.Standby(isPeerOnline = true, onStartCall = { sendCallRequest() }))
+        setUiState(standbyState(isPeerOnline = true))
     }
 
     private fun beginAcceptedCallHandshake() {
@@ -2375,6 +2393,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun acceptIncomingCall(callId: String) {
         cancelCallInvitationTimeout()
         activeIncomingCallId = null
+        setCallAttemptId(callId)
         val timestamp = System.currentTimeMillis()
         val signBytes = "DirectVC-invite-accept-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
         val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
@@ -2393,6 +2412,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private fun declineIncomingCall(callId: String) {
         cancelCallInvitationTimeout()
         activeIncomingCallId = null
+        sendCallDeclined(callId)
+        setUiState(standbyState(isPeerOnline = true))
+    }
+
+    private fun sendCallDeclined(callId: String) {
         val timestamp = System.currentTimeMillis()
         val signBytes = "DirectVC-invite-decline-v1".toByteArray(Charsets.UTF_8) + callId.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
         val sig = CryptoUtils.toBase64Url(identitySigner.sign(signBytes))
@@ -2405,7 +2429,6 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         }
         val dataB64 = CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8))
         signalingClient?.sendRelay(dataB64)
-        setUiState(UiState.Standby(isPeerOnline = true, onStartCall = { sendCallRequest() }))
     }
 
     private fun handleIncomingCallRequest(json: JSONObject) {
@@ -2430,6 +2453,11 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             return
         }
 
+        if (callId == storage.getCallAttemptId()) {
+            com.directvc.log.DeviceLog.logError("InvitationSecurity", "PreviouslyUsedCallAttemptDropped")
+            return
+        }
+
         // Anti-Replay check AFTER signature verification
         synchronized(seenInvitationIds) {
             if (!seenInvitationIds.add(callId)) {
@@ -2445,14 +2473,33 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
 
         runOnUiThread {
             if (currentUiState is UiState.OutgoingCall) {
-                // Glare collision auto-accept! Both tapped Start Call
-                cancelCallInvitationTimeout()
-                activeIncomingCallId = null
+                val ownCallId = activeInvitationCallId ?: return@runOnUiThread
+                if (CallAttemptCorrelation.acceptIncomingOnGlare(ownCallId, callId)) {
+                    // Both peers called at once: the smaller invitation ID wins.
+                    cancelCallInvitationTimeout()
+                    activeInvitationCallId = null
+                    acceptIncomingCall(callId)
+                } else {
+                    sendCallDeclined(callId)
+                }
+            } else if (callStateMachine.currentState in setOf(CallState.CONNECTED, CallState.RECONNECTING) &&
+                currentUiState is UiState.InCall) {
+                // Replace the stale in-memory session with a fresh authenticated attempt.
                 acceptIncomingCall(callId)
             } else if (currentUiState is UiState.Standby) {
                 activeIncomingCallId = callId
                 startCallInvitationTimeout()
                 audioRouter.playConnectChime()
+                setUiState(UiState.IncomingCall(
+                    peerName = "User",
+                    onAccept = { acceptIncomingCall(callId) },
+                    onDecline = { declineIncomingCall(callId) }
+                ))
+            } else if (currentUiState is UiState.IncomingCall && activeIncomingCallId != callId) {
+                // A restarted caller can replace an invitation that was left pending
+                // by its previous process.
+                activeIncomingCallId = callId
+                startCallInvitationTimeout()
                 setUiState(UiState.IncomingCall(
                     peerName = "User",
                     onAccept = { acceptIncomingCall(callId) },
@@ -2514,12 +2561,12 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         runOnUiThread {
             if (currentUiState !is UiState.OutgoingCall) return@runOnUiThread
             activeInvitationCallId = null
+            clearCallAttemptId(callId)
             cancelCallInvitationTimeout()
-            setUiState(UiState.Standby(
+            setUiState(standbyState(
                 peerLabel = "Call Declined",
                 substatus = "User is unable to talk right now.",
-                isPeerOnline = true,
-                onStartCall = { sendCallRequest() }
+                isPeerOnline = true
             ))
         }
     }
@@ -2544,11 +2591,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             if (currentUiState !is UiState.IncomingCall || callId != activeIncomingCallId) return@runOnUiThread
             activeIncomingCallId = null
             cancelCallInvitationTimeout()
-            setUiState(UiState.Standby(
+            setUiState(standbyState(
                 peerLabel = "Call Cancelled",
                 substatus = "User cancelled the call invitation.",
-                isPeerOnline = true,
-                onStartCall = { sendCallRequest() }
+                isPeerOnline = true
             ))
         }
     }
@@ -2958,6 +3004,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         stopCallTimer()
 
         closeWebRtcEngine()
+        if (showEnded) clearCallAttemptId()
         if (callStateMachine.currentState != CallState.CALL_ENDED &&
             callStateMachine.currentState != CallState.NO_DIRECT_PATH &&
             callStateMachine.currentState != CallState.TIMED_OUT) {

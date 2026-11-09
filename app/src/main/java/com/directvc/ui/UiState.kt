@@ -33,6 +33,7 @@ sealed class UiState {
         val peerLabel: String = "Waiting for User…",
         val substatus: String = "DirectVC will notify when User opens the app.",
         val isPeerOnline: Boolean = false,
+        val actionText: String = "Start Call",
         val onStartCall: () -> Unit = {}
     ) : UiState()
 

@@ -283,6 +283,32 @@ class CallEngineTest {
     }
 
     @Test
+    fun dataChannelDropsMessagesFromOlderCallAttempt() {
+        var reconnectCount = 0
+        val listener = object : DataChannelListener {
+            override fun onEndCallReceived() {}
+            override fun onCameraStateChanged(isOn: Boolean) {}
+            override fun onPausedStateChanged(isPaused: Boolean) {}
+            override fun onVideoPausedStateChanged(isVideoPaused: Boolean) {}
+            override fun onReconnectRequested() { reconnectCount++ }
+            override fun onEncryptedMessageReceived(encJson: JSONObject) {}
+            override fun onKeyframeRequested() {}
+        }
+        val controller = DataChannelController(listener) { "attempt-new" }
+
+        val stale = JSONObject().put("t", "reconnect").put("call_id", "attempt-old")
+            .toString().toByteArray(Charsets.UTF_8)
+        val current = JSONObject().put("t", "reconnect").put("call_id", "attempt-new")
+            .toString().toByteArray(Charsets.UTF_8)
+
+        controller.onMessage(DataChannel.Buffer(ByteBuffer.wrap(stale), false))
+        assertEquals(0, reconnectCount)
+
+        controller.onMessage(DataChannel.Buffer(ByteBuffer.wrap(current), false))
+        assertEquals(1, reconnectCount)
+    }
+
+    @Test
     fun testMediaWatchdogDecoderStallRecovery() {
         var decoderStalled = false
         var keyframeRequested = false
