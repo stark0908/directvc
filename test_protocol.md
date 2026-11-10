@@ -128,3 +128,11 @@ For each test run, record the commit, APK version, device, scenario, observed re
 - Committed on `robustness` as `2e6ae1a`. S24 (`RZCY81J6EBT`) was backgrounded with no active call service and was upgraded using `adb install -r`; package reports version `1.3.2`, code `11`. It was not launched.
 - Merged `robustness` into `emulator` as `659bb67`; its only differences remain the three AVD compatibility files. The same test/build command passed on `emulator`. With no active call service, the AVD (`emulator-5554`) was upgraded using `adb install -r`; package reports version `1.3.2`, code `11`. It was not relaunched after installation.
 - Returned checkout to `robustness`; no push or `main` changes. Paired call and visual checks remain pending.
+
+### 2026-11-10 adaptive top preview and control dock motion
+
+- On `robustness`, top-anchored local preview now uses the upper safe inset when in-call controls are hidden and moves below the settings area when controls are visible. Bottom anchoring remains dock-aware.
+- The preview glides between its anchored positions; the control dock uses a short fade and 10dp slide when shown or hidden. Direct preview dragging remains immediate.
+- Added regression assertions for top/bottom anchor behavior and both animations.
+- `JAVA_HOME=/path/to/jdk ./gradlew testDebugUnitTest assembleDebug --no-daemon` passed all 147 unit tests and built the debug APK (version `1.3.3`, code `12`).
+- No device install or launch was performed, per request. No push or `main` changes.

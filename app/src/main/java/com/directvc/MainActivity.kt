@@ -1,5 +1,8 @@
 package com.directvc
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
@@ -27,6 +30,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -74,7 +78,10 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var previewStartTop = 0
     private var previewDidDrag = false
     private var previewStashedSide = 0
+    private var previewTopAnchored = true
     private var previewBottomAnchored = false
+    private var previewPositionAnimator: ValueAnimator? = null
+    private var previewPositionTargetTop: Int? = null
 
     // 2. Top-Left Ambient Reachability Dots & Call Info
     private lateinit var llStatusIndicators: LinearLayout
@@ -180,6 +187,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
     private var callStartTimeMs = 0L
     private var callTimerRunnable: Runnable? = null
     private var controlsAutoHideRunnable: Runnable? = null
+    private var controlsAnimationGeneration = 0
     private var areInCallControlsVisible = true
     private var isLocalVideoExpanded = false
     private var isPeerMicMuted = false
@@ -532,10 +540,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             if (currentUiState is UiState.InCall) {
                 areInCallControlsVisible = false
                 renderInCallChromeVisibility()
-                updateBottomAnchoredPreviewPosition()
-                controlsLayout.animate().alpha(0f).setDuration(250).withEndAction {
-                    controlsLayout.visibility = View.GONE
-                }.start()
+                animateControlsDock(show = false)
                 btnServerSettings.animate().alpha(0f).setDuration(250).withEndAction {
                     btnServerSettings.visibility = View.GONE
                 }.start()
@@ -569,24 +574,46 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         if (currentUiState !is UiState.InCall) return
         areInCallControlsVisible = !areInCallControlsVisible
         if (areInCallControlsVisible) {
-            controlsLayout.visibility = View.VISIBLE
-            controlsLayout.alpha = 0f
-            controlsLayout.animate().alpha(1f).setDuration(200).start()
+            animateControlsDock(show = true)
             btnServerSettings.visibility = View.VISIBLE
             btnServerSettings.alpha = 0f
             btnServerSettings.animate().alpha(1f).setDuration(200).start()
             scheduleControlsAutoHide()
         } else {
             cancelControlsAutoHide()
-            controlsLayout.animate().alpha(0f).setDuration(200).withEndAction {
-                controlsLayout.visibility = View.GONE
-            }.start()
+            animateControlsDock(show = false)
             btnServerSettings.animate().alpha(0f).setDuration(200).withEndAction {
                 btnServerSettings.visibility = View.GONE
             }.start()
         }
         renderInCallChromeVisibility()
-        updateBottomAnchoredPreviewPosition()
+    }
+
+    private fun animateControlsDock(show: Boolean) {
+        val generation = ++controlsAnimationGeneration
+        controlsLayout.animate().cancel()
+        val offset = (10 * resources.displayMetrics.density).toFloat()
+        if (show) {
+            controlsLayout.visibility = View.VISIBLE
+            controlsLayout.alpha = 0f
+            controlsLayout.translationY = offset
+        }
+        controlsLayout.animate()
+            .alpha(if (show) 1f else 0f)
+            .translationY(if (show) 0f else offset)
+            .setDuration(220L)
+            .withEndAction {
+                if (generation != controlsAnimationGeneration) return@withEndAction
+                if (show) {
+                    controlsLayout.alpha = 1f
+                    controlsLayout.translationY = 0f
+                } else {
+                    controlsLayout.visibility = View.GONE
+                    controlsLayout.alpha = 1f
+                    controlsLayout.translationY = 0f
+                }
+            }
+            .start()
     }
 
     private fun renderInCallChromeVisibility() {
@@ -601,7 +628,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
             View.GONE
         }
         renderActiveCallEndButton()
-        updateBottomAnchoredPreviewPosition()
+        updateAnchoredPreviewPosition()
     }
 
     private fun renderActiveCallEndButton() {
@@ -618,6 +645,9 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                previewPositionAnimator?.cancel()
+                previewPositionAnimator = null
+                previewPositionTargetTop = null
                 previewDragStartX = event.rawX
                 previewDragStartY = event.rawY
                 val loc = IntArray(2)
@@ -635,6 +665,7 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
                 if (previewDidDrag || kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) {
                     previewDidDrag = true
                     previewStashedSide = 0
+                    previewTopAnchored = false
                     previewBottomAnchored = false
                     moveLocalPreview(previewStartLeft + dx, previewStartTop + dy)
                 }
@@ -664,31 +695,45 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         val y = (localVideoView.layoutParams as FrameLayout.LayoutParams).topMargin
         val maxX = (rootContainer.width - localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
         val maxY = localPreviewBottomY()
+        val topY = localPreviewTopY()
         if (x <= -localVideoView.width / 2) {
             previewStashedSide = -1
-            previewBottomAnchored = y >= (maxY + (84 * density).toInt()) / 2
-            moveLocalPreview(-localVideoView.width * 4 / 5, y.coerceIn((84 * density).toInt(), maxY))
+            setPreviewVerticalAnchor(y, topY, maxY)
+            moveLocalPreview(-localVideoView.width * 4 / 5, y.coerceIn(topY, maxY))
             return
         }
         if (x > rootContainer.width - localVideoView.width / 2) {
             previewStashedSide = 1
-            previewBottomAnchored = y >= (maxY + (84 * density).toInt()) / 2
-            moveLocalPreview(rootContainer.width - localVideoView.width / 5, y.coerceIn((84 * density).toInt(), maxY))
+            setPreviewVerticalAnchor(y, topY, maxY)
+            moveLocalPreview(rootContainer.width - localVideoView.width / 5, y.coerceIn(topY, maxY))
             return
         }
-        val safeTop = (84 * density).toInt()
         val left = (16 * density).toInt()
-        val corners = listOf(left to safeTop, maxX to safeTop, left to maxY, maxX to maxY)
+        val corners = listOf(left to topY, maxX to topY, left to maxY, maxX to maxY)
         val nearest = corners.minByOrNull { (cx, cy) -> (x - cx) * (x - cx) + (y - cy) * (y - cy) } ?: return
         previewBottomAnchored = nearest.second == maxY
+        previewTopAnchored = nearest.second == topY && !previewBottomAnchored
         moveLocalPreview(nearest.first, nearest.second)
+    }
+
+    private fun setPreviewVerticalAnchor(y: Int, topY: Int, bottomY: Int) {
+        previewBottomAnchored = y - topY >= bottomY - y
+        previewTopAnchored = !previewBottomAnchored
+    }
+
+    private fun areInCallOverlaysVisible(): Boolean =
+        (currentUiState as? UiState.InCall)?.let { !it.isInPictureInPicture && areInCallControlsVisible } == true
+
+    private fun localPreviewTopY(): Int {
+        val density = resources.displayMetrics.density
+        return ((if (areInCallOverlaysVisible()) 96 else 44) * density).toInt()
     }
 
     private fun localPreviewBottomY(): Int {
         if (rootContainer.height == 0 || localVideoView.height == 0) return 0
         val density = resources.displayMetrics.density
-        val safeTop = (84 * density).toInt()
-        val dockVisible = (currentUiState as? UiState.InCall)?.let { !it.isInPictureInPicture && areInCallControlsVisible } == true
+        val safeTop = localPreviewTopY()
+        val dockVisible = areInCallOverlaysVisible()
         val bottomClearance = if (dockVisible) {
             val dockParams = controlsLayout.layoutParams as? FrameLayout.LayoutParams
             val dockHeight = controlsLayout.height.takeIf { it > 0 } ?: (50 * density).toInt()
@@ -700,17 +745,63 @@ class MainActivity : AppCompatActivity(), CallStateListener, SignalingListener,
         return (rootContainer.height - localVideoView.height - bottomClearance).coerceAtLeast(safeTop)
     }
 
-    private fun updateBottomAnchoredPreviewPosition() {
-        if (!previewBottomAnchored || !::localVideoView.isInitialized || rootContainer.width == 0) return
+    private fun updateAnchoredPreviewPosition() {
+        if ((!previewTopAnchored && !previewBottomAnchored) || !::localVideoView.isInitialized || rootContainer.width == 0) return
         val params = localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return
-        moveLocalPreview(params.leftMargin, localPreviewBottomY())
+        val targetTop = if (previewBottomAnchored) localPreviewBottomY() else localPreviewTopY()
+        animateLocalPreviewTop(params.topMargin, targetTop)
+    }
+
+    private fun animateLocalPreviewTop(currentTop: Int, targetTop: Int) {
+        val runningAnimator = previewPositionAnimator
+        if (currentTop == targetTop) {
+            if (runningAnimator != null) {
+                previewPositionAnimator = null
+                previewPositionTargetTop = null
+                runningAnimator.cancel()
+            }
+            return
+        }
+        if (previewPositionTargetTop == targetTop && runningAnimator?.isRunning == true) return
+        if (runningAnimator != null) {
+            previewPositionAnimator = null
+            previewPositionTargetTop = null
+            runningAnimator.cancel()
+        }
+        val animator = ValueAnimator.ofInt(currentTop, targetTop)
+        animator.duration = 320L
+        animator.interpolator = DecelerateInterpolator(1.5f)
+        animator.addUpdateListener { animation ->
+            val params = localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return@addUpdateListener
+            params.topMargin = animation.animatedValue as Int
+            localVideoView.layoutParams = params
+        }
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (previewPositionAnimator === animator) {
+                    previewPositionAnimator = null
+                    previewPositionTargetTop = null
+                }
+            }
+
+            override fun onAnimationCancel(animation: Animator) {
+                if (previewPositionAnimator === animator) {
+                    previewPositionAnimator = null
+                    previewPositionTargetTop = null
+                }
+            }
+        })
+        previewPositionAnimator = animator
+        previewPositionTargetTop = targetTop
+        animator.start()
     }
 
     private fun restoreLocalPreview() {
         val density = resources.displayMetrics.density
         val maxX = (rootContainer.width - localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
-        moveLocalPreview(if (previewStashedSide < 0) (16 * density).toInt() else maxX, (84 * density).toInt())
+        moveLocalPreview(if (previewStashedSide < 0) (16 * density).toInt() else maxX, localPreviewTopY())
         previewStashedSide = 0
+        previewTopAnchored = true
         previewBottomAnchored = false
     }
 
