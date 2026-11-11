@@ -2,7 +2,7 @@
 
 DirectVC is a native Android app for encrypted, peer-to-peer calls between two paired devices. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
-Current release: **1.3.4** (Android version code **13**).
+Current release: **2.0.0** (Android version code **14**).
 
 The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
 

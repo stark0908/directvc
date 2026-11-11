@@ -18,7 +18,7 @@ import javax.crypto.spec.SecretKeySpec
 object SessionCrypto {
 
     const val PROTO_VERSION = 1
-    const val APP_VERSION = "1.3.4"
+    const val APP_VERSION = "2.0.0"
 
     const val ROLE_OFFERER: Byte = 0x01
     const val ROLE_ANSWERER: Byte = 0x02
