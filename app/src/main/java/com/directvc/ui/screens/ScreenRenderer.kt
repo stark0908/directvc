@@ -80,6 +80,9 @@ class ScreenRenderer(
         llStatusIndicators.visibility = if (inCall?.isInPictureInPicture == true) View.GONE else View.VISIBLE
         btnServerSettings.visibility = View.VISIBLE
         waitingLayout.visibility = View.VISIBLE
+        contentScroll.visibility = if (inCall == null) View.VISIBLE else View.GONE
+        btnStateAction.setBackgroundResource(R.drawable.bg_primary_button)
+        btnStateAction.setTextColor(ContextCompat.getColorStateList(rootContainer.context, R.color.button_on_color))
         tvWaitingSubtext.visibility = View.VISIBLE
         listOf(peerAvatarContainer, ivStatusIcon, pbConnecting, pairingContainer,
             btnStartPairing, tvPairingCode, tvPairingInstructions, pairingActions,

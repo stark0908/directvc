@@ -30,6 +30,8 @@ internal class CallEndedRenderer(private val views: ScreenViews, private val dis
             views.tvCallEndedDuration.visibility = View.GONE
         }
 
+        views.btnStateAction.setBackgroundResource(R.drawable.bg_secondary_button)
+        views.btnStateAction.setTextColor(androidx.core.content.ContextCompat.getColorStateList(views.rootContainer.context, R.color.button_text))
         views.btnStateAction.visibility = View.VISIBLE
         views.btnStateAction.text = views.string(R.string.done)
         views.btnStateAction.setOnClickListener { dispatch(UiAction.ReturnToStandby(state.attemptId)) }

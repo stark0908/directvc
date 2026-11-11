@@ -28,8 +28,8 @@
     <string name="start_pairing">Start pairing</string>
     <string name="label__3">----  ----</string>
     <string name="confirm_this_code_matches_the_code_on_user_s_device">Only continue if every digit matches.</string>
-    <string name="reject">Reject</string>
-    <string name="match">Match</string>
+    <string name="reject">Codes don’t match</string>
+    <string name="match">Codes match</string>
     <string name="approve">approve --------</string>
     <string name="run_approval_command_on_your_vm_terminal">Run the approval command on your server.</string>
     <string name="status_icon">Status Icon</string>

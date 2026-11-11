@@ -24,6 +24,7 @@ class ScreenViews(root: View) {
     val tvMediaRestrictions: TextView = root.findViewById(R.id.tv_media_restrictions)
     val tvReconnectingBanner: TextView = root.findViewById(R.id.tv_reconnecting_banner)
     val btnServerSettings: ImageButton = root.findViewById(R.id.btn_server_settings)
+    val contentScroll: ScrollView = root.findViewById(R.id.content_scroll)
     val waitingLayout: LinearLayout = root.findViewById(R.id.waiting_layout)
     val peerAvatarContainer: FrameLayout = root.findViewById(R.id.peer_avatar_container)
     val peerPresenceRing: View = root.findViewById(R.id.peer_presence_ring)
@@ -86,6 +87,20 @@ class ScreenViews(root: View) {
     val tvSheetQualityCurrent: TextView = root.findViewById(R.id.tv_sheet_quality_current)
     val btnBoxQualityHd: Button = root.findViewById(R.id.btn_box_quality_hd)
     val btnBoxQualityFhd: Button = root.findViewById(R.id.btn_box_quality_fhd)
+    init {
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val density = root.resources.displayMetrics.density
+            val width = minOf((360 * density).toInt(), root.width - (48 * density).toInt()).coerceAtLeast(0)
+            if (width > 0 && waitingLayout.layoutParams.width != width) {
+                waitingLayout.layoutParams = waitingLayout.layoutParams.apply { this.width = width }
+            }
+            if (inputSheetServerUrl.hasFocus()) {
+                inputSheetServerUrl.requestRectangleOnScreen(android.graphics.Rect(0, 0,
+                    inputSheetServerUrl.width, inputSheetServerUrl.height + btnSheetSaveServer.height + (16 * density).toInt()), true)
+            }
+        }
+    }
+
     fun string(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
         rootContainer.context.getString(id, *args)
 
