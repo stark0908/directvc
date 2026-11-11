@@ -21,7 +21,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
 import android.view.Surface
+import android.graphics.PixelFormat
 import android.view.View
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
@@ -173,6 +178,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         views = ScreenViews(findViewById(R.id.root_container))
+        setupEdgeToEdge()
         chrome = CallChromeRenderer(views, local, mainHandler, ::dispatchUiAction)
         screenRenderer = ScreenRenderer(views, local, chrome, ::dispatchUiAction)
         bindViews()
@@ -207,6 +213,7 @@ class MainActivity : AppCompatActivity() {
 
         views.settingsModalBackdrop.setOnClickListener { hideSettingsBottomSheet() }
         views.settingsModalSheet.setOnClickListener { /* prevent dismissal on sheet tap */ }
+        chrome.bindSettingsSheetSwipe(::hideSettingsBottomSheet)
         views.btnCloseSettings.setOnClickListener { hideSettingsBottomSheet() }
         views.btnSheetAudioSpeaker.setOnClickListener { setAudioRouteFromSheet(UiState.AudioDevice.SPEAKER) }
         views.btnSheetAudioEarpiece.setOnClickListener { setAudioRouteFromSheet(UiState.AudioDevice.EARPIECE) }
@@ -285,9 +292,32 @@ class MainActivity : AppCompatActivity() {
         views.tvCallTimer.visibility = View.GONE
     }
 
+    /** Draw behind system bars; content stays in the safe area and only the remote video bleeds to the edges. */
+    private fun setupEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        window.isNavigationBarContrastEnforced = false
+        ViewCompat.setOnApplyWindowInsetsListener(views.rootContainer) { root, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            root.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            views.callBleed.set(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            views.remoteVideoView.layoutParams = (views.remoteVideoView.layoutParams as FrameLayout.LayoutParams).apply {
+                setMargins(-views.callBleed.left, -views.callBleed.top, -views.callBleed.right, -views.callBleed.bottom)
+            }
+            if (views.remoteVideoPausedOverlay.visibility == View.VISIBLE) chrome.applyRemoteOverlayLayout(local.isLocalVideoExpanded)
+            insets
+        }
+    }
+
     private fun initVideoRenderers() {
         val base = graph.eglBase
-        views.localVideoView.init(base.eglBaseContext, null)
+        // Rounded preview: transparent corners drawn by the shader, composited over the remote video.
+        views.localVideoView.holder.setFormat(PixelFormat.TRANSLUCENT)
+        views.localVideoView.init(base.eglBaseContext, null, EglBase.CONFIG_RGBA,
+            org.webrtc.roundedVideoDrawer(16 * resources.displayMetrics.density))
         views.remoteVideoView.init(base.eglBaseContext, null)
         // The local preview is the small top-right tile in the normal layout.
         views.localVideoView.setZOrderMediaOverlay(true)
@@ -453,7 +483,8 @@ class MainActivity : AppCompatActivity() {
     private fun setupDiagnosticsControls() {
         views.btnDiagCopy.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("DirectVC Diagnostics", views.tvDiagText.text)
+            val clip = ClipData.newPlainText("DirectVC Diagnostics",
+                CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot))
             clipboard.setPrimaryClip(clip)
             Toast.makeText(this, "Diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
         }
@@ -485,10 +516,17 @@ class MainActivity : AppCompatActivity() {
         diagTicker?.let(mainHandler::removeCallbacks)
         views.diagnosticsContainer.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
+            val white = getColor(R.color.on_color)
+            val palette = CallDiagnosticsCollector.Palette(
+                label = androidx.core.graphics.ColorUtils.setAlphaComponent(white, 0x9E),
+                value = white,
+                heading = androidx.core.graphics.ColorUtils.setAlphaComponent(white, 0x80),
+                good = getColor(R.color.dot_green), warn = getColor(R.color.diag_warn), bad = getColor(R.color.dot_red),
+                column = (104 * resources.displayMetrics.density).toInt())
             diagTicker = object : Runnable {
                 override fun run() {
                     if (local.diagnosticsOpen) {
-                        views.tvDiagText.text = CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot)
+                        views.tvDiagText.text = CallDiagnosticsCollector.formatStyled(CallDiagnosticsCollector.latestSnapshot, palette)
                         mainHandler.postDelayed(this, 1000L)
                     }
                 }

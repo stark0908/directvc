@@ -5,6 +5,8 @@ import android.content.ContextWrapper
 import android.view.View
 import android.transition.*
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.content.ContextCompat
 import com.directvc.R
 import com.directvc.app.UiLocalState
@@ -29,6 +31,7 @@ class ScreenRenderer(
     private val error = ErrorRenderer(views, dispatch)
 
     private var previousState: UiState? = null
+    private var statusBarHidden = false
 
     fun render(model: ScreenModel) {
         TransitionManager.endTransitions(views.rootContainer)
@@ -89,17 +92,28 @@ class ScreenRenderer(
             local.areInCallControlsVisible = true
             local.isLocalVideoExpanded = false
             chrome.applyRemoteOverlayLayout(false)
+            chrome.freezeRemoteFrame(false)
+            callStatusContainer.setBackgroundResource(R.drawable.bg_call_status)
+            val pillPadding = (14 * rootContainer.resources.displayMetrics.density).toInt()
+            callStatusContainer.setPadding(pillPadding, 0, pillPadding, 0)
         }
         rootContainer.setBackgroundResource(R.color.call_surface)
         generateSequence(rootContainer.context) { (it as? ContextWrapper)?.baseContext }
             .filterIsInstance<Activity>().firstOrNull()?.window?.let { window ->
-                val color = ContextCompat.getColor(rootContainer.context,
-                    if (inCall == null) R.color.canvas else R.color.call_surface)
+                // In a call the bars are transparent so the video shows edge to edge.
+                val color = if (inCall == null) ContextCompat.getColor(rootContainer.context, R.color.canvas)
+                    else android.graphics.Color.TRANSPARENT
                 window.statusBarColor = color
                 window.navigationBarColor = color
                 WindowCompat.getInsetsController(window, rootContainer).apply {
                     isAppearanceLightStatusBars = inCall == null
                     isAppearanceLightNavigationBars = inCall == null
+                    // Immersive call: no clock/battery over the video; a swipe from the top shows them briefly.
+                    if ((inCall != null) != statusBarHidden) {
+                        statusBarHidden = inCall != null
+                        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        if (statusBarHidden) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
+                    }
                 }
             }
         btnServerSettings.setColorFilter(if (inCall == null)
@@ -112,7 +126,8 @@ class ScreenRenderer(
         btnStateAction.setTextColor(ContextCompat.getColorStateList(rootContainer.context, R.color.button_on_color))
         tvWaitingSubtext.visibility = View.VISIBLE
         callStatusContainer.visibility = if (inCall == null) View.GONE else View.VISIBLE
-        listOf(peerAvatarContainer, ivStatusIcon, pbConnecting, pairingContainer,
+        // pbConnecting is set by each screen: hiding and re-showing it here restarted its spin on every render.
+        listOf(peerAvatarContainer, ivStatusIcon, pairingContainer,
             btnStartPairing, tvPairingCode, tvPairingInstructions, pairingActions,
             terminalApprovalCard, tvAwaitingApproval, btnStateAction, btnStartCall,
             btnResetPairing, btnCancelOutgoingCall, incomingCallActions, controlsLayout,

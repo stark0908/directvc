@@ -273,9 +273,12 @@ class ScreenRendererTest {
         layout()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
         layout()
-        val statuses = listOf(views.tvCallTimer, views.pbNetworkDrop, views.tvReconnectingBanner, views.tvMediaRestrictions,
-            views.tvScreenShareIndicator, views.ivRemoteMuteIndicator)
+        val statuses = listOf(views.tvCallTimer.parent as View, views.pbNetworkDrop, views.tvReconnectingBanner,
+            views.tvMediaRestrictions, views.tvScreenShareIndicator)
         statuses.zipWithNext().forEach { (before, after) -> assertTrue(before.bottom <= after.top) }
+        // Timer and remote-mute icon share one row without overlapping.
+        assertSame(views.tvCallTimer.parent, views.ivRemoteMuteIndicator.parent)
+        assertTrue(views.tvCallTimer.right <= views.ivRemoteMuteIndicator.left)
         assertTrue(views.localVideoView.top >= views.callStatusContainer.bottom)
         val controls = listOf(views.btnMute, views.btnCameraToggle, views.btnScreenShare,
             views.btnSwitchCamera, views.btnEndCall)
@@ -341,8 +344,14 @@ class ScreenRendererTest {
             views.rootContainer.layout(0, 0, 360, 640)
         }
         assertEquals(View.VISIBLE, views.pbConnecting.visibility)
-        assertFalse("Setup progress must not cover the identity",
-            android.graphics.Rect.intersects(boundsInRoot(views.pbConnecting), boundsInRoot(views.tvPeerAvatarInitial)))
+        // The progress ring circles the avatar: concentric, and the icon fits inside the ring's empty centre
+        // (inner radius = width / innerRadiusRatio 2.12 in spinner_avatar_ring.xml).
+        val ring = boundsInRoot(views.pbConnecting)
+        val icon = boundsInRoot(views.tvPeerAvatarInitial)
+        assertEquals(ring.centerX(), icon.centerX())
+        assertEquals(ring.centerY(), icon.centerY())
+        val iconHalfDiagonal = kotlin.math.hypot(icon.width() / 2.0, icon.height() / 2.0)
+        assertTrue("Setup progress must not cover the identity", iconHalfDiagonal < ring.width() / 2.12)
         assertTrue(actions.isEmpty())
     }
 

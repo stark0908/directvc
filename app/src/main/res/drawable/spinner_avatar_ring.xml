@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Thin arc that spins around the avatar circle while connecting. -->
+<rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromDegrees="0"
+    android:toDegrees="360"
+    android:pivotX="50%"
+    android:pivotY="50%">
+    <shape
+        android:innerRadiusRatio="2.12"
+        android:shape="ring"
+        android:thickness="3dp"
+        android:useLevel="false">
+        <gradient
+            android:type="sweep"
+            android:startColor="#00000000"
+            android:endColor="@color/text_primary" />
+    </shape>
+</rotate>

@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Reminder</string>
     <string name="settings">Settings</string>
-    <string name="developer_diagnostics">Developer Diagnostics</string>
+    <string name="diagnostics">Diagnostics</string>
     <string name="copy">Copy</string>
     <string name="share">Share</string>
     <string name="close">Close</string>
@@ -24,7 +24,7 @@
     <string name="video_quality">Video quality</string>
     <string name="hd">HD</string>
     <string name="fhd">FHD</string>
-    <string name="developer_diagnostics_2">🛠 Developer Diagnostics</string>
+    <string name="developer_diagnostics_2">Developer diagnostics</string>
     <string name="start_pairing">Start pairing</string>
     <string name="label__3">----  ----</string>
     <string name="confirm_this_code_matches_the_code_on_user_s_device">Only continue if every digit matches.</string>

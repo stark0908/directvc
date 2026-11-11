@@ -12,6 +12,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
         val attemptId = model.callAttemptId
         views.btnEndCall.setOnClickListener { attemptId?.let { dispatch(UiAction.CancelCall(it)) } }
         views.waitingLayout.visibility = View.GONE
+        views.pbConnecting.visibility = View.GONE
 
         views.btnMute.isSelected = state.isMicMuted
         views.btnCameraToggle.isSelected = state.isCameraOff

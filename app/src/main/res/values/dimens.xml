@@ -15,4 +15,7 @@
     <dimen name="secondary_height">48dp</dimen>
     <dimen name="call_control_size">56dp</dimen>
     <dimen name="touch_target">48dp</dimen>
+    <!-- Floating self-view: 9:16 like the portrait camera video, so it shows exactly what is sent. -->
+    <dimen name="preview_width">100dp</dimen>
+    <dimen name="preview_height">178dp</dimen>
 </resources>

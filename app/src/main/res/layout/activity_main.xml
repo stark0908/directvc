@@ -7,15 +7,15 @@
     android:layout_height="match_parent"
     android:background="@color/canvas"
     android:keepScreenOn="true"
-    android:fitsSystemWindows="true">
+    android:clipToPadding="false">
     <include
         layout="@layout/environment_call" />
     <LinearLayout
         android:id="@+id/ll_status_indicators"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_height="@dimen/touch_target"
         android:layout_gravity="top|start"
-        android:layout_marginTop="28dp"
+        android:layout_marginTop="0dp"
         android:layout_marginStart="20dp"
         android:elevation="8dp"
         android:gravity="center_vertical"
@@ -37,7 +37,7 @@
         android:layout_width="@dimen/touch_target"
         android:layout_height="@dimen/touch_target"
         android:layout_gravity="top|end"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="0dp"
         android:layout_marginEnd="@dimen/space_16"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/settings"
@@ -82,37 +82,38 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="@string/developer_diagnostics"
-                    android:textColor="@color/dot_green"
-                    android:textAppearance="@style/TextAppearance.DirectVC.Body" />
+                    android:text="@string/diagnostics"
+                    android:textColor="@color/on_color"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Title" />
                 <Button
                     android:id="@+id/btn_diag_copy"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_secondary_button"
+                    android:minWidth="@dimen/touch_target"
                     android:text="@string/copy"
-                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
-                    style="@style/Widget.DirectVC.Secondary"
+                    android:textColor="@color/on_color"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status"
+                    style="@style/Widget.DirectVC.Text"
                     android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_diag_share"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="@dimen/space_8"
-                    android:background="@drawable/bg_secondary_button"
+                    android:minWidth="@dimen/touch_target"
                     android:text="@string/share"
-                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
-                    style="@style/Widget.DirectVC.Secondary"
+                    android:textColor="@color/on_color"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status"
+                    style="@style/Widget.DirectVC.Text"
                     android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_diag_close"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="@dimen/space_8"
-                    android:background="@drawable/bg_danger_button"
+                    android:minWidth="@dimen/touch_target"
                     android:text="@string/close"
-                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
-                    style="@style/Widget.DirectVC.Danger"
+                    android:textColor="@color/on_color"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status"
+                    style="@style/Widget.DirectVC.Text"
                     android:textAllCaps="false" />
             </LinearLayout>
             <ScrollView
@@ -124,10 +125,10 @@
                     android:id="@+id/tv_diag_text"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:lineSpacingExtra="3dp"
+                    android:lineSpacingExtra="5dp"
+                    android:fontFeatureSettings="tnum"
                     android:text="@string/awaiting_first_statistics_sample"
-                    android:textColor="@color/border"
-                    android:typeface="monospace"
+                    android:textColor="@color/on_color"
                     android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
             </ScrollView>
         </LinearLayout>
@@ -166,6 +167,7 @@
                     android:layout_marginBottom="@dimen/space_16"
                     android:background="@color/border" />
                 <LinearLayout
+                    android:id="@+id/settings_sheet_header"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"

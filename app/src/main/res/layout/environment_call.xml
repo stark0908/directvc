@@ -51,8 +51,8 @@
     </LinearLayout>
     <org.webrtc.SurfaceViewRenderer
         android:id="@+id/local_video_view"
-        android:layout_width="110dp"
-        android:layout_height="165dp"
+        android:layout_width="@dimen/preview_width"
+        android:layout_height="@dimen/preview_height"
         android:layout_gravity="top|end"
         android:layout_marginTop="84dp"
         android:layout_marginEnd="@dimen/space_16"
@@ -60,28 +60,40 @@
         android:visibility="gone" />
     <LinearLayout
         android:id="@+id/call_status_container"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="@dimen/space_16"
-        android:layout_marginStart="64dp"
-        android:layout_marginEnd="72dp"
+        android:layout_marginTop="6dp"
         android:orientation="vertical"
         android:gravity="center_horizontal"
         android:background="@drawable/bg_call_status"
-        android:padding="@dimen/space_8"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
         android:elevation="8dp"
         android:visibility="gone">
-        <TextView
-            android:id="@+id/tv_call_timer"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/label_00_00"
-            android:textColor="@color/on_color"
-            android:visibility="gone"
-            android:textAppearance="@style/TextAppearance.DirectVC.Timer"
-            android:layout_marginTop="@dimen/space_4"
-            android:gravity="center" />
+            android:layout_height="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/tv_call_timer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_00_00"
+                android:textColor="@color/on_color"
+                android:visibility="gone"
+                android:textAppearance="@style/TextAppearance.DirectVC.Timer" />
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/iv_remote_mute_indicator"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="@dimen/space_8"
+                android:contentDescription="@string/peer_microphone_muted"
+                android:src="@drawable/ic_mic_off"
+                android:visibility="gone"
+                app:tint="@color/on_color" />
+        </LinearLayout>
         <ProgressBar
             android:id="@+id/pb_network_drop"
             style="?android:attr/progressBarStyleSmall"
@@ -121,15 +133,6 @@
             android:textAppearance="@style/TextAppearance.DirectVC.Caption"
             android:layout_marginTop="@dimen/space_4"
             android:gravity="center" />
-        <androidx.appcompat.widget.AppCompatImageView
-            android:id="@+id/iv_remote_mute_indicator"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:contentDescription="@string/peer_microphone_muted"
-            android:src="@drawable/ic_mic_off"
-            android:visibility="gone"
-            app:tint="@color/on_color"
-            android:layout_marginTop="@dimen/space_4" />
     </LinearLayout>
     <LinearLayout
         android:id="@+id/controls_layout"

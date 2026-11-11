@@ -109,7 +109,7 @@ class UiVerificationTest {
         val remoteRenderer = layout.substringAfter("@+id/remote_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
         val localRenderer = layout.substringAfter("@+id/local_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
         assertTrue(remoteRenderer.contains("android:layout_width=\"match_parent\""))
-        assertTrue(localRenderer.contains("android:layout_width=\"110dp\""))
+        assertTrue(localRenderer.contains("android:layout_width=\"@dimen/preview_width\""))
         assertTrue(mainActivity.contains("VideoSinks(remoteVideoView, localVideoView)"))
         assertTrue(mainActivity.contains("VideoSinks(localVideoView, remoteVideoView)"))
         assertFalse(mainActivity.contains("remoteVideoView.setZOrderMediaOverlay(isLocalVideoExpanded)"))
@@ -166,7 +166,7 @@ class UiVerificationTest {
         assertTrue(File("src/main/java/com/directvc/MainActivity.kt").readText().contains("views.localVideoView.setOnClickListener { toggleVideoFocus() }"))
         assertTrue(snapBlock.contains("previewStashedSide = -1"))
         assertTrue(snapBlock.contains("previewStashedSide = 1"))
-        assertTrue(snapBlock.contains("minByOrNull"))
+        assertTrue(snapBlock.contains("cornerZone = (maxY - topY) / 10"))
     }
 
     @Test
@@ -183,19 +183,19 @@ class UiVerificationTest {
         val toggleBlock = mainActivity.substringAfter("private fun toggleInCallControls() {")
             .substringBefore("private fun renderInCallChromeVisibility()")
         val dockAnimationBlock = mainActivity.substringAfter("private fun animateControlsDock(show: Boolean) {")
-            .substringBefore("private fun scheduleApprovalCheck()")
+            .substringBefore("private fun bindSettingsSheetSwipe(")
 
         assertTrue(bottomPositionBlock.contains("dockVisible"))
         assertTrue(bottomPositionBlock.contains("dockHeight"))
         assertTrue(bottomPositionBlock.contains("(16 * density).toInt()"))
-        assertTrue(topPositionBlock.contains("if (areInCallOverlaysVisible()) 96 else 44"))
+        assertTrue(topPositionBlock.contains("(12 * density).toInt()"))
         assertTrue(anchoredPositionBlock.contains("previewTopAnchored"))
         assertTrue(anchoredPositionBlock.contains("previewBottomAnchored"))
         assertTrue(anchoredPositionBlock.contains("animateLocalPreviewTop"))
         assertTrue(autoHideBlock.contains("animateControlsDock(show = false)"))
         assertTrue(toggleBlock.contains("animateControlsDock(areInCallControlsVisible)"))
         assertTrue(dockAnimationBlock.contains("Fade().setDuration(220L)"))
-        assertFalse(dockAnimationBlock.contains(".withEndAction"))
+        assertTrue(dockAnimationBlock.contains("generation == controlsAnimationGeneration"))
         assertTrue(mainActivity.contains("preview.animate().translationY(0f).setDuration(220L)"))
     }
 }

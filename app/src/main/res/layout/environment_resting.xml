@@ -38,6 +38,17 @@
                         android:importantForAccessibility="no"
                         app:tint="@color/text_secondary" />
                 </FrameLayout>
+                <ProgressBar
+                    android:id="@+id/pb_connecting"
+                    android:layout_width="104dp"
+                    android:layout_height="104dp"
+                    android:indeterminate="true"
+                    android:indeterminateDrawable="@drawable/spinner_avatar_ring"
+                    android:indeterminateDuration="1000"
+                    android:indeterminateBehavior="repeat"
+                    android:interpolator="@android:anim/linear_interpolator"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone" />
                 <View
                     android:id="@+id/peer_presence_ring"
                     android:layout_width="18dp"
@@ -46,15 +57,6 @@
                     android:layout_marginEnd="@dimen/space_4"
                     android:layout_marginBottom="@dimen/space_4"
                     android:background="@drawable/bg_presence_badge_red" />
-                <ProgressBar
-                    android:id="@+id/pb_connecting"
-                    style="?android:attr/progressBarStyleSmall"
-                    android:layout_width="@dimen/space_24"
-                    android:layout_height="@dimen/space_24"
-                    android:indeterminate="true"
-                    android:indeterminateTint="@color/text_primary"
-                    android:visibility="gone"
-                    android:layout_gravity="top|end" />
             </FrameLayout>
             <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/iv_status_icon"

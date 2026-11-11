@@ -68,6 +68,9 @@ class ScreenViews(root: View) {
     val tvDiagText: TextView = root.findViewById(R.id.tv_diag_text)
     val settingsModalBackdrop: FrameLayout = root.findViewById(R.id.settings_modal_backdrop)
     val settingsModalSheet: LinearLayout = root.findViewById(R.id.settings_modal_sheet)
+    val settingsSheetHeader: View = root.findViewById(R.id.settings_sheet_header)
+    /** System-bar/cutout insets that full-screen call layers extend under (edge to edge). */
+    val callBleed = android.graphics.Rect()
     val btnCloseSettings: TextView = root.findViewById(R.id.btn_close_settings)
     val settingsInCallSection: LinearLayout = root.findViewById(R.id.settings_in_call_section)
     val btnSheetAudioSpeaker: Button = root.findViewById(R.id.btn_sheet_audio_speaker)
@@ -95,11 +98,18 @@ class ScreenViews(root: View) {
             if (width > 0 && waitingLayout.layoutParams.width != width) {
                 waitingLayout.layoutParams = waitingLayout.layoutParams.apply { this.width = width }
             }
-            val controlSize = minOf(root.resources.getDimensionPixelSize(R.dimen.call_control_size),
-                ((root.width - 80 * density) / 5).toInt()).coerceAtLeast(root.resources.getDimensionPixelSize(R.dimen.touch_target))
+            // Dock spans the phone's short side minus 16dp per side on every phone (8dp dock padding,
+            // 8dp gaps); buttons scale to fit, never below the touch target.
+            val metrics = root.resources.displayMetrics
+            val controlSize = ((minOf(metrics.widthPixels, metrics.heightPixels) - 80 * density) / 5).toInt()
+                .coerceAtLeast(root.resources.getDimensionPixelSize(R.dimen.touch_target))
             listOf(btnMute, btnCameraToggle, btnScreenShare, btnSwitchCamera, btnEndCall).forEach { control ->
                 if (control.layoutParams.width != controlSize) {
                     control.layoutParams = control.layoutParams.apply { this.width = controlSize; height = controlSize }
+                    // Icon keeps the S24 proportion (24dp icon in a 56dp circle) at every size.
+                    val iconPadding = controlSize * 16 / 56
+                    control.setPadding(iconPadding, iconPadding, iconPadding, iconPadding)
+                    control.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
                 }
             }
             if (inputSheetServerUrl.hasFocus()) {
