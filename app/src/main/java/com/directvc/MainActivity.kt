@@ -769,6 +769,7 @@ class MainActivity : AppCompatActivity() {
         com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
         refreshMediaPermissions()
         mediaAction { activeCallAttemptId?.let { mediaController.foreground(it, true) } }
+        if (currentUiState is UiState.InCall) sendEffectiveVideoState()
     }
 
     override fun onStop() {
