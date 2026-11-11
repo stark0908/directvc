@@ -79,7 +79,10 @@ class MainActivity : AppCompatActivity() {
     private fun finishIdentityReset() = graph.finishIdentityReset()
     private fun startCallFlow() = graph.startCallFlow()
     private fun toggleMic() = graph.toggleMic()
-    private fun toggleCamera() = graph.toggleCamera()
+    private fun toggleCamera() {
+        if (!mediaController.state.cameraOff && local.isLocalVideoExpanded) toggleVideoFocus()
+        graph.toggleCamera()
+    }
     private fun switchCamera() = graph.switchCamera()
     private fun stopScreenSharing() = graph.stopScreenSharing()
     private fun sendEffectiveVideoState() = graph.sendEffectiveVideoState()

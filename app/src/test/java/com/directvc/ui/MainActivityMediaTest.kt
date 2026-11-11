@@ -2,13 +2,19 @@ package com.directvc.ui
 
 import android.Manifest
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import com.directvc.MainActivity
+import com.directvc.R
 import com.directvc.app.DirectVcApplication
+import com.directvc.app.UiLocalState
 import com.directvc.call.*
 import com.directvc.crypto.AndroidKeystoreIdentitySigner
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.session.TestWebRtcEngine
+import com.directvc.ui.screens.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,6 +30,7 @@ import org.robolectric.annotation.RealObject
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import org.webrtc.DataChannel
+import org.webrtc.VideoSink
 
 /** Only the hardware keystore is substituted; lifecycle callbacks and media/status code are real. */
 @Implements(AndroidKeystoreIdentitySigner::class, isInAndroidSdk = false)
@@ -52,6 +59,54 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
+    @Test fun cameraOffAfterExpandingLocalVideoRestoresPeerToVisibleSurface() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        val graph = app.graph
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.mediaController.begin("call", true)
+        var localSink: VideoSink? = null
+        var peerSink: VideoSink? = null
+        graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
+            override val isCipherVerified = true
+            override fun attachLocalSink(sink: VideoSink) { localSink = sink }
+            override fun attachRemoteSink(sink: VideoSink) { peerSink = sink }
+            override fun detachSinks() { localSink = null; peerSink = null }
+        }
+        graph.mediaController.attachEngine("call", graph.webRtcEngine)
+        graph.mediaController.focus("call", true)
+        graph.setUiState(UiState.InCall())
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        activity.setTheme(R.style.Theme_DirectVC)
+        activity.setContentView(R.layout.activity_main)
+        fun field(name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+        fun invoke(name: String) = MainActivity::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(activity)
+        val views = ScreenViews(activity.findViewById(R.id.root_container))
+        val local = field("local").get(activity) as UiLocalState
+        val chrome = CallChromeRenderer(views, local, Handler(Looper.getMainLooper())) {}
+        field("views").set(activity, views)
+        field("chrome").set(activity, chrome)
+        field("screenRenderer").set(activity, ScreenRenderer(views, local, chrome) {})
+        field("stopObservingGraph").set(activity, {})
+        invoke("bindViews")
+        val render = MainActivity::class.java.getDeclaredMethod("setUiState", UiState::class.java).apply { isAccessible = true }
+        val detach = graph.screen.observe { render.invoke(activity, it) }
+        views.localVideoView.performClick()
+        assertTrue(local.isLocalVideoExpanded)
+        assertSame(views.remoteVideoView, localSink)
+        assertSame(views.localVideoView, peerSink)
+        views.btnCameraToggle.performClick()
+        assertTrue(graph.mediaController.state.cameraOff)
+        assertFalse("Camera off must restore remote focus", local.isLocalVideoExpanded)
+        assertSame(views.remoteVideoView, peerSink)
+        assertSame(views.localVideoView, localSink)
+        assertEquals(View.VISIBLE, views.remoteVideoView.visibility)
+        assertEquals(View.GONE, views.localVideoView.visibility)
+        detach()
+        chrome.detach()
+    }
+
     @Test fun screenLockThenResumePublishesUnpausedVideoToPeer() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
