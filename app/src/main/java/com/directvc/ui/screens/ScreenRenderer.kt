@@ -84,6 +84,7 @@ class ScreenRenderer(
         btnStateAction.setBackgroundResource(R.drawable.bg_primary_button)
         btnStateAction.setTextColor(ContextCompat.getColorStateList(rootContainer.context, R.color.button_on_color))
         tvWaitingSubtext.visibility = View.VISIBLE
+        callStatusContainer.visibility = if (inCall == null) View.GONE else View.VISIBLE
         listOf(peerAvatarContainer, ivStatusIcon, pbConnecting, pairingContainer,
             btnStartPairing, tvPairingCode, tvPairingInstructions, pairingActions,
             terminalApprovalCard, tvAwaitingApproval, btnStateAction, btnStartCall,

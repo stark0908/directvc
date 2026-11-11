@@ -18,6 +18,7 @@ class ScreenViews(root: View) {
     val llStatusIndicators: LinearLayout = root.findViewById(R.id.ll_status_indicators)
     val viewDotServer: View = root.findViewById(R.id.view_dot_server)
     val viewDotPeer: View = root.findViewById(R.id.view_dot_peer)
+    val callStatusContainer: LinearLayout = root.findViewById(R.id.call_status_container)
     val tvCallTimer: TextView = root.findViewById(R.id.tv_call_timer)
     val ivRemoteMuteIndicator: ImageView = root.findViewById(R.id.iv_remote_mute_indicator)
     val tvScreenShareIndicator: TextView = root.findViewById(R.id.tv_screen_share_indicator)
@@ -93,6 +94,13 @@ class ScreenViews(root: View) {
             val width = minOf((360 * density).toInt(), root.width - (48 * density).toInt()).coerceAtLeast(0)
             if (width > 0 && waitingLayout.layoutParams.width != width) {
                 waitingLayout.layoutParams = waitingLayout.layoutParams.apply { this.width = width }
+            }
+            val controlSize = minOf(root.resources.getDimensionPixelSize(R.dimen.call_control_size),
+                ((root.width - 80 * density) / 5).toInt()).coerceAtLeast(root.resources.getDimensionPixelSize(R.dimen.touch_target))
+            listOf(btnMute, btnCameraToggle, btnScreenShare, btnSwitchCamera, btnEndCall).forEach { control ->
+                if (control.layoutParams.width != controlSize) {
+                    control.layoutParams = control.layoutParams.apply { this.width = controlSize; height = controlSize }
+                }
             }
             if (inputSheetServerUrl.hasFocus()) {
                 inputSheetServerUrl.requestRectangleOnScreen(android.graphics.Rect(0, 0,

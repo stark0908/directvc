@@ -20,6 +20,12 @@ class CallChromeRenderer(
     internal fun bind(model: ScreenModel) { this.model = model }
 
     private val currentUiState get() = model.state
+    init {
+        views.callStatusContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (currentUiState is UiState.InCall) updateAnchoredPreviewPosition()
+        }
+    }
+
     private var controlsAutoHideRunnable: Runnable? = null
     private var previewPositionAnimator: ValueAnimator? = null
 
@@ -108,6 +114,15 @@ class CallChromeRenderer(
         } else {
             View.GONE
         }
+        views.callStatusContainer.visibility = if (state != null &&
+            (if (state.isInPictureInPicture) state.isReconnecting else metadataVisible || state.isReconnecting ||
+                state.mediaRestrictions.isNotEmpty() || state.isScreenSharing || state.isRemoteMicMuted)) View.VISIBLE else View.GONE
+        val density = views.rootContainer.resources.displayMetrics.density
+        val margins = views.callStatusContainer.layoutParams as FrameLayout.LayoutParams
+        margins.marginStart = ((if (state?.isInPictureInPicture == true) 8 else 64) * density).toInt()
+        margins.marginEnd = ((if (state?.isInPictureInPicture == true) 8 else 72) * density).toInt()
+        margins.topMargin = ((if (state?.isInPictureInPicture == true) 4 else 16) * density).toInt()
+        views.callStatusContainer.layoutParams = margins
         renderActiveCallEndButton()
         updateAnchoredPreviewPosition()
     }
@@ -211,7 +226,9 @@ class CallChromeRenderer(
 
     fun localPreviewTopY(): Int {
         val density = views.rootContainer.resources.displayMetrics.density
-        return ((if (areInCallOverlaysVisible()) 96 else 44) * density).toInt()
+        val baseline = ((if (areInCallOverlaysVisible()) 96 else 44) * density).toInt()
+        return if (views.callStatusContainer.visibility == View.VISIBLE)
+            maxOf(baseline, views.callStatusContainer.bottom + (12 * density).toInt()) else baseline
     }
 
     fun localPreviewBottomY(): Int {
@@ -307,8 +324,7 @@ class CallChromeRenderer(
             views.remoteVideoPausedOverlay.bringToFront()
         }
         views.llStatusIndicators.bringToFront()
-        views.tvCallTimer.bringToFront()
-        views.ivRemoteMuteIndicator.bringToFront()
+        views.callStatusContainer.bringToFront()
         views.controlsLayout.bringToFront()
         views.btnServerSettings.bringToFront()
     }
@@ -348,10 +364,27 @@ class CallChromeRenderer(
         }
 
         views.remoteVideoPausedOverlay.visibility = View.VISIBLE
+        val pip = state.isInPictureInPicture
+        val density = views.rootContainer.resources.displayMetrics.density
+        (views.tvPausedAvatarInitial.parent as View).layoutParams =
+            (views.tvPausedAvatarInitial.parent as View).layoutParams.apply {
+                width = ((if (pip) 64 else 104) * density).toInt(); height = width
+            }
+        views.tvRemotePausedTitle.setTextAppearance(if (pip) com.directvc.R.style.TextAppearance_DirectVC_Caption
+            else com.directvc.R.style.TextAppearance_DirectVC_Title)
+        views.tvRemotePausedTitle.setTextColor(views.rootContainer.context.getColor(com.directvc.R.color.on_color))
+        (views.tvRemotePausedTitle.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
+            topMargin = ((if (pip) 8 else 16) * density).toInt()
+            views.tvRemotePausedTitle.layoutParams = this
+        }
         views.tvRemotePausedTitle.text = message
         views.tvRemotePausedTitle.visibility = View.VISIBLE
         views.tvRemotePausedSubtext.visibility = View.GONE
         applyRemoteOverlayLayout(local.isLocalVideoExpanded)
+        if (pip) {
+            val padding = (8 * density).toInt()
+            views.remoteVideoPausedOverlay.setPadding(padding, padding, padding, padding)
+        }
     }
 
 }

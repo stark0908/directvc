@@ -96,7 +96,7 @@ class UiVerificationTest {
         val layout = File("src/main/res/layout/environment_call.xml").readText()
         val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText().replace("views.", "").replace("local.", "")
         assertTrue(layout.contains("@+id/iv_remote_mute_indicator"))
-        assertTrue(layout.contains("android:background=\"@color/text_primary\""))
+        assertTrue(layout.contains("android:background=\"@color/call_surface\""))
         assertFalse(layout.contains("Audio continuing • Phone locked or in pocket"))
         assertFalse(mainActivity.contains("Audio continuing. Peer turned their camera off."))
         assertTrue(mainActivity.contains("if (isLocalVideoExpanded) toggleVideoFocus()"))

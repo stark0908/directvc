@@ -13,9 +13,11 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
         views.btnEndCall.setOnClickListener { attemptId?.let { dispatch(UiAction.CancelCall(it)) } }
         views.waitingLayout.visibility = View.GONE
 
+        views.btnMute.isSelected = state.isMicMuted
+        views.btnCameraToggle.isSelected = state.isCameraOff
         if (state.isMicMuted) {
             views.btnMute.setImageResource(R.drawable.ic_mic_off)
-            views.btnMute.setBackgroundResource(R.drawable.bg_segmented_active)
+            views.btnMute.setBackgroundResource(R.drawable.bg_call_button)
             views.btnMute.setColorFilter(ContextCompat.getColor(views.rootContainer.context, R.color.on_color))
         } else {
             views.btnMute.setImageResource(R.drawable.ic_mic_on)
@@ -25,7 +27,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
 
         if (state.isCameraOff) {
             views.btnCameraToggle.setImageResource(R.drawable.ic_camera_off)
-            views.btnCameraToggle.setBackgroundResource(R.drawable.bg_segmented_active)
+            views.btnCameraToggle.setBackgroundResource(R.drawable.bg_call_button)
             views.btnCameraToggle.setColorFilter(ContextCompat.getColor(views.rootContainer.context, R.color.on_color))
         } else {
             views.btnCameraToggle.setImageResource(R.drawable.ic_camera_on)
@@ -35,7 +37,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
 
         if (state.isScreenSharing) {
             views.btnScreenShare.setImageResource(R.drawable.ic_screen_share)
-            views.btnScreenShare.setBackgroundResource(R.drawable.bg_success_button)
+            views.btnScreenShare.setBackgroundResource(R.drawable.bg_circle_button_green)
             views.btnScreenShare.setColorFilter(ContextCompat.getColor(views.rootContainer.context, R.color.on_color))
         } else {
             views.btnScreenShare.setImageResource(R.drawable.ic_screen_share)
@@ -50,7 +52,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
             views.controlsLayout.visibility = View.GONE
             chrome.renderActiveCallEndButton()
             views.localVideoView.visibility = View.GONE
-            views.tvReconnectingBanner.visibility = View.GONE
+            views.tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
             views.pbNetworkDrop.visibility = View.GONE
             views.tvCallTimer.visibility = View.GONE
             views.llStatusIndicators.visibility = View.GONE
@@ -58,6 +60,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
             views.remoteVideoView.visibility = View.VISIBLE
             chrome.renderRemoteVideoOverlay(state)
             chrome.renderInCallChromeVisibility()
+            if (state.isReconnecting) views.tvRemotePausedTitle.visibility = View.GONE
             return
         }
 

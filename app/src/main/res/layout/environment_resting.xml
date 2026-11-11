@@ -34,7 +34,7 @@
                         android:layout_gravity="center"
                         android:src="@drawable/ic_status_wait"
                         android:importantForAccessibility="no"
-                        app:tint="@color/text_secondary" />
+                        android:tint="@color/text_secondary" />
                 </FrameLayout>
                 <View
                     android:id="@+id/peer_presence_ring"
@@ -59,7 +59,7 @@
                 android:layout_height="48dp"
                 android:layout_marginBottom="@dimen/space_24"
                 android:contentDescription="@string/status_icon"
-                app:tint="@color/text_primary"
+                android:tint="@color/text_primary"
                 android:visibility="gone" />
             <TextView
                 android:id="@+id/tv_waiting_text"
@@ -150,7 +150,7 @@
                 android:contentDescription="@string/cancel_call"
                 android:elevation="12dp"
                 android:src="@drawable/ic_call_end"
-                app:tint="@color/on_color"
+                android:tint="@color/on_color"
                 android:visibility="gone"
                 style="@style/Widget.DirectVC.CallControl"
                 android:layout_marginTop="@dimen/space_32" />
@@ -170,7 +170,7 @@
                     android:background="@drawable/bg_end_call_button"
                     android:contentDescription="@string/decline_call"
                     android:src="@drawable/ic_call_end"
-                    app:tint="@color/on_color"
+                    android:tint="@color/on_color"
                     style="@style/Widget.DirectVC.CallControl" />
                 <ImageButton
                     android:id="@+id/btn_accept_call"
@@ -181,7 +181,7 @@
                     android:contentDescription="@string/accept_call"
                     android:rotation="135"
                     android:src="@drawable/ic_call_end"
-                    app:tint="@color/on_color"
+                    android:tint="@color/on_color"
                     style="@style/Widget.DirectVC.CallControl" />
             </LinearLayout>
         </LinearLayout>

@@ -261,4 +261,28 @@ class ScreenRendererTest {
         assertTrue(local.areInCallControlsVisible)
     }
 
+    @Test @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun callStatusesAndControlsFitTheSmallPhoneWithoutCoveringPreview() {
+        render(UiState.InCall(isReconnecting = true, isScreenSharing = true, isRemoteMicMuted = true,
+            mediaRestrictions = listOf("Mic paused – phone call", "Video paused – weak network")))
+        fun layout() {
+            views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY))
+            views.rootContainer.layout(0, 0, 360, 640)
+        }
+        layout()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+        layout()
+        val statuses = listOf(views.tvCallTimer, views.tvReconnectingBanner, views.tvMediaRestrictions,
+            views.tvScreenShareIndicator, views.ivRemoteMuteIndicator)
+        statuses.zipWithNext().forEach { (before, after) -> assertTrue(before.bottom <= after.top) }
+        assertTrue(views.localVideoView.top >= views.callStatusContainer.bottom)
+        val controls = listOf(views.btnMute, views.btnCameraToggle, views.btnScreenShare,
+            views.btnSwitchCamera, views.btnEndCall)
+        controls.forEach { assertTrue(it.width >= 48 && it.height >= 48) }
+        controls.zipWithNext().forEach { (before, after) -> assertTrue(before.right + 8 <= after.left) }
+        assertTrue(views.controlsLayout.left >= 0 && views.controlsLayout.right <= 360)
+        assertTrue(actions.isEmpty())
+    }
+
 }

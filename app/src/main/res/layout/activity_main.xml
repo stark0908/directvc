@@ -44,7 +44,7 @@
         android:elevation="8dp"
         android:padding="@dimen/space_8"
         android:src="@drawable/ic_settings"
-        app:tint="@color/text_primary"
+        android:tint="@color/text_primary"
         style="@style/Widget.DirectVC.CallControl" />
     <include
         layout="@layout/environment_resting" />
@@ -320,7 +320,7 @@
                                 android:layout_gravity="center"
                                 android:src="@drawable/ic_status_wait"
                                 android:importantForAccessibility="no"
-                                app:tint="@color/text_secondary" />
+                                android:tint="@color/text_secondary" />
                         </FrameLayout>
                         <LinearLayout
                             android:layout_width="0dp"
