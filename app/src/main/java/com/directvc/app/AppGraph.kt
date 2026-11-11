@@ -1063,6 +1063,11 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         dataChannelController.dataChannel = dc
     }
 
+    /** Another app took the camera (or it failed): show camera off and tell the other phone, as the camera button does. */
+    override fun onCameraLost() {
+        if (activeCallAttemptId != null && !isCameraOff) toggleCamera()
+    }
+
     override fun onP2PMediaConnected() {
         runOnUiThread {
             refreshMediaPermissions()

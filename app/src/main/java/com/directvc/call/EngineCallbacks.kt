@@ -23,6 +23,7 @@ class EngineCallbacks(
     override fun onCipherNegotiationRejected(reason: String) = scope.post(token) { events.onCipherNegotiationRejected(reason) }
     override fun onRemoteVideoTrack(track: VideoTrack) = scope.post(token) { events.onRemoteVideoTrack(track) }
     override fun onDataChannel(dc: DataChannel) = scope.post(token) { events.onDataChannel(dc) }
+    override fun onCameraLost() = scope.post(token) { events.onCameraLost() }
     override fun onVideoEncoderFatalError(status: VideoCodecStatus) = scope.post(token) { codecs.onVideoEncoderFatalError(status) }
     override fun onVideoDecoderFatalError(status: VideoCodecStatus) = scope.post(token) { codecs.onVideoDecoderFatalError(status) }
 }

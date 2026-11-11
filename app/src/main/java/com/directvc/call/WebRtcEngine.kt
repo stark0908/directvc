@@ -51,6 +51,8 @@ interface WebRtcEventListener {
     fun onCipherNegotiationRejected(reason: String)
     fun onRemoteVideoTrack(track: VideoTrack) {}
     fun onDataChannel(dc: DataChannel) {}
+    /** The camera was taken by another app or failed; capture has stopped. */
+    fun onCameraLost() {}
 }
 
 interface IWebRtcEngine {
@@ -439,7 +441,14 @@ class WebRtcEngine(
                     ?: deviceNames.firstOrNull()
 
                 if (frontCamera != null) {
-                    videoCapturer = enumerator.createCapturer(frontCamera, null)
+                    videoCapturer = enumerator.createCapturer(frontCamera, object : CameraVideoCapturer.CameraEventsHandler {
+                        override fun onCameraError(errorDescription: String?) = listener.onCameraLost()
+                        override fun onCameraDisconnected() = listener.onCameraLost()
+                        override fun onCameraFreezed(errorDescription: String?) {}
+                        override fun onCameraOpening(cameraName: String?) {}
+                        override fun onFirstFrameAvailable() {}
+                        override fun onCameraClosed() {}
+                    })
                     if (surfaceTextureHelper == null) {
                         surfaceTextureHelper = SurfaceTextureHelper.create("DirectVCCaptureThread", eglBase.eglBaseContext)
                     }
