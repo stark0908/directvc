@@ -5,9 +5,9 @@ import org.junit.Test
 
 class LocalMediaPolicyTest {
     @Test fun replacementEngineKeepsRetainedMuteAndCameraChoices() {
-        val policy = LocalMediaPolicy()
-        policy.isMicMuted = true
-        policy.isCameraOff = true
+        var policy = LocalMediaPolicy()
+        policy = policy.copy(isMicMuted = true)
+        policy = policy.copy(isCameraOff = true)
         repeat(2) {
             val engine = com.directvc.session.TestWebRtcEngine()
             policy.applyTo(engine)
@@ -17,27 +17,27 @@ class LocalMediaPolicyTest {
     }
 
     @Test fun bandwidthRecoveryKeepsOtherRestrictions() {
-        val policy = LocalMediaPolicy()
-        policy.bandwidthPaused = true
-        policy.isCameraOff = true
-        policy.bandwidthPaused = false
+        var policy = LocalMediaPolicy()
+        policy = policy.copy(bandwidthPaused = true)
+        policy = policy.copy(isCameraOff = true)
+        policy = policy.copy(bandwidthPaused = false)
         assertFalse(policy.cameraEnabled)
-        policy.isCameraOff = false
-        policy.hasAudioFocus = false
+        policy = policy.copy(isCameraOff = false)
+        policy = policy.copy(hasAudioFocus = false)
         assertFalse(policy.cameraEnabled)
         assertFalse(policy.screenEnabled)
-        policy.hasAudioFocus = true
-        policy.cameraForegroundAllowed = false
+        policy = policy.copy(hasAudioFocus = true)
+        policy = policy.copy(cameraForegroundAllowed = false)
         assertFalse(policy.cameraEnabled)
         assertTrue(policy.screenEnabled)
     }
 
     @Test fun focusGainDoesNotOverrideUserMuteOrBandwidthPause() {
-        val policy = LocalMediaPolicy()
-        policy.isMicMuted = true
-        policy.bandwidthPaused = true
-        policy.hasAudioFocus = false
-        policy.hasAudioFocus = true
+        var policy = LocalMediaPolicy()
+        policy = policy.copy(isMicMuted = true)
+        policy = policy.copy(bandwidthPaused = true)
+        policy = policy.copy(hasAudioFocus = false)
+        policy = policy.copy(hasAudioFocus = true)
         assertFalse(policy.audioEnabled)
         assertFalse(policy.cameraEnabled)
     }

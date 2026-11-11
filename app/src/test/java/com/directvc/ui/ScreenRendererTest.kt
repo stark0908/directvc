@@ -1,0 +1,264 @@
+package com.directvc.ui
+
+import android.app.Activity
+import android.app.Application
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import com.directvc.R
+import com.directvc.app.AppPresenter
+import com.directvc.app.UiLocalState
+import com.directvc.call.CallModel
+import com.directvc.call.CallPhase
+import com.directvc.ui.screens.CallChromeRenderer
+import com.directvc.ui.screens.ScreenRenderer
+import com.directvc.ui.screens.ScreenViews
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class ScreenRendererTest {
+    private val activity = Robolectric.buildActivity(Activity::class.java)
+    private lateinit var views: ScreenViews
+    private lateinit var chrome: CallChromeRenderer
+    private lateinit var renderer: ScreenRenderer
+    private val local = UiLocalState()
+    private val actions = mutableListOf<UiAction>()
+    private var model = ScreenModel(UiState.Pairing.EnterAddress)
+    private val presenter = AppPresenter()
+
+    @Before fun setUp() {
+        activity.create()
+        activity.get().setTheme(R.style.Theme_DirectVC)
+        activity.get().setContentView(R.layout.activity_main)
+        views = ScreenViews(activity.get().findViewById(R.id.root_container))
+        chrome = CallChromeRenderer(views, local, Handler(Looper.getMainLooper()), actions::add)
+        renderer = ScreenRenderer(views, local, chrome, actions::add)
+    }
+
+    @After fun tearDown() {
+        chrome.detach()
+        activity.destroy()
+    }
+
+    private fun render(state: UiState, id: String? = "call", phase: CallPhase = when (state) {
+        is UiState.OutgoingCall -> CallPhase.OUTGOING
+        is UiState.IncomingCall -> CallPhase.INCOMING
+        is UiState.Connecting -> CallPhase.SETUP
+        is UiState.InCall -> CallPhase.ACTIVE
+        is UiState.CallEnded -> CallPhase.ENDED
+        else -> CallPhase.IDLE
+    }) {
+        model = presenter.screen(state, CallModel(attemptId = id, phase = phase))
+        renderer.render(model)
+    }
+
+    private val states: List<UiState> get() = listOf(
+        UiState.PermissionRequired(listOf("camera")),
+        UiState.PermissionRequired(listOf("camera"), true),
+        UiState.Pairing.EnterAddress, UiState.Pairing.Connecting, UiState.Pairing.WaitingForPeer,
+        UiState.Pairing.ExchangingCodes, UiState.Pairing.Confirming, UiState.Pairing.WindowClosed,
+        UiState.Pairing.ServerUnreachable, UiState.Pairing.CompareCode("12345678", "pair"),
+        UiState.Pairing.AwaitingApproval("12345678"), UiState.Pairing.AwaitingApproval(""),
+        UiState.Pairing.Failed("Failed"), UiState.Pairing.SaveFailed, UiState.Pairing.DamagedRecord,
+        UiState.Pairing.ServerRejected, UiState.Pairing.InternalError,
+        UiState.ConnectingToServer(0, "wss://example.test"), UiState.ConnectingToServer(5, "wss://example.test"),
+        UiState.Standby(), UiState.Standby("Call Interrupted", "Try again", true, "Rejoin"),
+        UiState.OutgoingCall(attemptId = "call"), UiState.IncomingCall(attemptId = "call"),
+        UiState.Connecting(), UiState.InCall(),
+        UiState.InCall(isReconnecting = true, isMicMuted = true, isCameraOff = true,
+            isScreenSharing = true, isRemoteCameraOff = true, isRemoteMicMuted = true,
+            mediaRestrictions = listOf("Audio paused")),
+        UiState.InCall(isInPictureInPicture = true),
+        UiState.CallEnded(durationText = "01:23", attemptId = "call"), UiState.CallEnded(),
+        UiState.Error("Error", "Message", "Retry", UiAction.RetryIdentity)
+    )
+
+    /** Properties rendered on the real XML tree, including hidden controls and their clickability. */
+    private fun snapshot(): Map<Int, List<Any?>> {
+        fun descendants(view: View): List<View> = listOf(view) +
+            if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+        return descendants(views.rootContainer).filter { it.id != View.NO_ID }.associate { view ->
+            view.id to listOf(view.visibility, view.isEnabled, view.isClickable, view.alpha, view.translationY,
+                (view as? TextView)?.text?.toString(),
+                (view as? ImageView)?.drawable?.let { shadowOf(it).createdFromResId },
+                view.background?.let { shadowOf(it).createdFromResId })
+        }
+    }
+
+    @Test fun everyScreenTransitionMatchesAFreshRender() {
+        val clean = UiState.Error("Reset", "Reset", "Back", UiAction.ShowPairing)
+        val expected = states.associateWith { target -> render(clean); render(target); snapshot() }
+        for (source in states) for (target in states) {
+            render(source)
+            render(target)
+            val actual = snapshot()
+            for ((id, properties) in expected.getValue(target)) {
+                assertEquals("${source.javaClass.simpleName} → $target: ${activity.get().resources.getResourceEntryName(id)}",
+                    properties, actual[id])
+            }
+        }
+        assertTrue("Rendering must not dispatch workflow actions", actions.isEmpty())
+    }
+
+    @Test fun pairingControlsBindAttemptIdsAndAreClearedOnExit() {
+        render(UiState.Pairing.CompareCode("12345678", "old"))
+        assertEquals("1234  5678", views.tvPairingCode.text.toString())
+        views.btnMatchCode.performClick()
+        views.btnRejectCode.performClick()
+        assertEquals(listOf(UiAction.MatchCode("old"), UiAction.RejectCode("old")), actions)
+        render(UiState.Pairing.AwaitingApproval("12345678"))
+        assertEquals("directvc approve 12345678", views.tvApprovalCommand.text.toString())
+        render(UiState.Pairing.AwaitingApproval("12345678", checking = true))
+        assertEquals("Checking server approval…", views.tvAwaitingApproval.text.toString())
+        render(UiState.Standby())
+        assertEquals("", views.tvApprovalCommand.text.toString())
+        assertFalse(views.btnMatchCode.performClick())
+        assertFalse(views.btnRejectCode.performClick())
+        assertEquals(2, actions.size)
+    }
+
+    @Test fun invitationSetupAndActiveHangupUseTheRenderedAttempt() {
+        render(UiState.OutgoingCall(attemptId = "first"), "first")
+        assertEquals(View.VISIBLE, views.btnCancelOutgoingCall.visibility)
+        views.btnCancelOutgoingCall.performClick()
+        assertEquals(UiAction.CancelCall("first"), actions.last())
+        render(UiState.IncomingCall(attemptId = "second"), "second")
+        assertEquals(View.GONE, views.btnCancelOutgoingCall.visibility)
+        views.btnAcceptCall.performClick()
+        views.btnDeclineCall.performClick()
+        assertEquals(UiAction.AcceptCall("second"), actions[1])
+        assertEquals(UiAction.DeclineCall("second"), actions[2])
+        render(UiState.Connecting(), "second")
+        assertEquals(View.VISIBLE, views.btnCancelOutgoingCall.visibility)
+        views.btnCancelOutgoingCall.performClick()
+        assertEquals(UiAction.CancelCall("second"), actions.last())
+        render(UiState.Connecting("Ending call…"), "second", CallPhase.TERMINATING)
+        assertEquals(View.GONE, views.btnCancelOutgoingCall.visibility)
+        render(UiState.InCall(), "second")
+        assertEquals(View.GONE, views.btnCancelOutgoingCall.visibility)
+        views.btnEndCall.performClick()
+        assertEquals(UiAction.CancelCall("second"), actions.last())
+        render(UiState.Standby())
+        assertFalse(views.btnEndCall.performClick())
+    }
+
+    @Test fun endedAndErrorsDispatchDataActionsAndClearOldDuration() {
+        render(UiState.CallEnded(durationText = "03:45", attemptId = "ended"))
+        assertEquals("Duration: 03:45 • User", views.tvCallEndedDuration.text.toString())
+        views.btnStartCall.performClick()
+        views.btnStateAction.performClick()
+        assertEquals(listOf(UiAction.CallAgain("ended"), UiAction.ReturnToStandby("ended")), actions)
+        val retry = UiAction.RetryCleanup("ended")
+        render(UiState.Error("Cleanup Failed", "Release failed", "Retry cleanup", retry))
+        assertEquals(View.GONE, views.tvCallEndedDuration.visibility)
+        assertEquals("", views.tvCallEndedDuration.text.toString())
+        views.btnStateAction.performClick()
+        assertEquals(retry, actions.last())
+        render(UiState.Standby())
+        assertFalse(views.btnStateAction.performClick())
+    }
+
+    @Test fun mediaOverlaysRespectPriorityAndPipRestoresChrome() {
+        render(UiState.InCall(isRemoteOnHold = true, isRemoteCameraOff = true, isRemoteVideoPaused = true))
+        assertEquals("Call on Hold", views.tvRemotePausedTitle.text.toString())
+        render(UiState.InCall(isRemoteCameraOff = true, isRemoteVideoPaused = true))
+        assertEquals("Camera Off", views.tvRemotePausedTitle.text.toString())
+        render(UiState.InCall(isRemoteVideoPaused = true))
+        assertEquals("Peer's Video Paused", views.tvRemotePausedTitle.text.toString())
+        render(UiState.InCall(isInPictureInPicture = true, isScreenSharing = true,
+            isRemoteMicMuted = true, mediaRestrictions = listOf("Paused")))
+        listOf(views.controlsLayout, views.btnServerSettings, views.tvCallTimer, views.localVideoView,
+            views.ivRemoteMuteIndicator, views.tvMediaRestrictions, views.tvScreenShareIndicator).forEach {
+            assertEquals(View.GONE, it.visibility)
+        }
+        render(UiState.InCall())
+        assertEquals(View.VISIBLE, views.controlsLayout.visibility)
+        assertEquals(View.VISIBLE, views.tvCallTimer.visibility)
+        assertEquals(View.GONE, views.remoteVideoPausedOverlay.visibility)
+    }
+
+    @Test fun delayedAutoHideCannotHideANewerScreen() {
+        render(UiState.InCall())
+        chrome.scheduleControlsAutoHide()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        render(UiState.Pairing.EnterAddress)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(View.VISIBLE, views.btnServerSettings.visibility)
+        assertEquals(1f, views.btnServerSettings.alpha)
+        assertEquals(View.GONE, views.controlsLayout.visibility)
+        assertTrue(local.areInCallControlsVisible)
+    }
+
+    @Test fun permissionAndRecoveryButtonsUseTypedActions() {
+        render(UiState.PermissionRequired(emptyList()))
+        views.btnStateAction.performClick()
+        render(UiState.PermissionRequired(emptyList(), true))
+        views.btnStateAction.performClick()
+        render(UiState.Pairing.SaveFailed)
+        views.btnStateAction.performClick()
+        render(UiState.Pairing.DamagedRecord)
+        views.btnStateAction.performClick()
+        render(UiState.Pairing.ServerRejected)
+        views.btnStateAction.performClick()
+        assertEquals(listOf(UiAction.RequestPermissions(false), UiAction.RequestPermissions(true),
+            UiAction.RetryPairingSave, UiAction.ResetPairing, UiAction.Reconnect), actions)
+    }
+    @Test fun previewCanStashOnEitherEdgeAndRestoreInsideTheCallCanvas() {
+        render(UiState.InCall())
+        views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
+        views.rootContainer.layout(0, 0, 1080, 1920)
+        chrome.moveLocalPreview(-views.localVideoView.width * 4 / 5, chrome.localPreviewTopY())
+        chrome.snapLocalPreview()
+        assertEquals(-1, local.previewStashedSide)
+        chrome.restoreLocalPreview()
+        assertEquals(0, local.previewStashedSide)
+        val restored = views.localVideoView.layoutParams as android.widget.FrameLayout.LayoutParams
+        assertTrue(restored.leftMargin >= 0)
+        assertEquals(chrome.localPreviewTopY(), restored.topMargin)
+        chrome.moveLocalPreview(1080 - views.localVideoView.width / 5, chrome.localPreviewTopY())
+        chrome.snapLocalPreview()
+        assertEquals(1, local.previewStashedSide)
+        chrome.restoreLocalPreview()
+        val right = views.localVideoView.layoutParams as android.widget.FrameLayout.LayoutParams
+        assertTrue(right.leftMargin + views.localVideoView.width <= 1080)
+        assertTrue(local.previewTopAnchored)
+        assertFalse(local.previewBottomAnchored)
+    }
+
+    @Test fun previewClearanceFollowsControlsAndFocusDoesNotResizeSurfaces() {
+        render(UiState.InCall())
+        views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
+        views.rootContainer.layout(0, 0, 1080, 1920)
+        val visibleTop = chrome.localPreviewTopY()
+        val visibleBottom = chrome.localPreviewBottomY()
+        val remote = views.remoteVideoView.layoutParams
+        val preview = views.localVideoView.layoutParams
+        chrome.toggleVideoFocus()
+        assertTrue(local.isLocalVideoExpanded)
+        assertSame(remote, views.remoteVideoView.layoutParams)
+        assertSame(preview, views.localVideoView.layoutParams)
+        chrome.toggleInCallControls()
+        assertTrue(chrome.localPreviewTopY() < visibleTop)
+        assertTrue(chrome.localPreviewBottomY() > visibleBottom)
+        render(UiState.InCall(isInPictureInPicture = true))
+        assertFalse(local.isLocalVideoExpanded)
+        render(UiState.Standby())
+        assertTrue(local.areInCallControlsVisible)
+    }
+
+}

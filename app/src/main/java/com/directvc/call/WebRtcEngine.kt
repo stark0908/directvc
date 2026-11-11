@@ -303,8 +303,14 @@ class WebRtcEngine(
             }
 
             override fun onDataChannel(dc: DataChannel) {
-                dataChannel = dc
-                listener.onDataChannel(dc)
+                handler.post {
+                    if (isClosed) {
+                        dc.close()
+                    } else {
+                        dataChannel = dc
+                        listener.onDataChannel(dc)
+                    }
+                }
             }
 
             override fun onSignalingChange(state: PeerConnection.SignalingState) {}
@@ -549,7 +555,9 @@ class WebRtcEngine(
         targetHeight: Int,
         projectionCallback: MediaProjection.Callback
     ) {
+        check(!isClosed && isCipherVerified && videoSource != null && peerConnection != null) { "MEDIA_NOT_READY" }
         if (isScreenSharing) return
+        check(screenCleanup == null) { "CAPTURE_CLEANUP_PENDING" }
 
         var capturer: ScreenCapturerAndroid? = null
         try {
@@ -595,18 +603,13 @@ class WebRtcEngine(
                     sender.parameters = params
                 }
             }
-        } catch (t: Throwable) {
-            com.directvc.log.DeviceLog.logError("WebRtcEngineScreenShare", t.javaClass.simpleName)
-            try { capturer?.stopCapture() } catch (_: Throwable) {}
-            try { capturer?.dispose() } catch (_: Throwable) {}
-            screenCapturer = null
-            screenTextureHelper?.dispose()
-            screenTextureHelper = null
+        } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("WebRtcEngineScreenShare", e.javaClass.simpleName)
+            screenCapturer = capturer
             isScreenSharing = false
-            if (isVideoDesired && isCipherVerified && !isClosed) {
-                startCameraCapture()
-            }
-            throw t
+            releaseScreenCapture()
+            if (isVideoDesired && isCipherVerified && !isClosed) startCameraCapture()
+            throw e
         }
     }
 
@@ -623,15 +626,27 @@ class WebRtcEngine(
         localVideoTrack?.setEnabled(active)
     }
 
-    override fun stopScreenShare() {
-        if (!isScreenSharing) return
-        isScreenSharing = false
+    private var screenCleanup: CallCleanup? = null
+    private var closeCleanup: CallCleanup? = null
 
-        try { screenCapturer?.stopCapture() } catch (_: Throwable) {}
-        try { screenCapturer?.dispose() } catch (_: Throwable) {}
-        screenCapturer = null
-        screenTextureHelper?.dispose()
-        screenTextureHelper = null
+    private fun releaseScreenCapture() {
+        if (screenCleanup == null) {
+            val capturer = screenCapturer
+            val helper = screenTextureHelper
+            val release = CaptureRelease({ capturer?.stopCapture() }, { capturer?.dispose() })
+            screenCleanup = CallCleanup("screen", listOf(
+                { release.run(); screenCapturer = null },
+                { helper?.dispose(); screenTextureHelper = null }
+            ))
+        }
+        screenCleanup?.run()
+        screenCleanup = null
+    }
+
+    override fun stopScreenShare() {
+        if (!isScreenSharing && screenCleanup == null) return
+        isScreenSharing = false
+        releaseScreenCapture()
 
         // Restore camera capture only if video is desired and cipher is verified
         val videoActive = !isClosed && isCipherVerified && isVideoDesired
@@ -820,56 +835,31 @@ class WebRtcEngine(
     }
 
     override fun close() {
-        if (isClosed) return
-        isClosed = true
-        handler.post { remoteCandidates.clear() }
-        try { detachSinks() } catch (_: Throwable) {}
-        remoteVideoTrack = null
-        dataChannel?.unregisterObserver()
-        dataChannel?.close()
-        dataChannel = null
-
-        try { screenCapturer?.stopCapture() } catch (t: Throwable) {
-            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
+        if (isClosed && closeCleanup == null) return
+        if (closeCleanup == null) {
+            isClosed = true
+            isScreenSharing = false
+            handler.post { remoteCandidates.clear() }
+            val channel = dataChannel
+            val camera = videoCapturer
+            val cameraRelease = CaptureRelease({ camera?.stopCapture() }, { camera?.dispose() })
+            closeCleanup = CallCleanup("engine", listOf(
+                { detachSinks(); remoteVideoTrack = null },
+                { channel?.unregisterObserver() },
+                { channel?.close(); dataChannel = null },
+                { releaseScreenCapture() },
+                { cameraRelease.run(); videoCapturer = null },
+                { surfaceTextureHelper?.dispose(); surfaceTextureHelper = null },
+                { localAudioTrack?.dispose(); localAudioTrack = null },
+                { audioSource?.dispose(); audioSource = null },
+                { localVideoTrack?.dispose(); localVideoTrack = null },
+                { videoSource?.dispose(); videoSource = null },
+                { peerConnection?.dispose(); peerConnection = null },
+                { audioDeviceModule?.release(); audioDeviceModule = null },
+                { factory?.dispose(); factory = null }
+            ))
         }
-        try { screenCapturer?.dispose() } catch (t: Throwable) {
-            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
-        }
-        screenCapturer = null
-        screenTextureHelper?.dispose()
-        screenTextureHelper = null
-
-        try { videoCapturer?.stopCapture() } catch (t: Throwable) {
-            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
-        }
-        try { videoCapturer?.dispose() } catch (t: Throwable) {
-            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
-        }
-        videoCapturer = null
-
-        try {
-            surfaceTextureHelper?.dispose()
-        } catch (t: Throwable) {
-            com.directvc.log.DeviceLog.logError("WebRtcEngine", t.javaClass.simpleName)
-        }
-        surfaceTextureHelper = null
-
-        localAudioTrack?.dispose()
-        audioSource?.dispose()
-
-        localVideoTrack?.dispose()
-        videoSource?.dispose()
-
-        peerConnection?.dispose()
-        peerConnection = null
-
-        try {
-            audioDeviceModule?.setMicrophoneMute(false)
-            audioDeviceModule?.release()
-            audioDeviceModule = null
-        } catch (_: Throwable) {}
-
-        factory?.dispose()
-        factory = null
+        closeCleanup?.run()
+        closeCleanup = null
     }
 }

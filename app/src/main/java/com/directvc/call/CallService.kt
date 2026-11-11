@@ -30,15 +30,16 @@ class CallService : Service() {
         const val ACTION_UPDATE_SHARING = "com.directvc.action.UPDATE_SHARING"
         const val EXTRA_SHARING_ACTIVE = "extra_sharing_active"
 
-        var activeEngine: IWebRtcEngine? = null
-        var activeSessionRouter: Any? = null
-        var activeSignalingClient: Any? = null
-        var activeEglBase: org.webrtc.EglBase? = null
-        var onSharingUpdatedListener: ((Boolean) -> Unit)? = null
+        const val EXTRA_CALL_ID = "sharing_call_id"
+        const val EXTRA_REQUEST_ID = "sharing_request_id"
     }
 
+    private val graph get() = (application as com.directvc.app.DirectVcApplication).graph
+    private val sharingRequests get() = graph.sharingRequests
+    private val callScope = ForegroundCallScope()
     private val binder = CallServiceBinder()
     private var isScreenSharingActive = false
+    private var activeShareRequest: ShareRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -56,21 +57,68 @@ class CallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_CALL -> {
-                acquireLocks()
-                startForegroundWithPermissions()
+                val id = intent.getStringExtra(EXTRA_CALL_ID)
+                if (!callScope.start(id, graph.callController.state)) {
+                    if (callScope.attemptId == null) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                try {
+                    acquireLocks()
+                    if (!startForegroundWithPermissions()) throw IllegalStateException("FOREGROUND_UNAVAILABLE")
+                } catch (e: Exception) {
+                    com.directvc.log.DeviceLog.logError("CallForeground", e.javaClass.simpleName)
+                    id?.let { graph.callController.dispatch(CallEvent.Failed(it)) }
+                    releaseLocks()
+                    stopSelf(startId)
+                }
             }
             ACTION_STOP_CALL -> {
+                if (!callScope.stop(intent.getStringExtra(EXTRA_CALL_ID))) {
+                    if (callScope.attemptId == null) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                activeShareRequest?.let(sharingRequests::cancel)
+                activeShareRequest = null
+                isScreenSharingActive = false
                 releaseLocks()
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopSelf(startId)
             }
             ACTION_UPDATE_SHARING -> {
-                isScreenSharingActive = intent.getBooleanExtra(EXTRA_SHARING_ACTIVE, false)
-                startForegroundWithPermissions()
-                onSharingUpdatedListener?.invoke(isScreenSharingActive)
+                val callId = intent.getStringExtra(EXTRA_CALL_ID) ?: return START_NOT_STICKY
+                val requestId = intent.getStringExtra(EXTRA_REQUEST_ID) ?: return START_NOT_STICKY
+                val request = ShareRequest(callId, requestId)
+                if (intent.getBooleanExtra(EXTRA_SHARING_ACTIVE, false)) {
+                    if (!sharingRequests.current(request) || activeShareRequest == request) {
+                        if (callScope.attemptId == null) stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
+                    activeShareRequest = request
+                    isScreenSharingActive = true
+                    val success = try { startForegroundWithPermissions() } catch (e: Exception) {
+                        com.directvc.log.DeviceLog.logError("ShareForeground", e.javaClass.simpleName)
+                        false
+                    }
+                    if (!success) {
+                        activeShareRequest = null
+                        isScreenSharingActive = false
+                        restoreCallForeground()
+                    }
+                    sharingRequests.complete(request, success)
+                } else if (activeShareRequest == request) {
+                    activeShareRequest = null
+                    isScreenSharingActive = false
+                    restoreCallForeground()
+                }
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun restoreCallForeground() {
+        try { startForegroundWithPermissions() } catch (e: Exception) {
+            com.directvc.log.DeviceLog.logError("ShareForeground", e.javaClass.simpleName)
+        }
     }
 
     private fun acquireLocks() {
@@ -111,14 +159,13 @@ class CallService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        graph.onCallServiceStopped(callScope.attemptId)
         releaseLocks()
-        activeEngine = null
-        activeSessionRouter = null
-        activeSignalingClient = null
-        activeEglBase = null
+        activeShareRequest?.let(sharingRequests::cancel)
+        activeShareRequest = null
     }
 
-    private fun startForegroundWithPermissions() {
+    private fun startForegroundWithPermissions(): Boolean {
         val notification = buildCallNotification(isScreenSharingActive)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -157,13 +204,14 @@ class CallService : Service() {
                 } catch (_: Throwable) {}
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
-                return
+                return false
             }
 
             startForeground(NOTIFICATION_ID, notification, serviceType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        return true
     }
 
     private fun buildCallNotification(isScreenSharing: Boolean): Notification {

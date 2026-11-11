@@ -23,11 +23,11 @@ class RecoveryCoordinator(
     val pendingRecoveryPayloads = ArrayDeque<JSONObject>()
     private var stopped = false
 
-    fun stop() {
+    fun stop(keepConnection: Boolean = false) {
         stopped = true
         sessionRouter.reset()
         pendingRecoveryPayloads.clear()
-        disconnectDaemon()
+        if (!keepConnection) disconnectDaemon()
         closeEngine()
     }
 

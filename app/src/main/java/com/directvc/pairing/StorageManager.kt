@@ -5,6 +5,12 @@ import android.content.SharedPreferences
 import com.directvc.crypto.CryptoUtils
 
 interface AppStorage {
+    val pairingWriteSession: PairingWriteSession
+    fun getPairingRecord(): PairingRecord = PairingRecord(
+        getPinnedPeerKey(), isPairingLocked(), isServerApproved(), getPendingApprovalCode()
+    )
+    fun writePairingRecord(record: PairingRecord): Boolean
+    fun clearPairingRecord(): Boolean
     fun getPinnedPeerKey(): ByteArray?
     fun setPinnedPeerKey(key: ByteArray)
     fun isPairingLocked(): Boolean
@@ -20,15 +26,19 @@ interface AppStorage {
     fun getCallAttemptId(): String?
     fun setCallAttemptId(callId: String?)
     fun clearPinnedPeer()
-    fun clearAll()
+    fun clearAll(): Boolean
 }
 
-class SharedPreferencesAppStorage(context: Context) : AppStorage {
-
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class SharedPreferencesAppStorage internal constructor(
+    private val prefs: SharedPreferences,
+    override val pairingWriteSession: PairingWriteSession
+) : AppStorage {
+    constructor(context: Context) : this(
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), processPairingWrites
+    )
 
     companion object {
+        private val processPairingWrites = PairingWriteSession()
         private const val PREFS_NAME = "directvc_secure_prefs"
         private const val KEY_PINNED_PEER = "pinned_peer_key"
         private const val KEY_PAIRING_LOCKED = "pairing_locked"
@@ -39,6 +49,31 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
         private const val KEY_CALL_ATTEMPT_ID = "call_attempt_id"
         private const val DEFAULT_SERVER_URL = ""
     }
+
+    override fun getPairingRecord(): PairingRecord = try {
+        PairingRecord(
+            prefs.getString(KEY_PINNED_PEER, null)?.let { CryptoUtils.fromBase64Url(it) },
+            isPairingLocked(), isServerApproved(), getPendingApprovalCode()
+        )
+    } catch (e: Exception) {
+        com.directvc.log.DeviceLog.logError("PairingStorage", e.javaClass.simpleName)
+        PairingRecord(null, false, false, null, readable = false)
+    }
+
+    override fun writePairingRecord(record: PairingRecord): Boolean = prefs.edit()
+        .putString(KEY_PINNED_PEER, record.pinnedPeerKey?.let { CryptoUtils.toBase64Url(it) })
+        .putBoolean(KEY_PAIRING_LOCKED, record.locked)
+        .putBoolean(KEY_SERVER_APPROVED, record.approved)
+        .putString(KEY_PENDING_APPROVAL_CODE, record.pendingCode)
+        .commit()
+
+    override fun clearPairingRecord(): Boolean = prefs.edit()
+        .remove(KEY_PINNED_PEER)
+        .putBoolean(KEY_PAIRING_LOCKED, false)
+        .putBoolean(KEY_SERVER_APPROVED, false)
+        .remove(KEY_PENDING_APPROVAL_CODE)
+        .remove(KEY_CALL_ATTEMPT_ID)
+        .commit()
 
     override fun getPinnedPeerKey(): ByteArray? {
         val b64 = prefs.getString(KEY_PINNED_PEER, null) ?: return null
@@ -118,9 +153,7 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
             .apply()
     }
 
-    override fun clearAll() {
-        prefs.edit().clear().apply()
-    }
+    override fun clearAll(): Boolean = prefs.edit().clear().commit()
 }
 
 /**
@@ -129,12 +162,26 @@ class SharedPreferencesAppStorage(context: Context) : AppStorage {
 class InMemoryAppStorage(
     private var serverUrl: String = ""
 ) : AppStorage {
+    override val pairingWriteSession = PairingWriteSession()
     private var pinnedKey: ByteArray? = null
     private var locked: Boolean = false
     private var approved: Boolean = false
     private var pendingCode: String? = null
     private var hdVideoEnabled: Boolean = false
     private var callAttemptId: String? = null
+
+    override fun writePairingRecord(record: PairingRecord): Boolean {
+        pinnedKey = record.pinnedPeerKey?.copyOf()
+        locked = record.locked
+        approved = record.approved
+        pendingCode = record.pendingCode
+        return true
+    }
+
+    override fun clearPairingRecord(): Boolean {
+        clearPinnedPeer()
+        return true
+    }
 
     override fun getPinnedPeerKey(): ByteArray? = pinnedKey
     override fun setPinnedPeerKey(key: ByteArray) { pinnedKey = key }
@@ -157,7 +204,7 @@ class InMemoryAppStorage(
         pendingCode = null
         callAttemptId = null
     }
-    override fun clearAll() {
+    override fun clearAll(): Boolean {
         pinnedKey = null
         locked = false
         approved = false
@@ -165,5 +212,6 @@ class InMemoryAppStorage(
         serverUrl = ""
         hdVideoEnabled = false
         callAttemptId = null
+        return true
     }
 }

@@ -24,7 +24,8 @@ interface CallStateListener {
 class CallStateMachine(
     var listener: CallStateListener? = null,
     private val handler: Handler? = null,
-    private val scheduler: com.directvc.session.SessionScheduler? = null
+    private val scheduler: com.directvc.session.SessionScheduler? = null,
+    private val ownsTimeouts: Boolean = true
 ) {
 
     companion object {
@@ -55,6 +56,8 @@ class CallStateMachine(
     }
 
     private fun scheduleTimeoutForState(state: CallState) {
+        // Migrated production calls use CallController's attempt-scoped deadlines.
+        if (!ownsTimeouts) return
         val (timeoutMs, timeoutTargetState) = when (state) {
             // Section 6.1 & Phase 15.4: Eliminate 10-minute timeout to allow infinite calm waiting
             CallState.WAITING_FOR_SERVER -> Pair(0L, null)

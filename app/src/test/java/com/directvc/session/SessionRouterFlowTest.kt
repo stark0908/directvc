@@ -607,6 +607,19 @@ class SessionRouterFlowTest {
     }
 
     @Test
+    fun testRejoinStopsOldRecoveryWithoutDroppingSharedSignalingConnection() {
+        val scheduler = TestSessionScheduler()
+        val (a, b, bus) = setupTestPair(scheduler)
+        onPeersPresent(a, b, bus)
+        val engine = a.currentEngine!!
+        a.recoveryCoordinator.stop(keepConnection = true)
+        assertTrue(a.daemonAuthenticated)
+        assertTrue(engine.isClosed)
+        assertEquals(RouterState.IDLE, a.router.state)
+        assertTrue(a.recoveryCoordinator.pendingRecoveryPayloads.isEmpty())
+    }
+
+    @Test
     fun testOfferCallbackAfterResetIsIgnored() {
         val scheduler = TestSessionScheduler()
         val (a, b, _) = setupTestPair(scheduler)

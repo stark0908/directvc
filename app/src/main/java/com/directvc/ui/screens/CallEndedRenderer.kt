@@ -1,0 +1,41 @@
+package com.directvc.ui.screens
+
+import android.view.View
+import com.directvc.R
+import com.directvc.ui.*
+
+internal class CallEndedRenderer(private val views: ScreenViews, private val dispatch: (UiAction) -> Unit) {
+    fun render(model: ScreenModel) {
+        val state = model.state as UiState.CallEnded
+        views.waitingLayout.visibility = View.VISIBLE
+        views.btnServerSettings.visibility = View.VISIBLE
+        views.pairingContainer.visibility = View.GONE
+        views.terminalApprovalCard.visibility = View.GONE
+        views.pbConnecting.visibility = View.GONE
+        views.btnStartCall.visibility = View.GONE
+        views.incomingCallActions.visibility = View.GONE
+        views.btnCancelOutgoingCall.visibility = View.GONE
+        views.ivStatusIcon.visibility = View.GONE
+
+        views.peerAvatarContainer.visibility = View.VISIBLE
+        views.peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_red)
+        views.tvPeerAvatarInitial.text = "U"
+
+        views.tvWaitingText.text = state.title
+        views.tvWaitingSubtext.text = state.substatus
+
+        if (state.durationText != null) {
+            views.tvCallEndedDuration.visibility = View.VISIBLE
+            views.tvCallEndedDuration.text = "Duration: ${state.durationText} • User"
+        } else {
+            views.tvCallEndedDuration.visibility = View.GONE
+        }
+
+        views.btnStateAction.visibility = View.VISIBLE
+        views.btnStateAction.text = "Done"
+        views.btnStateAction.setOnClickListener { dispatch(UiAction.ReturnToStandby(state.attemptId)) }
+        views.btnStartCall.visibility = View.VISIBLE
+        views.btnStartCall.text = "Call Again"
+        views.btnStartCall.setOnClickListener { dispatch(UiAction.CallAgain(state.attemptId)) }
+    }
+}

@@ -20,6 +20,20 @@ This design does not require Compose, Hilt, coroutines, a new dependency, a new 
 
 Checked by reading the code on 2026-11-10. Line links can drift as the code changes.
 
+Cleanup update (2026-11-11): E1's cancellation path is implemented, including Back and fresh retry. Controller/signaling sequence tests pass; activity wiring and two-phone behavior remain unverified on devices. See [cleanup progress](cleanup_progress.md). Findings below retain the original inspection baseline.
+
+E3 cleanup (2026-11-11): completion and approval now use checked atomic record writes; failed writes retain a process-only retry candidate and block approval/calling, and pairing replacement uses checked clears. Durable records are classified without auto-clearing damage; server rejection retains pairing; approved-device recovery requires a current screen-lock confirmation. Reset commits must succeed before key deletion, with fenced retries on failure. Persistence/recovery tests and the full Android unit suite pass; no device durability or credential-dialog claim is made.
+
+M2/M3 checkpoints (2026-11-11): pairing exchange decisions now use a pure reducer and attempt-scoped controller with D15 cleanup/failure behavior. Connection facts use a generation-scoped controller; standby outcomes use independent presenter memory and render their real titles (E2). Controllers are constructed in the activity temporarily; process/service ownership moves in M7. M4 invitations and M5 call lifecycle are implemented at unit/integration checkpoints (see the update below). Media, process lifetime, render splitting and visual design remain pending. Current evidence is in [cleanup progress](cleanup_progress.md).
+
+M4/M5 checkpoints (2026-11-11): `CallController` now owns invitation policy, setup/recovery deadlines, termination acknowledgement and monotonic call duration. `CallCallbackScope`/`EngineCallbacks` fence asynchronous session, engine and SDP results; data-channel observers also carry channel identity. `CallCleanup` captures releases and retries only failures. Rejoin preserves shared signaling, local choices and duration; reconstructed in-call screens use retained peer facts. Ended screens retain reason/duration and offer Call Again/Done. E4 is wrapped in production (legacy machine timers disabled); E5–E7/E9/E11 are covered by the new unit sequences. Activity/service retention and capture consent remain M6/M7; no device verification is claimed.
+
+M6 checkpoint (2026-11-11): E10 is addressed by attempt/request-scoped consent, service acknowledgements and projection callbacks. Media restrictions, route facts, per-call reset and release retries have unit coverage. At the M6 checkpoint, controller/service references were still activity-bound; M7 below supersedes that limitation. No device verification is claimed.
+
+M7 checkpoint (2026-11-11): `DirectVcApplication` lazily owns `AppGraph`. Pairing, connection and standby presentation survive recreation; `CallOwnerStore` creates call/media owners per call chain and retains ended presentation until dismissal/replacement. Engine/session/signaling/data-channel/focus/thermal/capture/statistics callbacks target application-context coordination, addressing E8. The service companion contains constants only. Activity observers and identity-guarded video/foreground leases attach on start and detach on stop/destroy; configuration replacement keeps workflows alive. Native view sinks detach without closing the engine, and no persisted call hint is promoted into live state. Fakes cover attachment/owner sequences; the entire milestone still needs device checks.
+
+M8 checkpoint (2026-11-11): screen rendering is split into `ui/screens/*Renderer`, with shared explicit resets and activity-owned `UiLocalState`/`ScreenViews`. `AppPresenter` maps current screen/call facts into a data-only `ScreenModel`; pairing/error/recovery actions are typed, including attempt-scoped cleanup retry. `UiState` contains no action lambdas. MainActivity is 894 lines. Nine test-only Robolectric tests cover 900 ordered transitions across 30 screen variants plus actions, PiP, overlays, delayed callbacks and preview behavior. Full suite: 260 tests; lint: 0 errors / 147 warnings. M9 visual design and actual device checks remain open.
+
 The second column is a **code fact** that was confirmed by reading the source. The third column is the **likely impact**, reasoned from the code but **not reproduced** on a running app. Fixes must be proven with tests of the code fact; do not claim a user-visible bug is fixed when it was never reproduced.
 
 ### Findings
@@ -84,7 +98,7 @@ The invitation timeout (E11), media-connected callback (E9) and screen-share lis
 
 ### Root cause being addressed
 
-`MainActivity.kt` is about 3,500 lines with roughly 130 mutable fields. It implements `CallStateListener`, `SignalingListener`, `WebRtcEventListener`, `CodecErrorHandler`, `DataChannelListener`, `MediaWatchdogListener`, `AudioFocusListener` and `ThermalListener`, and also renders, runs timers and makes protocol decisions. Every callback writes into that shared field set, which is the common source of stale callbacks, half-reset views and lost flags. Additional contributors:
+**Original inspection baseline (superseded by M2–M8 above):** `MainActivity.kt` was about 3,500 lines with roughly 130 mutable fields. It implements `CallStateListener`, `SignalingListener`, `WebRtcEventListener`, `CodecErrorHandler`, `DataChannelListener`, `MediaWatchdogListener`, `AudioFocusListener` and `ThermalListener`, and also renders, runs timers and makes protocol decisions. Every callback writes into that shared field set, which is the common source of stale callbacks, half-reset views and lost flags. Additional contributors:
 
 - `UiState` carries lambdas (`onStartCall`, `onAccept`, `onDecline`, `onCancel`, `onRejoin`). A button bound to an old screen can act on a newer attempt.
 - `CallStateMachine` is an enum plus an unrestricted `transitionTo`; the real call state (attempt ID, invitation timer, flags) lives in activity fields.
@@ -100,7 +114,7 @@ The invitation timeout (E11), media-connected callback (E9) and screen-share lis
 | `ConnectionController` | Plain Kotlin, main thread | Wraps `SignalingClient`: generation, auth status, presence. |
 | `EffectExecutor`s | Per controller | Perform effects (send, timer, engine, storage, Android request) and post tagged results back as events. |
 | `AppPresenter` | Plain Kotlin | Combines controller states and UI-only state into one `ScreenModel`. |
-| `AppGraph` (name open) | Process-wide holder | Holds the pairing and connection controllers for the life of the process, and the call and media controllers while a call exists. Created lazily from the application context. |
+| `AppGraph` | Process-wide holder | Holds the pairing and connection controllers for the life of the process, and the call and media controllers while a call exists. Created lazily from the application context. |
 | `CallService` | Android service | Keeps the process in the foreground during a call (notification, foreground-service types). Does not own decision logic; no mutable companion globals. |
 | `MainActivity` | Android activity | Binds views, lifecycle, permissions, PiP; attaches to the controllers in `AppGraph` as an observer; forwards taps as actions; renders `ScreenModel`. Target size roughly 800–1,000 lines. |
 | `ui/screens/*Renderer` | Plain classes | One renderer per screen; each sets every view it owns on every render. |
@@ -113,7 +127,7 @@ The invitation timeout (E11), media-connected callback (E9) and screen-share lis
 | Connection / standby | While the process lives; disconnects in background per [D3]. | `AppGraph` |
 | Call (invitation → end) and media | One call attempt chain, from invitation to ended. Created at call start, released at end. | `AppGraph`, with `CallService` keeping the process foreground during the call. |
 
-The activity attaches as an observer on start and detaches on destroy; engine and data-channel callbacks go to controllers, never to an activity instance. The exact holder (an `object`, or an `Application` subclass, which needs a manifest change) is chosen in the M7 plan; earlier milestones may construct controllers in the activity temporarily, as long as nothing else depends on that.
+Implemented in M7 with `DirectVcApplication` (manifest registered) and lazy `AppGraph`. Activity observers/video sinks attach on start and detach on stop/destroy. Configuration replacement preserves pairing/signaling; real backgrounding cancels foreground-only pairing and disconnects standby. Call/media owners survive recovery/rejoin and ended presentation, then release observers/deadlines before a new chain. Engine and platform listeners retain application-context owners; the service retains notification state only. Screen-share consent tickets and service requests live in the graph. The shared EGL context serves live engines and recreated renderers; it is not activity-owned. Process death starts without live owners and keeps the persisted ID as an interrupted-call hint.
 
 ### Reducer and effect pattern
 
@@ -179,7 +193,9 @@ Main-thread only. The activity keeps the returned unsubscribe functions and call
 
 - `render(model)` dispatches to a single screen renderer. Each renderer sets visibility, text and enabled state for every view in its group, so nothing carries over from the previous screen.
 - Presentation-only state (controls visibility, video focus, preview position, open sheet, diagnostics) moves into a small `UiLocalState` data class owned by the activity, not loose fields.
-- Rendering never calls controllers or starts effects.
+- Rendering never calls controllers or starts workflow effects. Activity bindings own lifecycle/native sink attachment; preview/chrome timers and animations end with the views.
+
+Implemented in M8: shared view defaults plus a renderer for each screen; data-only actions/model; presentation state in `UiLocalState`. The actual layout is exercised by Robolectric transition/action tests. Pixel appearance, native surfaces and Android windows remain device acceptance criteria.
 
 ### Durable pairing record
 
@@ -242,7 +258,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 2. Pairing and approval
 
-**Current:** Pairing protocol state, pairing-room admission, activity UI, stored pairing facts, and server approval are distributed across existing components. Pairing completion is followed by call-mode authentication to confirm server approval. Reject and Back do not abort the pairing manager (E1), and completion is saved through four separate writes (E3).
+**Current:** Pairing protocol state, pairing-room admission, activity UI, stored pairing facts, and server approval are distributed across existing components. Pairing completion is followed by call-mode authentication to confirm server approval. Reject and Back now abort ephemeral pairing state and disconnect (E1 cleanup, 2026-11-11). Completion and approval each save the four-field record through one checked commit, with failed-write fencing and retry. Record classification, damaged-record recovery and approved-device screen-lock recovery are implemented incrementally (E3 cleanup, 2026-11-11); the full controller/reducer migration remains pending.
 
 **Proposed owner:** Pairing owner coordinates the local attempt and delegates cryptographic checks to the existing pairing manager. Signaling supplies connection and authentication events; storage supplies durable facts.
 
@@ -271,7 +287,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 3. Signaling and standby
 
-**Current:** The signaling client retries with backoff and has generation guards. Scheduled waiting for server and peer is indefinite. The activity disconnects signaling on pause in waiting-for-server and waiting-for-peer states and reconnects on resume. The standby renderer overrides supplied titles (E2).
+**Current (M3/M5):** `ConnectionController` owns generation-scoped connection facts and existing backoff. Waiting is indefinite. Foreground standby/ended screens can keep the shared signaling connection; pause disconnects and resume reconnects. `AppPresenter` retains supplied standby outcome titles independently of presence. Process retention remains M7.
 
 **Proposed owner:** Signaling owner owns connection and presence; the presenter combines them with pairing and call state.
 
@@ -293,7 +309,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 4. Invitations
 
-**Current:** Invitations use signed messages and attempt identifiers. There is a 45-second invitation timer and deterministic handling for simultaneous outgoing calls. A different incoming invitation replaces a pending one and restarts its timer. An invitation during a connected or reconnecting call is passed straight to `acceptIncomingCall` without first ending the old attempt cleanly. Handlers decide partly from the current screen (E6), and the timeout runnable carries no invitation ID (E11).
+**Current (M4/M5):** `InvitationProtocol` verifies existing signatures, freshness and replay rules. `CallController` owns invitations and tagged 45-second timers, resolves glare, replaces only newer ringing invitations and cleans the old attempt before rejoin. Typed UI actions carry attempt IDs; screen type no longer decides protocol policy. Rejoin retains signaling, local choices and duration.
 
 **Proposed owner:** Call owner, with at most one current invitation or call attempt unless a future approved product rule explicitly allows otherwise.
 
@@ -319,7 +335,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 5. Call setup
 
-**Current:** An accepted invitation leads to session handshake and media connection phases. The current state machine schedules handshake (15 s) and connecting (20 s) timeouts. The session router, call state machine, activity, and WebRTC engine participate. The media-connected callback checks only the phase (E9).
+**Current (M5):** `CallController` owns handshake (15 s) and connecting (20 s) deadlines; the wrapped legacy machine has no production deadlines. Session/SDP/engine results are fenced at consumption by attempt and engine identity. Activation requires verified handshake progress and the current engine's verified media ciphers. SessionRouter retains its protocol timers and ICE retransmission; its callbacks are scoped to the call owner.
 
 **Proposed owner:** Call owner coordinates setup; session components verify and exchange protocol messages; the media engine reports actual connection results.
 
@@ -337,7 +353,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 6. Active call and media
 
-**Current:** `LocalMediaPolicy` combines user choices with restrictions. Media facts, service/engine references, and several UI flags are spread across the activity and other components. The visible buttons show only the user's choice. Reattachment reuses the engine but not its listener or media flags (E8). The screen-share listener is not cleared on call end (E10).
+**Current (M6):** `MediaController` owns immutable `LocalMediaPolicy`, peer facts, effective availability, audio-route facts and request-tagged screen sharing. Intent buttons remain separate from visible focus/background/network/engine/encoder restrictions. New calls reset choices; rejoin retains them. Consent and service results are checked against both IDs; capture must start successfully before the indicator appears. Service updates and projection-stop callbacks are scoped, and failed releases remain retryable. Audio routes come from Android's actual communication device, including wired headsets; failed requests keep the confirmed route. Permissions are checked before pairing/call entry, on resume and by the existing active-call tick; revocation disables tracks and ends with “Permission removed”, with the permission gate on the next call/standby action. Android can kill the process on revocation, so that platform sequence needs device validation. Activity/process retention and listener replacement remain M7 (E8).
 
 **Proposed owners:** Call owner owns the call phase and attempt identity; media owner owns media choices and effective media status. Android remains authoritative for platform state.
 
@@ -353,7 +369,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 **Persistence and lifecycle:** Media choices reset for each new call and are kept across a rejoin within the same call [D6b, D2a]. Activity recreation observes a live call/media owner and reattaches views without starting another call. Treat projection consent and capture resources as session-scoped; do not assume they survive process death. A late screen-share consent result must be discarded or cleaned up if the originating call has ended or changed. Recheck Android permissions and actual resource availability after lifecycle changes.
 
-**Activity and service boundary:** Define which object owns the live engine, router, signaling client, and media callbacks for the duration of a call. Attaching a new activity must provide it with current observable facts and video sinks; detaching an old activity must remove or replace activity-bound listeners and views without stopping a call that is meant to continue. `WebRtcEngine`'s listener is a constructor `val` (E8), so the engine's listener must become the call controller (held for the call's lifetime, see the lifetime table), not the activity. Remove the `CallService` companion globals. Recreation behavior cannot be checked on a device here; cover it with tests using fakes and list it under "Needs device check".
+**Activity and service boundary (implemented M7):** AppGraph owns live resources and application-context listeners; CallOwnerStore owns each call/media chain. MainActivity owns its observer/video leases and platform dialogs only. CallService keeps the process foreground and acknowledges tagged sharing updates. The following requirements remain device acceptance criteria: Attaching a new activity must provide it with current observable facts and video sinks; detaching an old activity must remove or replace activity-bound listeners and views without stopping a call that is meant to continue. `WebRtcEngine`'s listener is a constructor `val` (E8), so the engine's listener must become the call controller (held for the call's lifetime, see the lifetime table), not the activity. Remove the `CallService` companion globals. Recreation behavior cannot be checked on a device here; cover it with tests using fakes and list it under "Needs device check".
 
 **Invariants:** A user choice and effective transmission are distinct facts. An active screen-share indicator requires a current share session. An old call's peer-media event cannot change the current call. Hiding controls or entering PiP cannot itself start or end media. Reattachment must not create duplicate resource owners.
 
@@ -361,7 +377,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 7. Recovery
 
-**Current:** A recovery coordinator handles reconnect behavior, and the call state machine schedules a 60-second recovery timeout before a return toward waiting. A connected transition creates a fresh in-call UI state, restarts the displayed timer and drops peer hold/paused flags (E5).
+**Current (M5):** RecoveryCoordinator executes the existing ICE recovery protocol. `CallController` owns a single 60-second deadline and preserves the monotonic start time through recovery/rejoin. Rebuilt screens apply retained peer camera/mute/hold/video-paused facts. Deadline failure cleans up and stays on the ended screen until dismissed.
 
 **Proposed owner:** Call owner coordinates recovery; signaling and media report their own connection facts; the session router handles applicable protocol details.
 
@@ -382,7 +398,7 @@ The following tables are the target behavior, with the [product decisions](#prod
 
 ### 8. Termination
 
-**Current:** Local and remote termination originate in several handlers and callbacks, mostly through `terminateCallLocally`. Cleanup is not keyed by attempt, and the screen-share listener is not cleared (E10).
+**Current (M5):** Tagged local/remote/failure events enter terminating, cancel deadlines, freeze duration and request captured-resource cleanup. Acknowledgement publishes the ended screen; cleanup failures block replacement calls and offer Retry cleanup. Shared signaling remains available in the foreground. Screen-share request/service-listener invalidation remains M6 (E10); activity/process retention remains M7.
 
 **Proposed owner:** Call owner initiates and coordinates cleanup; each resource owner releases its own resources.
 

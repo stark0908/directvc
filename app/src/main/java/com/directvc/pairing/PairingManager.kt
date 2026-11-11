@@ -9,6 +9,7 @@ enum class PairingState {
     AWAITING_PEER_REVEAL,
     COMPARE_CODE,
     CONFIRMING,
+    SAVE_FAILED,
     PAIRED,
     FAILED
 }
@@ -43,7 +44,36 @@ class PairingManager(
         private set
 
     fun isPairedAndLocked(): Boolean {
-        return storage.isPairingLocked() && storage.getPinnedPeerKey() != null
+        return !hasSaveFailure() && recordStatus() in setOf(PairingRecordStatus.PENDING_APPROVAL, PairingRecordStatus.APPROVED)
+    }
+
+    fun recordStatus(): PairingRecordStatus = storage.getPairingRecord().status()
+
+    fun hasSaveFailure(): Boolean = storage.pairingWriteSession.pending != null
+
+    private fun persist(write: PairingWrite): Boolean = storage.pairingWriteSession.persist(write) {
+        when (write) {
+            is PairingWrite.Save -> storage.writePairingRecord(write.record)
+            PairingWrite.Clear -> storage.clearPairingRecord()
+            PairingWrite.ResetIdentity -> {
+                if (!storage.clearAll()) false else {
+                    identitySigner.deleteKey()
+                    true
+                }
+            }
+        }
+    }
+
+    fun retrySave(): PairingWrite? {
+        val write = storage.pairingWriteSession.pending ?: return null
+        if (!persist(write)) return null
+        state = if (write is PairingWrite.Save) PairingState.PAIRED else PairingState.IDLE
+        return write
+    }
+
+    fun saveServerApproval(): Boolean {
+        if (!isPairedAndLocked()) return false
+        return persist(PairingWrite.Save(storage.getPairingRecord().copy(approved = true, pendingCode = null)))
     }
 
     /**
@@ -51,6 +81,8 @@ class PairingManager(
      * Refuses pairing if already paired.
      */
     fun startPairing(): ByteArray {
+        check(!hasSaveFailure()) { "Pairing couldn't be saved" }
+        check(recordStatus() != PairingRecordStatus.DAMAGED) { "Pairing data is damaged" }
         if (isPairedAndLocked()) {
             state = PairingState.FAILED
             failureReason = "Device is already paired. Reset required before pairing."
@@ -165,27 +197,25 @@ class PairingManager(
     /**
      * Called when daemon sends `pair_done`. Pin exactly one peer key and lock pairing.
      */
-    fun onPairingDone() {
+    fun onPairingDone(): Boolean {
         if (state != PairingState.CONFIRMING) {
             abortPairing("pair_done received in invalid state: $state")
             throw IllegalStateException(failureReason)
         }
         val peerKey = peerPublicKey ?: throw IllegalStateException("Missing peer public key")
 
-        // Pin exactly one peer key and lock pairing in protected storage
-        storage.setPinnedPeerKey(peerKey)
-        storage.setPairingLocked(true)
-        storage.setServerApproved(false)
-        storage.setPendingApprovalCode(derivedCode)
-
-        state = PairingState.PAIRED
+        val saved = persist(PairingWrite.Save(PairingRecord(peerKey.copyOf(), true, false, derivedCode)))
+        state = if (saved) PairingState.PAIRED else PairingState.SAVE_FAILED
+        return saved
     }
 
     /**
      * Clear pairing lock and pinned peer from storage without deleting local identity key.
      */
-    fun resetPairing() {
-        storage.clearPinnedPeer()
+    fun resetPairing(): Boolean {
+        // A failed save must retain its original retry candidate.
+        if (hasSaveFailure()) return false
+        if (!persist(PairingWrite.Clear)) return false
         state = PairingState.IDLE
         failureReason = null
         localNonce = ByteArray(0)
@@ -194,6 +224,7 @@ class PairingManager(
         peerPublicKey = null
         peerNonce = null
         derivedCode = null
+        return true
     }
 
     /**
@@ -213,9 +244,9 @@ class PairingManager(
     /**
      * Reset identity and pairing. Deletes identity key and pinned peer from storage.
      */
-    fun resetIdentityAndPairing() {
-        storage.clearAll()
-        identitySigner.deleteKey()
+    fun resetIdentityAndPairing(): Boolean {
+        if (hasSaveFailure()) return false
+        if (!persist(PairingWrite.ResetIdentity)) return false
         state = PairingState.IDLE
         failureReason = null
         localNonce = ByteArray(0)
@@ -224,6 +255,7 @@ class PairingManager(
         peerPublicKey = null
         peerNonce = null
         derivedCode = null
+        return true
     }
 }
 

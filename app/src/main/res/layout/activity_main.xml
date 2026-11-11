@@ -181,6 +181,21 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/tv_media_restrictions"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="128dp"
+        android:layout_marginHorizontal="16dp"
+        android:background="#CC18181B"
+        android:elevation="8dp"
+        android:padding="8dp"
+        android:textColor="@color/white"
+        android:textSize="13sp"
+        android:accessibilityLiveRegion="polite"
+        android:visibility="gone" />
+
     <!-- 9. Settings Gear Icon (Persistent Header Action, Bug 1 & Screen 8) -->
     <ImageButton
         android:id="@+id/btn_server_settings"
@@ -448,13 +463,18 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Hidden Compatibility Anchors -->
+        <!-- Pairing recovery action -->
         <Button
             android:id="@+id/btn_reset_pairing"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_glass_dock"
+            android:text="Reset pairing"
+            android:textColor="@color/white"
             android:visibility="gone" />
 
+        <!-- Hidden Compatibility Anchor -->
         <Button
             android:id="@+id/btn_share_logs"
             android:layout_width="0dp"
@@ -802,6 +822,7 @@
 
                 <!-- Audio Output Route Segmented 3-Way Picker -->
                 <TextView
+                    android:id="@+id/tv_sheet_audio_route"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"

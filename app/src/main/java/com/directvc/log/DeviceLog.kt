@@ -32,6 +32,24 @@ import java.util.regex.Pattern
  * - Excluded from backups; completely wiped on Reset.
  */
 object DeviceLog {
+    private val transitions = ArrayDeque<String>()
+
+    @Synchronized
+    fun logTransition(owner: String, from: String, event: String, to: String, attemptId: String?, effects: List<String>) {
+        fun tag(value: String) = value.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,40}")) } ?: "UNKNOWN"
+        val id = attemptId?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "NONE"
+        val summary = sanitize("${tag(owner)} | ${tag(from)} > ${tag(event)} > ${tag(to)} | ${effects.joinToString(",") { tag(it) }} | $id")
+        if (transitions.size == 200) transitions.removeFirst()
+        transitions.addLast(summary)
+        logEntry("TRANSITION", summary)
+    }
+
+    @Synchronized
+    fun transitionHistory(): List<String> = transitions.toList()
+
+    fun recordCrashTransitions() {
+        transitionHistory().forEach { logEntry("CRASH_TRANSITION", it) }
+    }
 
     const val MAX_FILE_BYTES = 1024 * 1024L // 1 MB per file
     const val MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000L // 7 days
@@ -403,6 +421,7 @@ object DeviceLog {
                 if (activeFile.exists() && activeFile.length() > 0L) {
                     activeFile.inputStream().use { it.copyTo(out) }
                 }
+                out.write(("\nRecent transitions\n" + transitionHistory().joinToString("\n") + "\n").toByteArray(Charsets.UTF_8))
                 out.flush()
             }
             logEntry("SHARE_LOGS", "exported_bytes=${exportFile.length()}")
@@ -417,6 +436,7 @@ object DeviceLog {
      */
     @Synchronized
     fun reset() {
+        transitions.clear()
         flush()
         deleteExportedDiagnostics()
         val dir = logDir ?: return

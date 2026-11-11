@@ -17,8 +17,12 @@ sealed class UiState {
         object Confirming : Pairing()
         object WindowClosed : Pairing()
         object ServerUnreachable : Pairing()
-        data class CompareCode(val code: String) : Pairing()
-        data class AwaitingApproval(val code: String) : Pairing()
+        object SaveFailed : Pairing()
+        object DamagedRecord : Pairing()
+        object ServerRejected : Pairing()
+        object InternalError : Pairing()
+        data class CompareCode(val code: String, val attemptId: String? = null) : Pairing()
+        data class AwaitingApproval(val code: String, val checking: Boolean = false) : Pairing()
         data class Failed(val reason: String) : Pairing()
     }
 
@@ -33,20 +37,18 @@ sealed class UiState {
         val peerLabel: String = "Waiting for User…",
         val substatus: String = "DirectVC will notify when User opens the app.",
         val isPeerOnline: Boolean = false,
-        val actionText: String = "Start Call",
-        val onStartCall: () -> Unit = {}
+        val actionText: String = "Start Call"
     ) : UiState()
 
     // 4B. Explicit Call Invitations (In-App)
     data class OutgoingCall(
         val peerName: String = "User",
-        val onCancel: () -> Unit
+        val attemptId: String
     ) : UiState()
 
     data class IncomingCall(
         val peerName: String = "User",
-        val onAccept: () -> Unit,
-        val onDecline: () -> Unit
+        val attemptId: String
     ) : UiState()
 
     // 5. Transitional P2P Handshake
@@ -55,7 +57,7 @@ sealed class UiState {
     ) : UiState()
 
     // 6. In-Call Media Session
-    enum class AudioDevice { SPEAKER, EARPIECE, BLUETOOTH }
+    enum class AudioDevice { SPEAKER, EARPIECE, BLUETOOTH, WIRED }
 
     data class InCall(
         val isVideo: Boolean = true,
@@ -68,8 +70,9 @@ sealed class UiState {
         val isRemoteVideoPaused: Boolean = false, // True when peer locks screen/pocket mode
         val isRemoteOnHold: Boolean = false,      // True when peer has cellular phone call / audio focus lost
         val isInPictureInPicture: Boolean = false,  // True when minimized into Android PiP
-        val audioDevice: AudioDevice = AudioDevice.SPEAKER,
-        val isBluetoothAvailable: Boolean = false
+        val audioDevice: AudioDevice? = null,
+        val isBluetoothAvailable: Boolean = false,
+        val mediaRestrictions: List<String> = emptyList()
     ) : UiState()
 
     // 7. Clean Call Termination (Non-Error)
@@ -77,7 +80,7 @@ sealed class UiState {
         val title: String = "Call Ended",
         val substatus: String = "Peer ended the call",
         val durationText: String? = null,
-        val onRejoin: () -> Unit
+        val attemptId: String? = null
     ) : UiState()
 
     // 8. Fatal / Unrecoverable Error
@@ -85,6 +88,6 @@ sealed class UiState {
         val title: String,
         val message: String,
         val actionText: String,
-        val onAction: () -> Unit
+        val action: UiAction
     ) : UiState()
 }
