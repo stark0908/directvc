@@ -4,6 +4,7 @@ import android.media.MediaCodecInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.webrtc.EncodedImage
@@ -238,6 +239,7 @@ class CodecFactoryTest {
     @Test
     fun testDecoderReinitializeOnStall() {
         var recreatedDecoderCalls = 0
+        var initThread: Thread? = null
         val fakeDecoder = object : VideoDecoder {
             override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus = VideoCodecStatus.OK
             override fun release(): VideoCodecStatus = VideoCodecStatus.OK
@@ -248,6 +250,7 @@ class CodecFactoryTest {
         val fakeRecreatedDecoder = object : VideoDecoder {
             override fun initDecode(settings: VideoDecoder.Settings, callback: VideoDecoder.Callback): VideoCodecStatus {
                 recreatedDecoderCalls++
+                initThread = Thread.currentThread()
                 return VideoCodecStatus.OK
             }
             override fun release(): VideoCodecStatus = VideoCodecStatus.OK
@@ -266,10 +269,18 @@ class CodecFactoryTest {
         resilient.initDecode(VideoDecoder.Settings(1, 1920, 1080), VideoDecoder.Callback { _, _, _ -> })
         assertEquals(1, recreatedDecoderCalls)
 
-        // Trigger manual reinitialization (simulating onDecoderStallReinit)
+        // Stall recovery (main thread) only requests the restart: WebRTC binds a decoder to its init thread.
         val success = factory.reinitializeDecoder()
         assertTrue("Manual reinitialization must succeed", success)
+        assertEquals(1, recreatedDecoderCalls)
+
+        // The next frame, on the decoder thread, performs the restart there.
+        val frame = EncodedImage.builder().setBuffer(java.nio.ByteBuffer.allocateDirect(1), null)
+            .setFrameType(EncodedImage.FrameType.VideoFrameKey).createEncodedImage()
+        val decoderThread = Thread { resilient.decode(frame, VideoDecoder.DecodeInfo(false, 0)) }
+        decoderThread.start(); decoderThread.join()
         assertEquals(2, recreatedDecoderCalls)
+        assertSame("Restart must run on the decoder thread", decoderThread, initThread)
         assertEquals("ReinitializedDecoder", resilient.implementationName)
     }
 }

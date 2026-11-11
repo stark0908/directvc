@@ -82,28 +82,35 @@ open class CustomHardwareVideoDecoderFactory(
         internal var lastSettings: VideoDecoder.Settings? = null
         internal var lastCallback: VideoDecoder.Callback? = null
 
+        @Volatile private var restartRequested = false
+
+        /**
+         * Stall recovery: only request a restart here. WebRTC binds a decoder to the thread that initializes it,
+         * so the restart runs on the decoder thread at the next frame (restarting here crashed with "Wrong thread").
+         */
         fun forceRestartDecoder(): Boolean {
-            synchronized(lock) {
-                val settings = lastSettings ?: return false
-                val callback = lastCallback ?: return false
-                return try {
-                    val oldDecoder = delegate
-                    val newDecoder = factory.createCustomDecoder(info) ?: return false
-                    val initStatus = newDecoder.initDecode(settings, callback)
-                    if (initStatus == VideoCodecStatus.OK) {
-                        delegate = newDecoder
-                        oldDecoder.release()
-                        hasReinitialized = true
-                        com.directvc.log.DeviceLog.logStateChange("DECODER", "REINITIALIZED", "Decoder stall recovery")
-                        true
-                    } else {
-                        newDecoder.release()
-                        false
-                    }
-                } catch (t: Throwable) {
-                    com.directvc.log.DeviceLog.logError("DecoderReinit", t.javaClass.simpleName)
-                    false
+            if (lastSettings == null || lastCallback == null) return false
+            restartRequested = true
+            return true
+        }
+
+        /** Runs on the decoder thread, under [lock]. */
+        private fun restartOnDecoderThread() {
+            restartRequested = false
+            val settings = lastSettings ?: return
+            val callback = lastCallback ?: return
+            try {
+                val newDecoder = factory.createCustomDecoder(info) ?: return
+                if (newDecoder.initDecode(settings, callback) == VideoCodecStatus.OK) {
+                    delegate.release()
+                    delegate = newDecoder
+                    hasReinitialized = true
+                    com.directvc.log.DeviceLog.logStateChange("DECODER", "REINITIALIZED", "Decoder stall recovery")
+                } else {
+                    newDecoder.release()
                 }
+            } catch (t: Throwable) {
+                com.directvc.log.DeviceLog.logError("DecoderReinit", t.javaClass.simpleName)
             }
         }
 
@@ -123,6 +130,7 @@ open class CustomHardwareVideoDecoderFactory(
 
         override fun decode(frame: EncodedImage, decodeInfo: VideoDecoder.DecodeInfo?): VideoCodecStatus {
             synchronized(lock) {
+                if (restartRequested) restartOnDecoderThread()
                 val currentDelegate = delegate
                 val status = currentDelegate.decode(frame, decodeInfo)
                 if (status != VideoCodecStatus.OK && status != VideoCodecStatus.NO_OUTPUT) {
