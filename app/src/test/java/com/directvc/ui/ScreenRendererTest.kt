@@ -263,7 +263,7 @@ class ScreenRendererTest {
 
     @Test @Config(qualifiers = "w360dp-h640dp-mdpi")
     fun callStatusesAndControlsFitTheSmallPhoneWithoutCoveringPreview() {
-        render(UiState.InCall(isReconnecting = true, isScreenSharing = true, isRemoteMicMuted = true,
+        render(UiState.InCall(isReconnecting = true, isScreenSharing = true, isRemoteMicMuted = true, isRemoteCameraOff = true,
             mediaRestrictions = listOf("Mic paused – phone call", "Video paused – weak network")))
         fun layout() {
             views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
@@ -273,7 +273,7 @@ class ScreenRendererTest {
         layout()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
         layout()
-        val statuses = listOf(views.tvCallTimer, views.tvReconnectingBanner, views.tvMediaRestrictions,
+        val statuses = listOf(views.tvCallTimer, views.pbNetworkDrop, views.tvReconnectingBanner, views.tvMediaRestrictions,
             views.tvScreenShareIndicator, views.ivRemoteMuteIndicator)
         statuses.zipWithNext().forEach { (before, after) -> assertTrue(before.bottom <= after.top) }
         assertTrue(views.localVideoView.top >= views.callStatusContainer.bottom)
@@ -282,6 +282,67 @@ class ScreenRendererTest {
         controls.forEach { assertTrue(it.width >= 48 && it.height >= 48) }
         controls.zipWithNext().forEach { (before, after) -> assertTrue(before.right + 8 <= after.left) }
         assertTrue(views.controlsLayout.left >= 0 && views.controlsLayout.right <= 360)
+        assertFalse("Recovery progress must not cover the camera-off identity",
+            android.graphics.Rect.intersects(boundsInRoot(views.pbNetworkDrop), boundsInRoot(views.tvPausedAvatarInitial)))
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun zeroAnimatorScaleAppliesChromeAndSheetStateImmediately() {
+        android.provider.Settings.Global.putFloat(activity.get().contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        render(UiState.InCall())
+        chrome.toggleInCallControls()
+        assertEquals(View.GONE, views.controlsLayout.visibility)
+        assertEquals(View.GONE, views.btnServerSettings.visibility)
+        chrome.toggleInCallControls()
+        assertEquals(View.VISIBLE, views.controlsLayout.visibility)
+        assertEquals(1f, views.controlsLayout.alpha)
+        chrome.animateSettingsSheet(show = true)
+        assertEquals(View.VISIBLE, views.settingsModalBackdrop.visibility)
+        assertEquals(0f, views.settingsModalSheet.translationY)
+        chrome.animateSettingsSheet(show = false)
+        assertEquals(View.GONE, views.settingsModalBackdrop.visibility)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertEquals(View.VISIBLE, views.btnServerSettings.visibility)
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun rapidAnimatedChangesKeepLatestScreenAndActions() {
+        activity.start().resume().visible()
+        render(UiState.InCall())
+        chrome.toggleInCallControls()
+        chrome.toggleInCallControls()
+        chrome.animateSettingsSheet(show = true)
+        chrome.animateSettingsSheet(show = false)
+        render(UiState.OutgoingCall(attemptId = "old"), "old")
+        render(UiState.IncomingCall(attemptId = "new"), "new")
+        views.btnAcceptCall.performClick()
+        assertEquals(listOf(UiAction.AcceptCall("new")), actions)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertEquals(View.VISIBLE, views.btnServerSettings.visibility)
+        assertEquals(1f, views.btnServerSettings.alpha)
+        assertEquals(View.GONE, views.controlsLayout.visibility)
+        assertEquals(View.VISIBLE, views.incomingCallActions.visibility)
+        assertEquals(View.GONE, views.settingsModalBackdrop.visibility)
+        assertEquals(0f, views.localVideoView.translationY)
+    }
+
+    private fun boundsInRoot(view: View): android.graphics.Rect = android.graphics.Rect().also {
+        view.getDrawingRect(it)
+        views.rootContainer.offsetDescendantRectToMyCoords(view, it)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun setupProgressDoesNotCoverTheIdentity() {
+        render(UiState.ConnectingToServer(0, "wss://example.test"))
+        repeat(2) {
+            views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY))
+            views.rootContainer.layout(0, 0, 360, 640)
+        }
+        assertEquals(View.VISIBLE, views.pbConnecting.visibility)
+        assertFalse("Setup progress must not cover the identity",
+            android.graphics.Rect.intersects(boundsInRoot(views.pbConnecting), boundsInRoot(views.tvPeerAvatarInitial)))
         assertTrue(actions.isEmpty())
     }
 

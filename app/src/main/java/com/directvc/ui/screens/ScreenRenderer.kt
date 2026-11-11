@@ -3,6 +3,7 @@ package com.directvc.ui.screens
 import android.app.Activity
 import android.content.ContextWrapper
 import android.view.View
+import android.transition.*
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import com.directvc.R
@@ -27,7 +28,20 @@ class ScreenRenderer(
     private val ended = CallEndedRenderer(views, dispatch)
     private val error = ErrorRenderer(views, dispatch)
 
+    private var previousState: UiState? = null
+
     fun render(model: ScreenModel) {
+        TransitionManager.endTransitions(views.rootContainer)
+        if (previousState != null && previousState != model.state && views.rootContainer.motionEnabled() &&
+            (model.state as? UiState.InCall)?.isInPictureInPicture != true &&
+            (previousState as? UiState.InCall)?.isInPictureInPicture != true) {
+            val transition = TransitionSet().addTransition(Fade().setDuration(180L)).addTransition(ChangeBounds().setDuration(220L))
+            listOf(views.remoteVideoView, views.localVideoView, views.remoteVideoPausedOverlay,
+                views.controlsLayout, views.peerAvatarContainer, views.llStatusIndicators, views.btnServerSettings).forEach { transition.excludeTarget(it, true) }
+            TransitionManager.beginDelayedTransition(views.rootContainer, transition)
+        }
+        val enteringCall = previousState != null && model.state is UiState.InCall && previousState !is UiState.InCall
+        previousState = model.state
         chrome.bind(model)
         resetSharedViews(model.state)
         when (model.state) {
@@ -42,6 +56,10 @@ class ScreenRenderer(
             is UiState.CallEnded -> ended.render(model)
             is UiState.Error -> error.render(model)
         }
+        if (enteringCall && views.rootContainer.isLaidOut && !(model.state as UiState.InCall).isInPictureInPicture && views.rootContainer.motionEnabled()) {
+            views.controlsLayout.alpha = 0f
+            views.controlsLayout.animate().alpha(1f).setDuration(350L).start()
+        }
         with(views) {
             tvWaitingSubtext.visibility = if (tvWaitingSubtext.text.isEmpty() ||
                 tvWaitingSubtext.text == tvWaitingText.text) View.GONE else View.VISIBLE
@@ -51,6 +69,10 @@ class ScreenRenderer(
     private fun resetSharedViews(state: UiState) = with(views) {
         // Cancel callbacks that could overwrite a newer screen after its render.
         ++local.controlsAnimationGeneration
+        localVideoView.animate().cancel()
+        localVideoView.translationY = 0f
+        settingsModalSheet.animate().cancel()
+        settingsModalSheet.translationY = 0f
         controlsLayout.animate().cancel()
         btnServerSettings.animate().cancel()
         controlsLayout.alpha = 1f
@@ -58,12 +80,12 @@ class ScreenRenderer(
         btnServerSettings.alpha = 1f
         val inCall = state as? UiState.InCall
         if (inCall == null) {
-            chrome.detach()
+            chrome.detach(cancelTransition = false)
             local.areInCallControlsVisible = true
             local.isLocalVideoExpanded = false
             chrome.applyRemoteOverlayLayout(false)
         }
-        rootContainer.setBackgroundResource(if (inCall == null) R.color.canvas else R.color.call_surface)
+        rootContainer.setBackgroundResource(R.color.call_surface)
         generateSequence(rootContainer.context) { (it as? ContextWrapper)?.baseContext }
             .filterIsInstance<Activity>().firstOrNull()?.window?.let { window ->
                 val color = ContextCompat.getColor(rootContainer.context,

@@ -3,7 +3,9 @@ package com.directvc.ui.screens
 import android.animation.*
 import android.os.Handler
 import android.view.*
-import android.view.animation.DecelerateInterpolator
+import android.provider.Settings
+import android.transition.Fade
+import android.transition.TransitionManager
 import android.widget.FrameLayout
 import com.directvc.R
 import com.directvc.ui.*
@@ -27,14 +29,16 @@ class CallChromeRenderer(
     }
 
     private var controlsAutoHideRunnable: Runnable? = null
-    private var previewPositionAnimator: ValueAnimator? = null
 
-    fun detach() {
+    fun detach(cancelTransition: Boolean = true) {
         cancelControlsAutoHide()
-        ++local.controlsAnimationGeneration
-        previewPositionAnimator?.cancel()
+        views.localVideoView.animate().cancel()
+        views.localVideoView.translationY = 0f
         views.controlsLayout.animate().cancel()
         views.btnServerSettings.animate().cancel()
+        views.settingsModalSheet.animate().cancel()
+        views.settingsModalSheet.translationY = 0f
+        if (cancelTransition) TransitionManager.endTransitions(views.rootContainer)
     }
 
     fun scheduleControlsAutoHide() {
@@ -42,11 +46,7 @@ class CallChromeRenderer(
         controlsAutoHideRunnable = Runnable {
             if (currentUiState is UiState.InCall) {
                 local.areInCallControlsVisible = false
-                renderInCallChromeVisibility()
                 animateControlsDock(show = false)
-                views.btnServerSettings.animate().alpha(0f).setDuration(250).withEndAction {
-                    views.btnServerSettings.visibility = View.GONE
-                }.start()
             }
         }
         mainHandler.postDelayed(controlsAutoHideRunnable!!, 5000L)
@@ -60,47 +60,32 @@ class CallChromeRenderer(
     fun toggleInCallControls() {
         if (currentUiState !is UiState.InCall) return
         local.areInCallControlsVisible = !local.areInCallControlsVisible
-        if (local.areInCallControlsVisible) {
-            animateControlsDock(show = true)
-            views.btnServerSettings.visibility = View.VISIBLE
-            views.btnServerSettings.alpha = 0f
-            views.btnServerSettings.animate().alpha(1f).setDuration(200).start()
-            scheduleControlsAutoHide()
-        } else {
-            cancelControlsAutoHide()
-            animateControlsDock(show = false)
-            views.btnServerSettings.animate().alpha(0f).setDuration(200).withEndAction {
-                views.btnServerSettings.visibility = View.GONE
-            }.start()
-        }
-        renderInCallChromeVisibility()
+        animateControlsDock(local.areInCallControlsVisible)
+        if (local.areInCallControlsVisible) scheduleControlsAutoHide() else cancelControlsAutoHide()
     }
 
     fun animateControlsDock(show: Boolean) {
-        val generation = ++local.controlsAnimationGeneration
+        TransitionManager.endTransitions(views.rootContainer)
         views.controlsLayout.animate().cancel()
-        val offset = (10 * views.rootContainer.resources.displayMetrics.density).toFloat()
-        if (show) {
-            views.controlsLayout.visibility = View.VISIBLE
-            views.controlsLayout.alpha = 0f
-            views.controlsLayout.translationY = offset
+        views.btnServerSettings.animate().cancel()
+        if (views.rootContainer.motionEnabled()) {
+            TransitionManager.beginDelayedTransition(views.rootContainer, Fade().setDuration(220L)
+                .addTarget(views.controlsLayout).addTarget(views.btnServerSettings))
         }
-        views.controlsLayout.animate()
-            .alpha(if (show) 1f else 0f)
-            .translationY(if (show) 0f else offset)
-            .setDuration(220L)
-            .withEndAction {
-                if (generation != local.controlsAnimationGeneration) return@withEndAction
-                if (show) {
-                    views.controlsLayout.alpha = 1f
-                    views.controlsLayout.translationY = 0f
-                } else {
-                    views.controlsLayout.visibility = View.GONE
-                    views.controlsLayout.alpha = 1f
-                    views.controlsLayout.translationY = 0f
-                }
-            }
-            .start()
+        views.controlsLayout.visibility = if (show) View.VISIBLE else View.GONE
+        views.btnServerSettings.visibility = if (show) View.VISIBLE else View.GONE
+        renderInCallChromeVisibility()
+    }
+
+    fun animateSettingsSheet(show: Boolean) {
+        views.settingsModalSheet.animate().cancel()
+        TransitionManager.endTransitions(views.rootContainer)
+        val animate = views.rootContainer.motionEnabled()
+        if (animate) TransitionManager.beginDelayedTransition(views.rootContainer,
+            Fade().setDuration(300L).addTarget(views.settingsModalBackdrop))
+        views.settingsModalBackdrop.visibility = if (show) View.VISIBLE else View.GONE
+        views.settingsModalSheet.translationY = if (show && animate) 32 * views.rootContainer.resources.displayMetrics.density else 0f
+        if (show && animate) views.settingsModalSheet.animate().translationY(0f).setDuration(300L).start()
     }
 
     fun renderInCallChromeVisibility() {
@@ -145,9 +130,8 @@ class CallChromeRenderer(
         val slop = ViewConfiguration.get(views.rootContainer.context).scaledTouchSlop
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                previewPositionAnimator?.cancel()
-                previewPositionAnimator = null
-                local.previewPositionTargetTop = null
+                views.localVideoView.animate().cancel()
+                views.localVideoView.translationY = 0f
                 local.previewDragStartX = event.rawX
                 local.previewDragStartY = event.rawY
                 val loc = IntArray(2)
@@ -255,47 +239,14 @@ class CallChromeRenderer(
     }
 
     fun animateLocalPreviewTop(currentTop: Int, targetTop: Int) {
-        val runningAnimator = previewPositionAnimator
-        if (currentTop == targetTop) {
-            if (runningAnimator != null) {
-                previewPositionAnimator = null
-                local.previewPositionTargetTop = null
-                runningAnimator.cancel()
-            }
-            return
-        }
-        if (local.previewPositionTargetTop == targetTop && runningAnimator?.isRunning == true) return
-        if (runningAnimator != null) {
-            previewPositionAnimator = null
-            local.previewPositionTargetTop = null
-            runningAnimator.cancel()
-        }
-        val animator = ValueAnimator.ofInt(currentTop, targetTop)
-        animator.duration = 320L
-        animator.interpolator = DecelerateInterpolator(1.5f)
-        animator.addUpdateListener { animation ->
-            val params = views.localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return@addUpdateListener
-            params.topMargin = animation.animatedValue as Int
-            views.localVideoView.layoutParams = params
-        }
-        animator.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                if (previewPositionAnimator === animator) {
-                    previewPositionAnimator = null
-                    local.previewPositionTargetTop = null
-                }
-            }
-
-            override fun onAnimationCancel(animation: Animator) {
-                if (previewPositionAnimator === animator) {
-                    previewPositionAnimator = null
-                    local.previewPositionTargetTop = null
-                }
-            }
-        })
-        previewPositionAnimator = animator
-        local.previewPositionTargetTop = targetTop
-        animator.start()
+        if (currentTop == targetTop) return
+        val preview = views.localVideoView
+        val visualTop = currentTop + preview.translationY
+        preview.animate().cancel()
+        preview.layoutParams = (preview.layoutParams as FrameLayout.LayoutParams).apply { topMargin = targetTop }
+        preview.offsetTopAndBottom(targetTop - preview.top)
+        preview.translationY = if (views.rootContainer.motionEnabled()) visualTop - targetTop else 0f
+        if (views.rootContainer.motionEnabled()) preview.animate().translationY(0f).setDuration(220L).start()
     }
 
     fun restoreLocalPreview() {
@@ -388,3 +339,6 @@ class CallChromeRenderer(
     }
 
 }
+
+internal fun View.motionEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled() &&
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f

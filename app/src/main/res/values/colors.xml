@@ -9,12 +9,10 @@
     <color name="danger">#DC2626</color>
     <color name="warning">#B45309</color>
     <color name="on_color">#FFFFFF</color>
-    <color name="black">#000000</color>
     <color name="dot_green">#00E676</color>
     <color name="dot_red">#FF5252</color>
     <color name="call_scrim">#CC171719</color>
     <color name="backdrop">#66000000</color>
-    <color name="ripple">#3318181B</color>
     <color name="ripple_light">#44FFFFFF</color>
     <color name="call_off">#B91C1C</color>
     <color name="launcher_start">#112238</color>

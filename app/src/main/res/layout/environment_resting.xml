@@ -4,6 +4,8 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <ScrollView
         android:id="@+id/content_scroll"
+        android:background="@color/canvas"
+        android:transitionGroup="true"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true"
@@ -27,14 +29,14 @@
                     android:layout_width="104dp"
                     android:layout_height="104dp"
                     android:background="@drawable/bg_avatar_circle">
-                    <ImageView
+                    <androidx.appcompat.widget.AppCompatImageView
                         android:id="@+id/tv_peer_avatar_initial"
                         android:layout_width="48dp"
                         android:layout_height="48dp"
                         android:layout_gravity="center"
                         android:src="@drawable/ic_status_wait"
                         android:importantForAccessibility="no"
-                        android:tint="@color/text_secondary" />
+                        app:tint="@color/text_secondary" />
                 </FrameLayout>
                 <View
                     android:id="@+id/peer_presence_ring"
@@ -46,20 +48,21 @@
                     android:background="@drawable/bg_presence_badge_red" />
                 <ProgressBar
                     android:id="@+id/pb_connecting"
-                    android:layout_width="104dp"
-                    android:layout_height="104dp"
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="@dimen/space_24"
+                    android:layout_height="@dimen/space_24"
                     android:indeterminate="true"
                     android:indeterminateTint="@color/text_primary"
                     android:visibility="gone"
-                    android:layout_gravity="center" />
+                    android:layout_gravity="top|end" />
             </FrameLayout>
-            <ImageView
+            <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/iv_status_icon"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:layout_marginBottom="@dimen/space_24"
                 android:contentDescription="@string/status_icon"
-                android:tint="@color/text_primary"
+                app:tint="@color/text_primary"
                 android:visibility="gone" />
             <TextView
                 android:id="@+id/tv_waiting_text"
@@ -141,7 +144,7 @@
                 android:textAppearance="@style/TextAppearance.DirectVC.Status"
                 style="@style/Widget.DirectVC.Primary"
                 android:textAllCaps="false" />
-            <ImageButton
+            <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btn_cancel_outgoing_call"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
@@ -150,7 +153,7 @@
                 android:contentDescription="@string/cancel_call"
                 android:elevation="12dp"
                 android:src="@drawable/ic_call_end"
-                android:tint="@color/on_color"
+                app:tint="@color/on_color"
                 android:visibility="gone"
                 style="@style/Widget.DirectVC.CallControl"
                 android:layout_marginTop="@dimen/space_32" />
@@ -163,16 +166,16 @@
                 android:orientation="horizontal"
                 android:visibility="gone"
                 android:layout_marginTop="@dimen/space_32">
-                <ImageButton
+                <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/btn_decline_call"
                     android:layout_width="56dp"
                     android:layout_height="56dp"
                     android:background="@drawable/bg_end_call_button"
                     android:contentDescription="@string/decline_call"
                     android:src="@drawable/ic_call_end"
-                    android:tint="@color/on_color"
+                    app:tint="@color/on_color"
                     style="@style/Widget.DirectVC.CallControl" />
-                <ImageButton
+                <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/btn_accept_call"
                     android:layout_width="56dp"
                     android:layout_height="56dp"
@@ -181,7 +184,7 @@
                     android:contentDescription="@string/accept_call"
                     android:rotation="135"
                     android:src="@drawable/ic_call_end"
-                    android:tint="@color/on_color"
+                    app:tint="@color/on_color"
                     style="@style/Widget.DirectVC.CallControl" />
             </LinearLayout>
         </LinearLayout>

@@ -7,15 +7,6 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone" />
-    <ProgressBar
-        android:id="@+id/pb_network_drop"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:layout_gravity="center"
-        android:indeterminate="true"
-        android:indeterminateTint="@color/on_color"
-        android:elevation="26dp"
-        android:visibility="gone" />
     <LinearLayout
         android:id="@+id/remote_video_paused_overlay"
         android:layout_width="match_parent"
@@ -29,14 +20,14 @@
             android:layout_width="104dp"
             android:layout_height="104dp"
             android:background="@drawable/bg_avatar_paused">
-            <ImageView
+            <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/tv_paused_avatar_initial"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:layout_gravity="center"
                 android:src="@drawable/ic_status_wait"
                 android:importantForAccessibility="no"
-                android:tint="@color/on_color" />
+                app:tint="@color/on_color" />
         </FrameLayout>
         <TextView
             android:id="@+id/tv_remote_paused_title"
@@ -91,6 +82,15 @@
             android:textAppearance="@style/TextAppearance.DirectVC.Timer"
             android:layout_marginTop="@dimen/space_4"
             android:gravity="center" />
+        <ProgressBar
+            android:id="@+id/pb_network_drop"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="@dimen/space_24"
+            android:layout_height="@dimen/space_24"
+            android:layout_marginTop="@dimen/space_4"
+            android:indeterminate="true"
+            android:indeterminateTint="@color/on_color"
+            android:visibility="gone" />
         <TextView
             android:id="@+id/tv_reconnecting_banner"
             android:layout_width="wrap_content"
@@ -121,14 +121,14 @@
             android:textAppearance="@style/TextAppearance.DirectVC.Caption"
             android:layout_marginTop="@dimen/space_4"
             android:gravity="center" />
-        <ImageView
+        <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/iv_remote_mute_indicator"
             android:layout_width="24dp"
             android:layout_height="24dp"
             android:contentDescription="@string/peer_microphone_muted"
             android:src="@drawable/ic_mic_off"
             android:visibility="gone"
-            android:tint="@color/on_color"
+            app:tint="@color/on_color"
             android:layout_marginTop="@dimen/space_4" />
     </LinearLayout>
     <LinearLayout
@@ -143,7 +143,7 @@
         android:visibility="gone"
         android:background="@drawable/bg_controls_dock"
         android:padding="@dimen/space_8">
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_mute"
             android:layout_width="@dimen/call_control_size"
             android:layout_height="@dimen/call_control_size"
@@ -151,10 +151,10 @@
             android:contentDescription="@string/mute_audio"
             android:elevation="4dp"
             android:src="@drawable/ic_mic_on"
-            android:tint="@color/text_primary"
+            app:tint="@color/text_primary"
             style="@style/Widget.DirectVC.CallControl"
             android:padding="@dimen/space_16" />
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_camera_toggle"
             android:layout_width="@dimen/call_control_size"
             android:layout_height="@dimen/call_control_size"
@@ -163,10 +163,10 @@
             android:contentDescription="@string/toggle_video"
             android:elevation="4dp"
             android:src="@drawable/ic_camera_on"
-            android:tint="@color/text_primary"
+            app:tint="@color/text_primary"
             style="@style/Widget.DirectVC.CallControl"
             android:padding="@dimen/space_16" />
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_screen_share"
             android:layout_width="@dimen/call_control_size"
             android:layout_height="@dimen/call_control_size"
@@ -175,10 +175,10 @@
             android:contentDescription="@string/share_screen"
             android:elevation="4dp"
             android:src="@drawable/ic_screen_share"
-            android:tint="@color/text_primary"
+            app:tint="@color/text_primary"
             style="@style/Widget.DirectVC.CallControl"
             android:padding="@dimen/space_16" />
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_switch_camera"
             android:layout_width="@dimen/call_control_size"
             android:layout_height="@dimen/call_control_size"
@@ -187,10 +187,10 @@
             android:contentDescription="@string/switch_camera"
             android:elevation="4dp"
             android:src="@drawable/ic_switch_camera"
-            android:tint="@color/text_primary"
+            app:tint="@color/text_primary"
             style="@style/Widget.DirectVC.CallControl"
             android:padding="@dimen/space_16" />
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_end_call"
             android:layout_width="@dimen/call_control_size"
             android:layout_height="@dimen/call_control_size"
@@ -199,7 +199,7 @@
             android:contentDescription="@string/end_call"
             android:elevation="6dp"
             android:src="@drawable/ic_call_end"
-            android:tint="@color/on_color"
+            app:tint="@color/on_color"
             style="@style/Widget.DirectVC.CallControl"
             android:padding="@dimen/space_16" />
     </LinearLayout>

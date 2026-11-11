@@ -193,9 +193,9 @@ class UiVerificationTest {
         assertTrue(anchoredPositionBlock.contains("previewBottomAnchored"))
         assertTrue(anchoredPositionBlock.contains("animateLocalPreviewTop"))
         assertTrue(autoHideBlock.contains("animateControlsDock(show = false)"))
-        assertTrue(toggleBlock.contains("animateControlsDock(show = true)"))
-        assertTrue(dockAnimationBlock.contains(".translationY("))
-        assertTrue(dockAnimationBlock.contains(".alpha("))
-        assertTrue(mainActivity.contains("duration = 320L"))
+        assertTrue(toggleBlock.contains("animateControlsDock(areInCallControlsVisible)"))
+        assertTrue(dockAnimationBlock.contains("Fade().setDuration(220L)"))
+        assertFalse(dockAnimationBlock.contains(".withEndAction"))
+        assertTrue(mainActivity.contains("preview.animate().translationY(0f).setDuration(220L)"))
     }
 }

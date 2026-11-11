@@ -506,9 +506,7 @@ class MainActivity : AppCompatActivity() {
         renderSettingsContents()
         local.qualityExpanded = false
         views.drawerSheetVideoQuality.visibility = View.GONE
-        views.settingsModalBackdrop.visibility = View.VISIBLE
-        views.settingsModalSheet.translationY = 600f
-        views.settingsModalSheet.animate().translationY(0f).setDuration(250).start()
+        chrome.animateSettingsSheet(show = true)
     }
 
     private fun renderSettingsContents() {
@@ -589,11 +587,7 @@ class MainActivity : AppCompatActivity() {
         local.settingsOpen = false
         local.qualityExpanded = false
         views.drawerSheetVideoQuality.visibility = View.GONE
-        views.settingsModalSheet.animate().translationY(views.settingsModalSheet.height.toFloat().coerceAtLeast(600f))
-            .setDuration(200)
-            .withEndAction {
-                if (!local.settingsOpen) views.settingsModalBackdrop.visibility = View.GONE
-            }.start()
+        chrome.animateSettingsSheet(show = false)
     }
 
     private fun setAudioRouteFromSheet(device: UiState.AudioDevice) {
