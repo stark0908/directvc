@@ -89,18 +89,36 @@ class PairingWorkflowTest {
         }
     }
 
-    @Test fun transientFailureHasNoPairingDeadlineAndKeepsAttemptAndNonce() {
+    @Test fun transientFailureRetriesFreshRendezvousWithoutPairingDeadline() {
         val rig = Rig()
         rig.start()
-        val model = rig.controller.state
-        val nonce = rig.manager.localNonce.copyOf()
+        rig.compare()
         repeat(100) {
+            val nonce = rig.manager.localNonce.copyOf()
             rig.listeners.last().onServerUnreachable("transient")
+            assertTrue(rig.controller.state.retrying)
             rig.listeners.last().onAuthOk()
+            // The server discarded the old room on disconnect. The peer's Try Again
+            // creates a fresh rendezvous, followed by a new commitment and reveal.
+            rig.listeners.last().onPairReady()
+            assertEquals("Fresh rendezvous must restart the exchange", PairingPhase.COMMIT, rig.controller.state.phase)
+            assertEquals("attempt-a", rig.controller.state.attemptId)
+            assertFalse(nonce.contentEquals(rig.manager.localNonce))
+            rig.compare()
+            assertEquals(PairingPhase.COMPARE, rig.controller.state.phase)
+            assertFalse(rig.sockets.last().isClosed)
         }
-        assertEquals(model, rig.controller.state)
-        assertArrayEquals(nonce, rig.manager.localNonce)
-        assertFalse(rig.sockets.last().isClosed)
+        rig.controller.dispatch(PairingEvent.Match("attempt-a"))
+        rig.listeners.last().onPairDone()
+        assertEquals(PairingPhase.APPROVAL, rig.controller.state.phase)
+        assertTrue(rig.manager.isPairedAndLocked())
+        assertTrue(rig.sockets.last().isClosed)
+    }
+
+    @Test fun closedPairingWindowStopsTransientRetry() {
+        val rig = Rig()
+        rig.start()
+        rig.listeners.last().onServerUnreachable("transient")
         rig.listeners.last().onAuthFailed(4403, "closed")
         assertEquals(PairingPhase.CLOSED, rig.controller.state.phase)
         assertTrue(rig.sockets.last().isClosed)

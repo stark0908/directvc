@@ -67,7 +67,8 @@ fun reducePairing(state: PairingModel, event: PairingEvent): PairingTransition {
     return when (event) {
         is PairingEvent.Start -> unchanged()
         is PairingEvent.Authenticated -> PairingTransition(state.copy(
-            phase = if (state.phase == PairingPhase.CONNECTING) PairingPhase.WAITING else state.phase,
+            phase = if (state.phase == PairingPhase.CONNECTING || state.retrying) PairingPhase.WAITING else state.phase,
+            code = if (state.retrying) null else state.code,
             retrying = false
         ))
         is PairingEvent.Ready -> if (state.phase in setOf(PairingPhase.CONNECTING, PairingPhase.WAITING))
