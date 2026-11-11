@@ -20,8 +20,8 @@ internal class CallEndedRenderer(private val views: ScreenViews, private val dis
         views.peerAvatarContainer.visibility = View.VISIBLE
         views.peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_red)
 
-        views.tvWaitingText.text = state.title
-        views.tvWaitingSubtext.text = state.substatus
+        views.tvWaitingText.text = views.copy(state.title)
+        views.tvWaitingSubtext.text = views.copy(state.substatus)
 
         if (state.durationText != null) {
             views.tvCallEndedDuration.visibility = View.VISIBLE

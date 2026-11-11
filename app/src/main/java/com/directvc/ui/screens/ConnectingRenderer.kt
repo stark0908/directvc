@@ -22,6 +22,6 @@ internal class ConnectingRenderer(private val views: ScreenViews, private val di
 
         views.pbConnecting.visibility = View.VISIBLE
         views.tvWaitingText.text = views.string(R.string.connecting_to_peer)
-        views.tvWaitingSubtext.text = state.stepMessage
+        views.tvWaitingSubtext.text = views.copy(state.stepMessage)
     }
 }

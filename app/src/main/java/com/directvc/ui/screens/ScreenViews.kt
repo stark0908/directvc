@@ -89,6 +89,47 @@ class ScreenViews(root: View) {
     fun string(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
         rootContainer.context.getString(id, *args)
 
+    /** Translate legacy presentation copy without changing workflow state or actions. */
+    fun copy(value: String): String = when (value) {
+        "User is Online" -> string(R.string.ready_to_call)
+        "Waiting for User…" -> string(R.string.waiting_for_person)
+        "DirectVC will notify when User opens the app." -> string(R.string.waiting_app_open)
+        "Ready for a new direct call." -> string(R.string.ready_for_call)
+        "Ready to call" -> string(R.string.ready_to_call)
+        "Missed Call" -> string(R.string.missed_call)
+        "User tried to call you" -> string(R.string.missed_call_detail)
+        "No Answer" -> string(R.string.no_answer)
+        "User didn't answer" -> string(R.string.no_answer_detail)
+        "Call Declined" -> string(R.string.call_declined)
+        "Call Cancelled" -> string(R.string.call_cancelled)
+        "Call Interrupted" -> string(R.string.call_disconnected)
+        "Previous call was interrupted. Rejoin to start a fresh secure session." -> string(R.string.rejoin_detail)
+        "Call Ended" -> string(R.string.call_ended)
+        "Peer ended the call" -> string(R.string.other_ended_call)
+        "Permission removed" -> string(R.string.permission_removed)
+        "Codes didn't match – pairing cancelled" -> string(R.string.codes_mismatch)
+        "Server rejected pairing" -> string(R.string.setup_not_approved)
+        "Pairing save failed" -> string(R.string.setup_save_failed)
+        "Internal pairing error" -> string(R.string.setup_internal_error)
+        "Pairing record corrupted" -> string(R.string.setup_corrupted)
+        "Start Call" -> string(R.string.start_call)
+        "Rejoin" -> string(R.string.rejoin)
+        "Message" -> string(R.string.empty_message)
+        "Connecting with User…" -> string(R.string.connecting_to_peer)
+        "Connecting to server…" -> string(R.string.connecting_to_peer)
+        "Authenticating with User…" -> string(R.string.connecting_to_peer)
+        "Establishing direct peer-to-peer path…" -> string(R.string.connecting_to_peer)
+        "Ending call…" -> string(R.string.ending_call)
+        "User is unable to talk right now." -> string(R.string.other_busy)
+        "User went offline" -> string(R.string.other_offline)
+        "User verification failed or timed out." -> string(R.string.verification_failed)
+        "Call was not answered." -> string(R.string.no_answer_detail)
+        "Incoming call timed out." -> string(R.string.missed_call_detail)
+        "Camera or microphone permission was removed." -> string(R.string.permission_removed)
+        "Call invitation cancelled." -> string(R.string.invitation_cancelled)
+        else -> value
+    }
+
     val tvStatus get() = tvWaitingText
     val tvSubstatus get() = tvWaitingSubtext
 }

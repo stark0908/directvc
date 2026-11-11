@@ -170,7 +170,7 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
                     else -> views.string(R.string.pairing_failed)
                 }
                 views.tvWaitingSubtext.text = when (state) {
-                    is UiState.Pairing.Failed -> state.reason
+                    is UiState.Pairing.Failed -> views.copy(state.reason)
                     UiState.Pairing.SaveFailed -> views.string(R.string.retry_saving_before_continuing)
                     UiState.Pairing.DamagedRecord -> views.string(R.string.confirm_your_screen_lock_to_reset_and_pair_again)
                     UiState.Pairing.InternalError -> views.string(R.string.an_internal_pairing_error_occurred_return_to_setup_to_recover)

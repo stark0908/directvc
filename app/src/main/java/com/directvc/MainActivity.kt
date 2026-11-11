@@ -529,8 +529,8 @@ class MainActivity : AppCompatActivity() {
             } else "None"
 
             val damaged = pairingManager.recordStatus() == PairingRecordStatus.DAMAGED
-            views.tvSheetPairedTitle.text = if (damaged) "Pairing data is damaged" else if (isPaired) "Paired with User" else "Unpaired"
-            views.tvSheetPairedKey.text = if (isPaired) "Key: $fingerprint" else "No peer key pinned"
+            views.tvSheetPairedTitle.text = if (damaged) getString(R.string.pairing_data_is_damaged) else if (isPaired) getString(R.string.paired_with_user) else getString(R.string.unpaired)
+            views.tvSheetPairedKey.text = if (isPaired) getString(R.string.paired_key, fingerprint) else getString(R.string.no_pinned_key)
 
             views.inputSheetServerUrl.setText(storage.getServerUrl())
             views.dividerSheetDanger.visibility = if (isPaired || damaged) View.VISIBLE else View.GONE
@@ -559,7 +559,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSheetVideoQualityUI() {
         val is1080p = storage.isHdVideoEnabled()
-        views.tvSheetQualityCurrent.text = if (is1080p) "FHD" else "HD"
+        views.tvSheetQualityCurrent.text = if (is1080p) getString(R.string.fhd) else getString(R.string.hd)
 
         if (is1080p) {
             views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_success_button)
@@ -603,13 +603,13 @@ class MainActivity : AppCompatActivity() {
     private fun updateSheetAudioRoutingUI() {
         val current = mediaController.state.route
         val available = mediaController.state.availableRoutes
-        findViewById<TextView>(R.id.tv_sheet_audio_route).text = "AUDIO OUTPUT: " + when (current) {
-            UiState.AudioDevice.SPEAKER -> "Speaker"
-            UiState.AudioDevice.EARPIECE -> "Earpiece"
-            UiState.AudioDevice.BLUETOOTH -> "Bluetooth"
-            UiState.AudioDevice.WIRED -> "Wired headset"
-            null -> "Unavailable"
-        }
+        findViewById<TextView>(R.id.tv_sheet_audio_route).text = getString(R.string.audio_output_current, when (current) {
+            UiState.AudioDevice.SPEAKER -> getString(R.string.speaker)
+            UiState.AudioDevice.EARPIECE -> getString(R.string.earpiece)
+            UiState.AudioDevice.BLUETOOTH -> getString(R.string.bluetooth)
+            UiState.AudioDevice.WIRED -> getString(R.string.wired_headset)
+            null -> getString(R.string.unavailable)
+        })
 
         fun applyStyle(btn: Button, active: Boolean, enabled: Boolean = true) {
             btn.isEnabled = enabled

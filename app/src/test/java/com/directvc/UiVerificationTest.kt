@@ -137,7 +137,7 @@ class UiVerificationTest {
 
         assertTrue(standbyBlock.contains("storage.getCallAttemptId() != null"))
         assertTrue(standbyBlock.contains("\"Rejoin\" else \"Start Call\""))
-        assertTrue(standbyRenderBlock.contains("btnStartCall.text = state.actionText"))
+        assertTrue(standbyRenderBlock.contains("btnStartCall.text = views.copy(state.actionText)"))
         // Rejoin decisions are exercised through CallControllerTest sequences.
     }
 

@@ -157,7 +157,7 @@ class ScreenRendererTest {
 
     @Test fun endedAndErrorsDispatchDataActionsAndClearOldDuration() {
         render(UiState.CallEnded(durationText = "03:45", attemptId = "ended"))
-        assertEquals("Duration: 03:45 • User", views.tvCallEndedDuration.text.toString())
+        assertEquals("Duration: 03:45", views.tvCallEndedDuration.text.toString())
         views.btnStartCall.performClick()
         views.btnStateAction.performClick()
         assertEquals(listOf(UiAction.CallAgain("ended"), UiAction.ReturnToStandby("ended")), actions)
@@ -173,11 +173,11 @@ class ScreenRendererTest {
 
     @Test fun mediaOverlaysRespectPriorityAndPipRestoresChrome() {
         render(UiState.InCall(isRemoteOnHold = true, isRemoteCameraOff = true, isRemoteVideoPaused = true))
-        assertEquals("Call on Hold", views.tvRemotePausedTitle.text.toString())
+        assertEquals("Call on hold", views.tvRemotePausedTitle.text.toString())
         render(UiState.InCall(isRemoteCameraOff = true, isRemoteVideoPaused = true))
-        assertEquals("Camera Off", views.tvRemotePausedTitle.text.toString())
+        assertEquals("Camera off", views.tvRemotePausedTitle.text.toString())
         render(UiState.InCall(isRemoteVideoPaused = true))
-        assertEquals("Peer's Video Paused", views.tvRemotePausedTitle.text.toString())
+        assertEquals("The other video is paused", views.tvRemotePausedTitle.text.toString())
         render(UiState.InCall(isInPictureInPicture = true, isScreenSharing = true,
             isRemoteMicMuted = true, mediaRestrictions = listOf("Paused")))
         listOf(views.controlsLayout, views.btnServerSettings, views.tvCallTimer, views.localVideoView,

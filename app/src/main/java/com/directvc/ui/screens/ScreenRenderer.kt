@@ -42,6 +42,10 @@ class ScreenRenderer(
             is UiState.CallEnded -> ended.render(model)
             is UiState.Error -> error.render(model)
         }
+        with(views) {
+            tvWaitingSubtext.visibility = if (tvWaitingSubtext.text.isEmpty() ||
+                tvWaitingSubtext.text == tvWaitingText.text) View.GONE else View.VISIBLE
+        }
     }
 
     private fun resetSharedViews(state: UiState) = with(views) {
@@ -76,6 +80,7 @@ class ScreenRenderer(
         llStatusIndicators.visibility = if (inCall?.isInPictureInPicture == true) View.GONE else View.VISIBLE
         btnServerSettings.visibility = View.VISIBLE
         waitingLayout.visibility = View.VISIBLE
+        tvWaitingSubtext.visibility = View.VISIBLE
         listOf(peerAvatarContainer, ivStatusIcon, pbConnecting, pairingContainer,
             btnStartPairing, tvPairingCode, tvPairingInstructions, pairingActions,
             terminalApprovalCard, tvAwaitingApproval, btnStateAction, btnStartCall,

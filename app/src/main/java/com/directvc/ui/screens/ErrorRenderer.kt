@@ -19,11 +19,11 @@ internal class ErrorRenderer(private val views: ScreenViews, private val dispatc
 
         views.ivStatusIcon.visibility = View.VISIBLE
         views.ivStatusIcon.setImageResource(android.R.drawable.ic_dialog_alert)
-        views.tvWaitingText.text = state.title
-        views.tvWaitingSubtext.text = state.message
+        views.tvWaitingText.text = views.copy(state.title)
+        views.tvWaitingSubtext.text = views.copy(state.message)
 
         views.btnStateAction.visibility = View.VISIBLE
-        views.btnStateAction.text = state.actionText
+        views.btnStateAction.text = views.copy(state.actionText)
         views.btnStateAction.setOnClickListener { dispatch(state.action) }
     }
 }

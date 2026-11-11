@@ -20,14 +20,14 @@ internal class StandbyRenderer(private val views: ScreenViews, private val dispa
             if (state.isPeerOnline) R.drawable.bg_presence_badge_green else R.drawable.bg_presence_badge_red
         )
 
-        views.tvWaitingText.text = state.peerLabel
-        views.tvWaitingSubtext.text = state.substatus
+        views.tvWaitingText.text = views.copy(state.peerLabel)
+        views.tvWaitingSubtext.text = views.copy(state.substatus)
         views.tvWaitingText.setOnClickListener {
             dispatch(UiAction.DismissOutcome)
         }
 
         views.btnStartCall.visibility = if (state.isPeerOnline) View.VISIBLE else View.GONE
-        views.btnStartCall.text = state.actionText
+        views.btnStartCall.text = views.copy(state.actionText)
         views.btnStartCall.setOnClickListener { dispatch(UiAction.StartCall) }
         views.incomingCallActions.visibility = View.GONE
         views.btnCancelOutgoingCall.visibility = View.GONE
