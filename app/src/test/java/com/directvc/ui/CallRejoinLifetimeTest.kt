@@ -6,8 +6,15 @@ import android.os.PowerManager
 import com.directvc.app.DirectVcApplication
 import com.directvc.call.*
 import com.directvc.crypto.SoftwareIdentitySigner
+import com.directvc.crypto.CryptoUtils
+import com.directvc.net.ConnectionController
+import com.directvc.net.MockWebSocket
+import com.directvc.net.SignalingClient
 import com.directvc.pairing.PairingRecord
 import com.directvc.session.TestWebRtcEngine
+import okhttp3.Protocol
+import okhttp3.Response
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,7 +42,9 @@ class CallRejoinLifetimeTest {
             graph.callController.dispatch(CallEvent.AttachLive("old", 1))
             graph.mediaController.begin("old", true)
             graph.setupSessionRouter(peer.publicKeyDer)
-            graph.webRtcEngine = TestWebRtcEngine()
+            graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
+                override val isCipherVerified = true
+            }
             graph.mediaController.attachEngine("old", graph.webRtcEngine)
             graph.setForeground(true)
         }
@@ -50,6 +59,44 @@ class CallRejoinLifetimeTest {
                 service.onStartCommand(intent, 0, 2)
             }
         }
+    }
+
+    @Test fun backgroundScreenShareRejoinSendsAcceptanceAndHelloOnRetainedSocket() {
+        val rig = Rig()
+        val sockets = mutableListOf<MockWebSocket>()
+        lateinit var transport: SignalingClient
+        rig.graph.signalingClient = ConnectionController({ listener ->
+            SignalingClient("wss://example.test/ws", rig.graph.identitySigner, listener = listener,
+                postRunner = { it.run() }).also { client ->
+                transport = client
+                client.webSocketFactory = { _, _ -> MockWebSocket().also(sockets::add) }
+            }
+        }, rig.graph)
+        rig.graph.signalingClient!!.connect()
+        val socket = sockets.single()
+        transport.wsListener.onOpen(socket, Response.Builder().request(socket.request())
+            .protocol(Protocol.HTTP_1_1).code(101).message("Switching Protocols").build())
+        transport.wsListener.onMessage(socket, "{\"t\":\"auth_ok\"}")
+        assertTrue(rig.graph.signalingClient!!.isAuthenticated)
+        val share = rig.graph.mediaController.requestShare("old")!!
+        assertTrue(rig.graph.mediaController.consent(share, true))
+        rig.graph.mediaController.serviceResult(share, true) {}
+        assertTrue(rig.graph.mediaController.state.sharing)
+        val detach = rig.graph.foregroundUi.attach()
+        detach(false)
+        assertFalse(rig.graph.foreground)
+        assertFalse(socket.isClosed)
+        socket.sentMessages.clear()
+        rig.graph.handleIncomingCallRequest(InvitationProtocol.message(InvitationKind.REQUEST,
+            "new", System.currentTimeMillis(), rig.peer))
+        assertEquals(CallPhase.SETUP, rig.graph.callController.state.phase)
+        val sentTypes = socket.sentMessages.map { JSONObject(it) }.filter { it.optString("t") == "relay" }
+            .map { JSONObject(String(CryptoUtils.fromBase64Url(it.getString("data")), Charsets.UTF_8)) }
+            .map { it.getString("t") }
+        assertTrue("The waiting peer must receive acceptance: $sentTypes", "call_accepted" in sentTypes)
+        assertTrue("The replacement handshake must send its hello: $sentTypes", "hello" in sentTypes)
+        assertFalse(socket.isClosed)
+        assertEquals(1, sockets.size)
     }
 
     @Test fun foregroundServiceStopsWhenRejoinEndsBeforeMediaConnects() {

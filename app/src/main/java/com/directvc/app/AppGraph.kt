@@ -1331,7 +1331,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 { router?.reset() },
                 // Signaling is shared across attempts, so rejoin can send acceptance immediately.
                 { coordinator?.stop(keepConnection = true) },
-                { if (!foreground) connection?.disconnect() },
+                { if (!foreground && !rejoining) connection?.disconnect() },
                 { mediaController.end(id) },
                 { thermalMonitor.stop() },
                 { mediaWatchdog.stop(); mediaWatchdog.reset() },
