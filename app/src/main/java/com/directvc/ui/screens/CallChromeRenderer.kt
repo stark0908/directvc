@@ -5,6 +5,7 @@ import android.os.Handler
 import android.view.*
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import com.directvc.R
 import com.directvc.ui.*
 import com.directvc.app.UiLocalState
 
@@ -122,7 +123,7 @@ class CallChromeRenderer(
             views.btnCancelOutgoingCall.setOnClickListener(null)
             views.btnCancelOutgoingCall.isClickable = false
         }
-        views.btnCancelOutgoingCall.contentDescription = "End Call"
+        views.btnCancelOutgoingCall.contentDescription = views.string(R.string.end_call)
     }
 
     fun handleLocalPreviewTouch(view: View, event: MotionEvent): Boolean {
@@ -334,9 +335,9 @@ class CallChromeRenderer(
 
     fun renderRemoteVideoOverlay(state: UiState.InCall) {
         val message = when {
-            state.isRemoteOnHold -> "Call on Hold"
-            state.isRemoteCameraOff -> "Camera Off"
-            state.isRemoteVideoPaused -> "Peer's Video Paused"
+            state.isRemoteOnHold -> views.string(R.string.call_on_hold)
+            state.isRemoteCameraOff -> views.string(R.string.camera_off)
+            state.isRemoteVideoPaused -> views.string(R.string.peer_s_video_paused)
             else -> null
         }
         if (message == null) {
@@ -347,7 +348,6 @@ class CallChromeRenderer(
         }
 
         views.remoteVideoPausedOverlay.visibility = View.VISIBLE
-        views.tvPausedAvatarInitial.text = "U"
         views.tvRemotePausedTitle.text = message
         views.tvRemotePausedTitle.visibility = View.VISIBLE
         views.tvRemotePausedSubtext.visibility = View.GONE

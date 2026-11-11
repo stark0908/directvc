@@ -5,7 +5,7 @@
     android:id="@+id/root_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_canvas"
+    android:background="@color/canvas"
     android:keepScreenOn="true">
     <include
         layout="@layout/environment_call" />
@@ -33,17 +33,18 @@
     </LinearLayout>
     <ImageButton
         android:id="@+id/btn_server_settings"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="@dimen/touch_target"
+        android:layout_height="@dimen/touch_target"
         android:layout_gravity="top|end"
         android:layout_marginTop="18dp"
-        android:layout_marginEnd="16dp"
-        android:background="@null"
-        android:contentDescription="Settings"
+        android:layout_marginEnd="@dimen/space_16"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/settings"
         android:elevation="8dp"
-        android:padding="8dp"
+        android:padding="@dimen/space_8"
         android:src="@drawable/ic_settings"
-        app:tint="@color/text_primary" />
+        app:tint="@color/text_primary"
+        style="@style/Widget.DirectVC.CallControl" />
     <include
         layout="@layout/environment_resting" />
     <TextView
@@ -51,65 +52,67 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:layout_marginBottom="8dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="@dimen/space_8"
+        android:layout_marginStart="@dimen/space_16"
+        android:layout_marginEnd="@dimen/space_16"
         android:fontFamily="monospace"
-        android:textColor="#88FFFFFF"
-        android:textSize="11sp"
-        android:visibility="gone" />
+        android:textColor="@color/ripple_light"
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
     <FrameLayout
         android:id="@+id/diagnostics_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#E60A0A0A"
+        android:background="@color/call_scrim"
         android:elevation="50dp"
         android:visibility="gone">
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:padding="@dimen/space_16">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingBottom="12dp">
+                android:paddingBottom="@dimen/space_12">
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Developer Diagnostics"
-                    android:textColor="#00E676"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:text="@string/developer_diagnostics"
+                    android:textColor="@color/dot_green"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Body" />
                 <Button
                     android:id="@+id/btn_diag_copy"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_glass_dock"
-                    android:text="Copy"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_secondary_button"
+                    android:text="@string/copy"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                    style="@style/Widget.DirectVC.Secondary"
+                    android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_diag_share"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_glass_dock"
-                    android:text="Share"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_8"
+                    android:background="@drawable/bg_secondary_button"
+                    android:text="@string/share"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                    style="@style/Widget.DirectVC.Secondary"
+                    android:textAllCaps="false" />
                 <Button
                     android:id="@+id/btn_diag_close"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="8dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_8"
                     android:background="@drawable/bg_danger_button"
-                    android:text="Close"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
+                    android:text="@string/close"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                    style="@style/Widget.DirectVC.Danger"
+                    android:textAllCaps="false" />
             </LinearLayout>
             <ScrollView
                 android:layout_width="match_parent"
@@ -121,10 +124,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="3dp"
-                    android:text="Awaiting first statistics sample…"
-                    android:textColor="#E0E0E0"
-                    android:textSize="11sp"
-                    android:typeface="monospace" />
+                    android:text="@string/awaiting_first_statistics_sample"
+                    android:textColor="@color/border"
+                    android:typeface="monospace"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
             </ScrollView>
         </LinearLayout>
     </FrameLayout>
@@ -132,7 +135,7 @@
         android:id="@+id/settings_modal_backdrop"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#66000000"
+        android:background="@color/backdrop"
         android:elevation="60dp"
         android:clickable="true"
         android:focusable="true"
@@ -144,9 +147,9 @@
             android:layout_gravity="bottom"
             android:background="@drawable/bg_bottom_sheet"
             android:orientation="vertical"
-            android:paddingStart="24dp"
-            android:paddingTop="16dp"
-            android:paddingEnd="24dp"
+            android:paddingStart="@dimen/space_24"
+            android:paddingTop="@dimen/space_16"
+            android:paddingEnd="@dimen/space_24"
             android:paddingBottom="36dp"
             android:clickable="true"
             android:focusable="true">
@@ -154,8 +157,8 @@
                 android:layout_width="36dp"
                 android:layout_height="4dp"
                 android:layout_gravity="center_horizontal"
-                android:layout_marginBottom="16dp"
-                android:background="#FFE4E4E7" />
+                android:layout_marginBottom="@dimen/space_16"
+                android:background="@color/border" />
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -165,26 +168,24 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Settings"
+                    android:text="@string/settings"
                     android:textColor="@color/text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Title" />
                 <TextView
                     android:id="@+id/btn_close_settings"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
                     android:background="@drawable/bg_segmented_inactive"
                     android:gravity="center"
-                    android:text="✕"
+                    android:text="@string/label_"
                     android:textColor="@color/text_secondary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status" />
             </LinearLayout>
             <LinearLayout
                 android:id="@+id/settings_in_call_section"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="@dimen/space_16"
                 android:orientation="vertical"
                 android:visibility="gone">
                 <LinearLayout
@@ -197,100 +198,96 @@
                     <FrameLayout
                         android:layout_width="36dp"
                         android:layout_height="36dp"
-                        android:background="@drawable/bg_start_call_green">
+                        android:background="@drawable/bg_success_button">
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_gravity="center"
-                            android:text="✓"
-                            android:textColor="@color/white"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:text="@string/label__2"
+                            android:textColor="@color/on_color"
+                            android:textAppearance="@style/TextAppearance.DirectVC.Body" />
                     </FrameLayout>
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="@dimen/space_12"
                         android:layout_weight="1"
                         android:orientation="vertical">
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="In Call with User"
+                            android:text="@string/in_call_with_user"
                             android:textColor="@color/text_primary"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                            android:textAppearance="@style/TextAppearance.DirectVC.Status" />
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Direct P2P Encrypted"
-                            android:textColor="#FF16A34A"
-                            android:textSize="11.5sp"
-                            android:textStyle="bold" />
+                            android:text="@string/direct_p2p_encrypted"
+                            android:textColor="@color/positive"
+                            android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                     </LinearLayout>
                 </LinearLayout>
                 <TextView
                     android:id="@+id/tv_sheet_audio_route"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="AUDIO OUTPUT ROUTE"
+                    android:layout_marginTop="@dimen/space_16"
+                    android:text="@string/audio_output_route"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="@dimen/space_8"
                     android:orientation="horizontal">
                     <Button
                         android:id="@+id/btn_sheet_audio_speaker"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_active"
-                        android:text="Speaker"
+                        android:text="@string/speaker"
                         android:textAllCaps="false"
-                        android:textColor="@color/white"
-                        android:textSize="12sp" />
+                        android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                        style="@style/Widget.DirectVC.Primary" />
                     <Button
                         android:id="@+id/btn_sheet_audio_earpiece"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_inactive"
-                        android:text="Earpiece"
+                        android:text="@string/earpiece"
                         android:textAllCaps="false"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                        style="@style/Widget.DirectVC.Secondary" />
                     <Button
                         android:id="@+id/btn_sheet_audio_bluetooth"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_segmented_inactive"
-                        android:text="Bluetooth"
+                        android:text="@string/bluetooth"
                         android:textAllCaps="false"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                        style="@style/Widget.DirectVC.Secondary" />
                 </LinearLayout>
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="@dimen/space_12"
                     android:gravity="center"
-                    android:text="Network address &amp; pairing settings are locked during active calls."
-                    android:textColor="@color/text_muted"
-                    android:textSize="11.5sp" />
+                    android:text="@string/network_address_pairing_settings_are_locked_during_active_call"
+                    android:textColor="@color/text_secondary"
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
             </LinearLayout>
             <LinearLayout
                 android:id="@+id/settings_standby_section"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="@dimen/space_16"
                 android:orientation="vertical">
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -303,49 +300,46 @@
                         android:layout_width="36dp"
                         android:layout_height="36dp"
                         android:background="@drawable/bg_avatar_circle">
-                        <TextView
+                        <ImageView
                             android:id="@+id/tv_sheet_avatar_initial"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
                             android:layout_gravity="center"
-                            android:text="U"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:src="@drawable/ic_status_wait"
+                            android:importantForAccessibility="no"
+                            app:tint="@color/text_secondary" />
                     </FrameLayout>
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="@dimen/space_12"
                         android:layout_weight="1"
                         android:orientation="vertical">
                         <TextView
                             android:id="@+id/tv_sheet_paired_title"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Paired with User"
+                            android:text="@string/paired_with_user"
                             android:textColor="@color/text_primary"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                            android:textAppearance="@style/TextAppearance.DirectVC.Status" />
                         <TextView
                             android:id="@+id/tv_sheet_paired_key"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:fontFamily="monospace"
-                            android:text="Key: a8f9...4c21"
-                            android:textColor="@color/text_muted"
-                            android:textSize="11.5sp" />
+                            android:text="@string/key_a8f9_4c21"
+                            android:textColor="@color/text_secondary"
+                            android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                     </LinearLayout>
                 </LinearLayout>
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="PAIRING / SERVER ADDRESS"
+                    android:layout_marginTop="@dimen/space_16"
+                    android:text="@string/pairing_server_address"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                 <EditText
                     android:id="@+id/input_sheet_server_url"
                     android:layout_width="match_parent"
@@ -353,70 +347,66 @@
                     android:layout_marginTop="6dp"
                     android:background="@drawable/bg_card_subtle"
                     android:fontFamily="monospace"
-                    android:hint="wss://.../ws"
+                    android:hint="@string/wss_ws"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
                     android:singleLine="true"
                     android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                 <Button
                     android:id="@+id/btn_sheet_save_server"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="8dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_8"
                     android:background="@drawable/bg_segmented_inactive"
-                    android:text="Save &amp; Reconnect"
+                    android:text="@string/save_reconnect"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13.5sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status"
+                    style="@style/Widget.DirectVC.Secondary" />
                 <View
                     android:id="@+id/divider_sheet_danger"
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
-                    android:layout_marginTop="16dp"
-                    android:background="#FFE8E6E1" />
+                    android:layout_marginTop="@dimen/space_16"
+                    android:background="@color/border" />
                 <Button
                     android:id="@+id/btn_sheet_reset_pairing"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="12dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_12"
                     android:background="@drawable/bg_danger_outline"
-                    android:text="Reset Pairing"
+                    android:text="@string/reset_pairing"
                     android:textAllCaps="false"
-                    android:textColor="#FFDC2626"
-                    android:textSize="13.5sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status"
+                    style="@style/Widget.DirectVC.Danger" />
             </LinearLayout>
             <LinearLayout
                 android:id="@+id/row_sheet_video_quality"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/space_12"
                 android:background="@drawable/bg_card_subtle"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
+                android:paddingStart="@dimen/space_16"
+                android:paddingEnd="@dimen/space_16"
                 android:clickable="true"
                 android:focusable="true">
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Video Quality"
+                    android:text="@string/video_quality"
                     android:textColor="@color/text_primary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Status" />
                 <TextView
                     android:id="@+id/tv_sheet_quality_current"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="HD"
+                    android:layout_marginEnd="@dimen/space_8"
+                    android:text="@string/hd"
                     android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                 <View
                     android:id="@+id/view_network_advisory_dot"
                     android:layout_width="10dp"
@@ -433,37 +423,35 @@
                 <Button
                     android:id="@+id/btn_box_quality_hd"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_quality_box_active"
-                    android:text="HD"
+                    android:background="@drawable/bg_success_button"
+                    android:text="@string/hd"
                     android:textAllCaps="false"
-                    android:textColor="@color/white"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                    style="@style/Widget.DirectVC.Primary" />
                 <Button
                     android:id="@+id/btn_box_quality_fhd"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="8dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_8"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_quality_box_inactive"
-                    android:text="FHD"
+                    android:background="@drawable/bg_secondary_button"
+                    android:text="@string/fhd"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                    style="@style/Widget.DirectVC.Primary" />
             </LinearLayout>
             <Button
                 android:id="@+id/btn_sheet_diagnostics"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="12dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_12"
                 android:background="@drawable/bg_segmented_inactive"
-                android:text="🛠 Developer Diagnostics"
+                android:text="@string/developer_diagnostics_2"
                 android:textAllCaps="false"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+                android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                style="@style/Widget.DirectVC.Secondary" />
         </LinearLayout>
     </FrameLayout>
 </FrameLayout>

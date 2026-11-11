@@ -531,7 +531,6 @@ class MainActivity : AppCompatActivity() {
             val damaged = pairingManager.recordStatus() == PairingRecordStatus.DAMAGED
             views.tvSheetPairedTitle.text = if (damaged) "Pairing data is damaged" else if (isPaired) "Paired with User" else "Unpaired"
             views.tvSheetPairedKey.text = if (isPaired) "Key: $fingerprint" else "No peer key pinned"
-            views.tvSheetAvatarInitial.text = if (isPaired) "U" else "○"
 
             views.inputSheetServerUrl.setText(storage.getServerUrl())
             views.dividerSheetDanger.visibility = if (isPaired || damaged) View.VISIBLE else View.GONE
@@ -563,14 +562,14 @@ class MainActivity : AppCompatActivity() {
         views.tvSheetQualityCurrent.text = if (is1080p) "FHD" else "HD"
 
         if (is1080p) {
-            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_quality_box_active)
-            views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.white))
-            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_quality_box_inactive)
+            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_success_button)
+            views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.on_color))
+            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_secondary_button)
             views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         } else {
-            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_quality_box_active)
-            views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.white))
-            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_quality_box_inactive)
+            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_success_button)
+            views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.on_color))
+            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_secondary_button)
             views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         }
     }
@@ -616,10 +615,10 @@ class MainActivity : AppCompatActivity() {
             btn.isEnabled = enabled
             if (active) {
                 btn.setBackgroundResource(R.drawable.bg_segmented_active)
-                btn.setTextColor(0xFFFFFFFF.toInt())
+                btn.setTextColor(ContextCompat.getColor(this, R.color.on_color))
             } else {
                 btn.setBackgroundResource(R.drawable.bg_segmented_inactive)
-                btn.setTextColor(if (enabled) ContextCompat.getColor(this, R.color.text_secondary) else 0x6671717A)
+                btn.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             }
         }
 

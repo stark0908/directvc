@@ -19,14 +19,13 @@ internal class ConnectingToServerRenderer(private val views: ScreenViews, privat
 
         views.peerAvatarContainer.visibility = View.VISIBLE
         views.peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
-        views.tvPeerAvatarInitial.text = "U"
 
         views.pbConnecting.visibility = View.VISIBLE
-        views.tvWaitingText.text = "Connecting to Server…"
+        views.tvWaitingText.text = views.string(R.string.connecting_to_server)
         views.tvWaitingSubtext.text = if (state.retryCount > 0) {
-            "Server unreachable. Retrying in ${state.retryCount}s…"
+            views.string(R.string.server_unreachable_retrying_in_1_ss, state.retryCount)
         } else {
-            "Authenticating with Azure signaling server…"
+            views.string(R.string.authenticating_with_azure_signaling_server)
         }
     }
 }

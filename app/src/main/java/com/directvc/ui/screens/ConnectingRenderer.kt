@@ -19,10 +19,9 @@ internal class ConnectingRenderer(private val views: ScreenViews, private val di
 
         views.peerAvatarContainer.visibility = View.VISIBLE
         views.peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_amber)
-        views.tvPeerAvatarInitial.text = "U"
 
         views.pbConnecting.visibility = View.VISIBLE
-        views.tvWaitingText.text = "Connecting to Peer…"
+        views.tvWaitingText.text = views.string(R.string.connecting_to_peer)
         views.tvWaitingSubtext.text = state.stepMessage
     }
 }

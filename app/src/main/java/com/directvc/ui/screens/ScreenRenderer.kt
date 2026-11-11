@@ -1,6 +1,9 @@
 package com.directvc.ui.screens
 
+import android.app.Activity
+import android.content.ContextWrapper
 import android.view.View
+import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import com.directvc.R
 import com.directvc.app.UiLocalState
@@ -56,9 +59,20 @@ class ScreenRenderer(
             local.isLocalVideoExpanded = false
             chrome.applyRemoteOverlayLayout(false)
         }
-        rootContainer.setBackgroundResource(if (inCall == null) R.color.bg_canvas else android.R.color.black)
+        rootContainer.setBackgroundResource(if (inCall == null) R.color.canvas else R.color.call_surface)
+        generateSequence(rootContainer.context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window?.let { window ->
+                val color = ContextCompat.getColor(rootContainer.context,
+                    if (inCall == null) R.color.canvas else R.color.call_surface)
+                window.statusBarColor = color
+                window.navigationBarColor = color
+                WindowCompat.getInsetsController(window, rootContainer).apply {
+                    isAppearanceLightStatusBars = inCall == null
+                    isAppearanceLightNavigationBars = inCall == null
+                }
+            }
         btnServerSettings.setColorFilter(if (inCall == null)
-            ContextCompat.getColor(rootContainer.context, R.color.text_primary) else 0xFFFFFFFF.toInt())
+            ContextCompat.getColor(rootContainer.context, R.color.text_primary) else ContextCompat.getColor(rootContainer.context, R.color.on_color))
         llStatusIndicators.visibility = if (inCall?.isInPictureInPicture == true) View.GONE else View.VISIBLE
         btnServerSettings.visibility = View.VISIBLE
         waitingLayout.visibility = View.VISIBLE
@@ -83,7 +97,6 @@ class ScreenRenderer(
             it.setBackgroundResource(R.drawable.bg_call_button)
             it.setColorFilter(ContextCompat.getColor(rootContainer.context, R.color.text_primary))
         }
-        tvPausedAvatarInitial.text = "U"
         tvWaitingText.text = ""
         tvWaitingSubtext.text = ""
         tvPairingCode.text = ""
@@ -94,7 +107,6 @@ class ScreenRenderer(
         tvRemotePausedSubtext.text = ""
         btnStateAction.text = ""
         btnStartCall.text = ""
-        tvPeerAvatarInitial.text = "U"
         peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_red)
         tvScreenShareIndicator.visibility = if (inCall?.isScreenSharing == true && !inCall.isInPictureInPicture)
             View.VISIBLE else View.GONE

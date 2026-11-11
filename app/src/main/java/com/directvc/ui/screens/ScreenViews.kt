@@ -11,7 +11,7 @@ class ScreenViews(root: View) {
     val remoteVideoView: SurfaceViewRenderer = root.findViewById(R.id.remote_video_view)
     val pbNetworkDrop: ProgressBar = root.findViewById(R.id.pb_network_drop)
     val remoteVideoPausedOverlay: LinearLayout = root.findViewById(R.id.remote_video_paused_overlay)
-    val tvPausedAvatarInitial: TextView = root.findViewById(R.id.tv_paused_avatar_initial)
+    val tvPausedAvatarInitial: ImageView = root.findViewById(R.id.tv_paused_avatar_initial)
     val tvRemotePausedTitle: TextView = root.findViewById(R.id.tv_remote_paused_title)
     val tvRemotePausedSubtext: TextView = root.findViewById(R.id.tv_remote_paused_subtext)
     val localVideoView: SurfaceViewRenderer = root.findViewById(R.id.local_video_view)
@@ -27,7 +27,7 @@ class ScreenViews(root: View) {
     val waitingLayout: LinearLayout = root.findViewById(R.id.waiting_layout)
     val peerAvatarContainer: FrameLayout = root.findViewById(R.id.peer_avatar_container)
     val peerPresenceRing: View = root.findViewById(R.id.peer_presence_ring)
-    val tvPeerAvatarInitial: TextView = root.findViewById(R.id.tv_peer_avatar_initial)
+    val tvPeerAvatarInitial: ImageView = root.findViewById(R.id.tv_peer_avatar_initial)
     val ivStatusIcon: ImageView = root.findViewById(R.id.iv_status_icon)
     val pbConnecting: ProgressBar = root.findViewById(R.id.pb_connecting)
     val tvWaitingText: TextView = root.findViewById(R.id.tv_waiting_text)
@@ -72,7 +72,7 @@ class ScreenViews(root: View) {
     val btnSheetAudioEarpiece: Button = root.findViewById(R.id.btn_sheet_audio_earpiece)
     val btnSheetAudioBluetooth: Button = root.findViewById(R.id.btn_sheet_audio_bluetooth)
     val settingsStandbySection: LinearLayout = root.findViewById(R.id.settings_standby_section)
-    val tvSheetAvatarInitial: TextView = root.findViewById(R.id.tv_sheet_avatar_initial)
+    val tvSheetAvatarInitial: ImageView = root.findViewById(R.id.tv_sheet_avatar_initial)
     val tvSheetPairedTitle: TextView = root.findViewById(R.id.tv_sheet_paired_title)
     val tvSheetPairedKey: TextView = root.findViewById(R.id.tv_sheet_paired_key)
     val inputSheetServerUrl: EditText = root.findViewById(R.id.input_sheet_server_url)
@@ -86,6 +86,9 @@ class ScreenViews(root: View) {
     val tvSheetQualityCurrent: TextView = root.findViewById(R.id.tv_sheet_quality_current)
     val btnBoxQualityHd: Button = root.findViewById(R.id.btn_box_quality_hd)
     val btnBoxQualityFhd: Button = root.findViewById(R.id.btn_box_quality_fhd)
+    fun string(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
+        rootContainer.context.getString(id, *args)
+
     val tvStatus get() = tvWaitingText
     val tvSubstatus get() = tvWaitingSubtext
 }

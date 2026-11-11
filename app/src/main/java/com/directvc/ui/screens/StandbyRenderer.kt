@@ -19,7 +19,6 @@ internal class StandbyRenderer(private val views: ScreenViews, private val dispa
         views.peerPresenceRing.setBackgroundResource(
             if (state.isPeerOnline) R.drawable.bg_presence_badge_green else R.drawable.bg_presence_badge_red
         )
-        views.tvPeerAvatarInitial.text = state.peerLabel.firstOrNull()?.uppercase() ?: "U"
 
         views.tvWaitingText.text = state.peerLabel
         views.tvWaitingSubtext.text = state.substatus

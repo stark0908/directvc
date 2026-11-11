@@ -16,7 +16,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
         if (state.isMicMuted) {
             views.btnMute.setImageResource(R.drawable.ic_mic_off)
             views.btnMute.setBackgroundResource(R.drawable.bg_segmented_active)
-            views.btnMute.setColorFilter(0xFFFFFFFF.toInt())
+            views.btnMute.setColorFilter(ContextCompat.getColor(views.rootContainer.context, R.color.on_color))
         } else {
             views.btnMute.setImageResource(R.drawable.ic_mic_on)
             views.btnMute.setBackgroundResource(R.drawable.bg_call_button)
@@ -26,7 +26,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
         if (state.isCameraOff) {
             views.btnCameraToggle.setImageResource(R.drawable.ic_camera_off)
             views.btnCameraToggle.setBackgroundResource(R.drawable.bg_segmented_active)
-            views.btnCameraToggle.setColorFilter(0xFFFFFFFF.toInt())
+            views.btnCameraToggle.setColorFilter(ContextCompat.getColor(views.rootContainer.context, R.color.on_color))
         } else {
             views.btnCameraToggle.setImageResource(R.drawable.ic_camera_on)
             views.btnCameraToggle.setBackgroundResource(R.drawable.bg_call_button)
@@ -35,8 +35,8 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
 
         if (state.isScreenSharing) {
             views.btnScreenShare.setImageResource(R.drawable.ic_screen_share)
-            views.btnScreenShare.setBackgroundResource(R.drawable.bg_start_call_green)
-            views.btnScreenShare.setColorFilter(0xFFFFFFFF.toInt())
+            views.btnScreenShare.setBackgroundResource(R.drawable.bg_success_button)
+            views.btnScreenShare.setColorFilter(ContextCompat.getColor(views.rootContainer.context, R.color.on_color))
         } else {
             views.btnScreenShare.setImageResource(R.drawable.ic_screen_share)
             views.btnScreenShare.setBackgroundResource(R.drawable.bg_call_button)

@@ -12,37 +12,34 @@
     <Button
         android:id="@+id/btn_start_pairing"
         android:layout_width="wrap_content"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:background="@drawable/bg_primary_button"
         android:paddingStart="28dp"
         android:paddingEnd="28dp"
-        android:text="Start Pairing"
-        android:textColor="@color/white"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:text="@string/start_pairing"
+        android:textAppearance="@style/TextAppearance.DirectVC.Body"
+        style="@style/Widget.DirectVC.Primary"
+        android:textAllCaps="false" />
     <TextView
         android:id="@+id/tv_pairing_code"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:fontFamily="monospace"
-        android:letterSpacing="0.15"
-        android:text="----  ----"
+        android:layout_marginTop="@dimen/space_16"
+        android:text="@string/label__3"
         android:textColor="@color/text_primary"
-        android:textSize="32sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.DirectVC.Code" />
     <TextView
         android:id="@+id/tv_pairing_instructions"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="@dimen/space_8"
         android:gravity="center"
         android:maxWidth="280dp"
-        android:text="Confirm this code matches the code on User's device."
-        android:textColor="@color/text_muted"
-        android:textSize="13sp"
-        android:visibility="gone" />
+        android:text="@string/confirm_this_code_matches_the_code_on_user_s_device"
+        android:textColor="@color/text_secondary"
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
     <LinearLayout
         android:id="@+id/pairing_actions"
         android:layout_width="wrap_content"
@@ -53,23 +50,26 @@
         <Button
             android:id="@+id/btn_reject_code"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/bg_danger_button"
             android:paddingStart="20dp"
             android:paddingEnd="20dp"
-            android:text="Reject"
-            android:textColor="@color/white" />
+            android:text="@string/reject"
+            android:textAppearance="@style/TextAppearance.DirectVC.Status"
+            style="@style/Widget.DirectVC.Danger"
+            android:textAllCaps="false" />
         <Button
             android:id="@+id/btn_match_code"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="16dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_16"
             android:background="@drawable/bg_success_button"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:text="Match"
-            android:textColor="@color/white"
-            android:textStyle="bold" />
+            android:paddingStart="@dimen/space_24"
+            android:paddingEnd="@dimen/space_24"
+            android:text="@string/match"
+            android:textAppearance="@style/TextAppearance.DirectVC.Status"
+            style="@style/Widget.DirectVC.Primary"
+            android:textAllCaps="false" />
     </LinearLayout>
     <LinearLayout
         android:id="@+id/terminal_approval_card"
@@ -79,7 +79,7 @@
         android:background="@drawable/bg_terminal_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="16dp"
+        android:padding="@dimen/space_16"
         android:visibility="gone">
         <TextView
             android:id="@+id/tv_approval_command"
@@ -87,26 +87,27 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:fontFamily="monospace"
-            android:text="approve --------"
-            android:textColor="#00E676"
-            android:textSize="14sp" />
+            android:text="@string/approve"
+            android:textColor="@color/dot_green"
+            android:textAppearance="@style/TextAppearance.DirectVC.Status" />
         <Button
             android:id="@+id/btn_copy_approval"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_glass_dock"
-            android:text="Copy"
-            android:textColor="@color/white"
-            android:textSize="12sp" />
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_secondary_button"
+            android:text="@string/copy"
+            android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+            style="@style/Widget.DirectVC.Secondary"
+            android:textAllCaps="false" />
     </LinearLayout>
     <TextView
         android:id="@+id/tv_awaiting_approval"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="@dimen/space_12"
         android:gravity="center"
-        android:text="Run approval command on your VM terminal."
-        android:textColor="@color/text_muted"
-        android:textSize="13sp"
-        android:visibility="gone" />
+        android:text="@string/run_approval_command_on_your_vm_terminal"
+        android:textColor="@color/text_secondary"
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
 </LinearLayout>

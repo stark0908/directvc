@@ -19,15 +19,15 @@ internal class PermissionRequiredRenderer(private val views: ScreenViews, privat
 
         views.ivStatusIcon.visibility = View.VISIBLE
         views.ivStatusIcon.setImageResource(android.R.drawable.ic_dialog_alert)
-        views.tvWaitingText.text = "Permissions Required"
+        views.tvWaitingText.text = views.string(R.string.permissions_required)
         views.tvWaitingSubtext.text = if (state.isPermanentlyDenied) {
-            "Camera and Microphone permissions were permanently denied. Please grant them in System Settings to make calls."
+            views.string(R.string.camera_and_microphone_permissions_were_permanently_denied_plea)
         } else {
-            "DirectVC requires camera and microphone permissions for direct hardware-accelerated video calls."
+            views.string(R.string.directvc_requires_camera_and_microphone_permissions_for_direct)
         }
 
         views.btnStateAction.visibility = View.VISIBLE
-        views.btnStateAction.text = if (state.isPermanentlyDenied) "Open Settings" else "Grant Permissions"
+        views.btnStateAction.text = if (state.isPermanentlyDenied) views.string(R.string.open_settings) else views.string(R.string.grant_permissions)
         views.btnStateAction.setOnClickListener { dispatch(UiAction.RequestPermissions(state.isPermanentlyDenied)) }
     }
 }

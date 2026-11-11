@@ -18,31 +18,30 @@
                 android:layout_width="104dp"
                 android:layout_height="104dp"
                 android:background="@drawable/bg_avatar_circle">
-                <TextView
+                <ImageView
                     android:id="@+id/tv_peer_avatar_initial"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:layout_gravity="center"
-                    android:text="U"
-                    android:textColor="@color/text_primary"
-                    android:textSize="40sp"
-                    android:textStyle="bold" />
+                    android:src="@drawable/ic_status_wait"
+                    android:importantForAccessibility="no"
+                    app:tint="@color/text_secondary" />
             </FrameLayout>
             <View
                 android:id="@+id/peer_presence_ring"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
                 android:layout_gravity="bottom|end"
-                android:layout_marginEnd="4dp"
-                android:layout_marginBottom="4dp"
+                android:layout_marginEnd="@dimen/space_4"
+                android:layout_marginBottom="@dimen/space_4"
                 android:background="@drawable/bg_presence_badge_red" />
         </FrameLayout>
         <ImageView
             android:id="@+id/iv_status_icon"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:layout_marginBottom="16dp"
-            android:contentDescription="Status Icon"
+            android:layout_marginBottom="@dimen/space_16"
+            android:contentDescription="@string/status_icon"
             app:tint="@color/text_primary"
             android:visibility="gone" />
         <ProgressBar
@@ -58,78 +57,82 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="DirectVC"
+            android:text="@string/directvc"
             android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/TextAppearance.DirectVC.Display" />
         <TextView
             android:id="@+id/tv_waiting_subtext"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/space_8"
             android:gravity="center"
             android:lineSpacingExtra="3dp"
             android:maxWidth="280dp"
-            android:text="Direct peer-to-peer encrypted video calling."
-            android:textColor="@color/text_muted"
-            android:textSize="14sp" />
+            android:text="@string/direct_peer_to_peer_encrypted_video_calling"
+            android:textColor="@color/text_secondary"
+            android:textAppearance="@style/TextAppearance.DirectVC.Status" />
         <TextView
             android:id="@+id/tv_call_ended_duration"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="@dimen/space_16"
             android:background="@drawable/bg_duration_badge"
-            android:paddingStart="16dp"
+            android:paddingStart="@dimen/space_16"
             android:paddingTop="6dp"
-            android:paddingEnd="16dp"
+            android:paddingEnd="@dimen/space_16"
             android:paddingBottom="6dp"
-            android:text="Duration: 00:00 • User"
+            android:text="@string/duration_00_00_user"
             android:textColor="@color/text_primary"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            android:visibility="gone"
+            android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
         <Button
             android:id="@+id/btn_state_action"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:background="@drawable/bg_primary_button"
             android:minWidth="180dp"
-            android:text="Continue"
-            android:textColor="@color/white"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            android:text="@string/action_continue"
+            android:visibility="gone"
+            android:textAppearance="@style/TextAppearance.DirectVC.Body"
+            style="@style/Widget.DirectVC.Primary"
+            android:textAllCaps="false" />
         <Button
             android:id="@+id/btn_start_call"
             android:layout_width="wrap_content"
-            android:layout_height="52dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
-            android:background="@drawable/bg_start_call_green"
+            android:background="@drawable/bg_success_button"
             android:drawableStart="@drawable/ic_call_start"
             android:drawablePadding="10dp"
-            android:paddingStart="32dp"
+            android:paddingStart="@dimen/space_32"
             android:paddingEnd="36dp"
-            android:text="Start Call"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            android:text="@string/start_call"
+            android:visibility="gone"
+            android:textAppearance="@style/TextAppearance.DirectVC.Body"
+            style="@style/Widget.DirectVC.Primary"
+            android:textAllCaps="false" />
         <include
             layout="@layout/environment_setup" />
         <Button
             android:id="@+id/btn_reset_pairing"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_glass_dock"
-            android:text="Reset pairing"
-            android:textColor="@color/white"
-            android:visibility="gone" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_12"
+            android:background="@drawable/bg_secondary_button"
+            android:text="@string/reset_pairing_2"
+            android:visibility="gone"
+            android:textAppearance="@style/TextAppearance.DirectVC.Status"
+            style="@style/Widget.DirectVC.Secondary"
+            android:textAllCaps="false" />
         <Button
             android:id="@+id/btn_share_logs"
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone" />
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:textAppearance="@style/TextAppearance.DirectVC.Status"
+            style="@style/Widget.DirectVC.Primary"
+            android:textAllCaps="false" />
     </LinearLayout>
     <ImageButton
         android:id="@+id/btn_cancel_outgoing_call"
@@ -137,12 +140,13 @@
         android:layout_height="56dp"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="44dp"
-        android:background="@drawable/bg_circle_button_red"
-        android:contentDescription="Cancel Call"
+        android:background="@drawable/bg_end_call_button"
+        android:contentDescription="@string/cancel_call"
         android:elevation="12dp"
         android:src="@drawable/ic_call_end"
-        app:tint="@color/white"
-        android:visibility="gone" />
+        app:tint="@color/on_color"
+        android:visibility="gone"
+        style="@style/Widget.DirectVC.CallControl" />
     <LinearLayout
         android:id="@+id/incoming_call_actions"
         android:layout_width="wrap_content"
@@ -156,19 +160,21 @@
             android:id="@+id/btn_decline_call"
             android:layout_width="56dp"
             android:layout_height="56dp"
-            android:background="@drawable/bg_circle_button_red"
-            android:contentDescription="Decline Call"
+            android:background="@drawable/bg_end_call_button"
+            android:contentDescription="@string/decline_call"
             android:src="@drawable/ic_call_end"
-            app:tint="@color/white" />
+            app:tint="@color/on_color"
+            style="@style/Widget.DirectVC.CallControl" />
         <ImageButton
             android:id="@+id/btn_accept_call"
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:layout_marginStart="44dp"
             android:background="@drawable/bg_circle_button_green"
-            android:contentDescription="Accept Call"
+            android:contentDescription="@string/accept_call"
             android:rotation="135"
             android:src="@drawable/ic_call_end"
-            app:tint="@color/white" />
+            app:tint="@color/on_color"
+            style="@style/Widget.DirectVC.CallControl" />
     </LinearLayout>
 </merge>

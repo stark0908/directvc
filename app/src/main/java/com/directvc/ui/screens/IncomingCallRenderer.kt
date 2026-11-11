@@ -17,10 +17,9 @@ internal class IncomingCallRenderer(private val views: ScreenViews, private val 
 
         views.peerAvatarContainer.visibility = View.VISIBLE
         views.peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_green)
-        views.tvPeerAvatarInitial.text = state.peerName.firstOrNull()?.uppercase() ?: "U"
 
-        views.tvWaitingText.text = "${state.peerName} is Calling"
-        views.tvWaitingSubtext.text = "Incoming encrypted 1080p video call"
+        views.tvWaitingText.text = views.string(R.string.label_1_s_is_calling, state.peerName)
+        views.tvWaitingSubtext.text = views.string(R.string.incoming_encrypted_1080p_video_call)
 
         views.btnStartCall.visibility = View.GONE
         views.btnCancelOutgoingCall.visibility = View.GONE
