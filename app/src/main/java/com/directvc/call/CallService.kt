@@ -27,10 +27,12 @@ class CallService : Service() {
 
         const val ACTION_START_CALL = "com.directvc.action.START_CALL"
         const val ACTION_STOP_CALL = "com.directvc.action.STOP_CALL"
+        const val ACTION_TRANSFER_CALL = "com.directvc.action.TRANSFER_CALL"
         const val ACTION_UPDATE_SHARING = "com.directvc.action.UPDATE_SHARING"
         const val EXTRA_SHARING_ACTIVE = "extra_sharing_active"
 
         const val EXTRA_CALL_ID = "sharing_call_id"
+        const val EXTRA_PREVIOUS_CALL_ID = "previous_call_id"
         const val EXTRA_REQUEST_ID = "sharing_request_id"
     }
 
@@ -71,6 +73,10 @@ class CallService : Service() {
                     releaseLocks()
                     stopSelf(startId)
                 }
+            }
+            ACTION_TRANSFER_CALL -> {
+                callScope.transfer(intent.getStringExtra(EXTRA_PREVIOUS_CALL_ID), intent.getStringExtra(EXTRA_CALL_ID))
+                if (callScope.attemptId == null) stopSelf(startId)
             }
             ACTION_STOP_CALL -> {
                 if (!callScope.stop(intent.getStringExtra(EXTRA_CALL_ID))) {

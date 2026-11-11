@@ -947,7 +947,14 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 }
             }
             CallEffectKind.BEGIN_HANDSHAKE -> beginAcceptedCallHandshake()
-            CallEffectKind.CLEANUP_REJOIN -> terminateCallLocally(expectedId = effect.id, rejoining = true)
+            CallEffectKind.CLEANUP_REJOIN -> {
+                startService(Intent(this, CallService::class.java).apply {
+                    action = CallService.ACTION_TRANSFER_CALL
+                    putExtra(CallService.EXTRA_PREVIOUS_CALL_ID, effect.id)
+                    putExtra(CallService.EXTRA_CALL_ID, activeCallAttemptId)
+                })
+                terminateCallLocally(expectedId = effect.id, rejoining = true)
+            }
             CallEffectKind.CLEANUP_END -> {
                 terminateCallLocally(expectedId = effect.id)
                 callController.dispatch(CallEvent.Released(effect.id))

@@ -16,4 +16,10 @@ class ForegroundCallScope {
         attemptId = null
         return true
     }
+
+    fun transfer(previousId: String?, id: String?): Boolean {
+        if (previousId == null || previousId != attemptId || id.isNullOrBlank()) return false
+        attemptId = id
+        return true
+    }
 }

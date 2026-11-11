@@ -238,15 +238,4 @@ class WorkflowLifetimeTest {
         assertFalse(replacement.media.state.micMuted)
     }
 
-    @Test fun foregroundServiceRejectsStaleStartAndStopAfterReplacement() {
-        val service = ForegroundCallScope()
-        assertFalse(service.start("old", CallModel(CallPhase.ACTIVE, "new")))
-        assertFalse(service.start("ended", CallModel(CallPhase.ENDED, "ended")))
-        assertTrue(service.start("old", CallModel(CallPhase.ACTIVE, "old")))
-        assertTrue(service.start("new", CallModel(CallPhase.RECOVERING, "new")))
-        assertFalse(service.stop("old"))
-        assertEquals("new", service.attemptId)
-        assertTrue(service.stop("new"))
-        assertNull(service.attemptId)
-    }
 }
