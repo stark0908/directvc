@@ -87,6 +87,7 @@ class PairingController(
 
     private fun execute(id: String, effect: PairingEffect) {
         if (effect == PairingEffect.Disconnect) {
+            if (state.phase == PairingPhase.APPROVAL && protocolId == id) protocolId = null
             try {
                 clients.remove(id)?.disconnect()
             } catch (e: Exception) {
