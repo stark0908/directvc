@@ -148,4 +148,50 @@ class MainActivityMediaTest {
         assertFalse("Unlock must clear the peer's paused overlay",
             messages.last { it.getString("t") == "video_paused" }.getBoolean("on"))
     }
+
+    @Test fun proximitySensorHeldOnlyWhileEveryVideoIsOff() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        shadowOf(app.getSystemService(android.os.PowerManager::class.java))
+            .setIsWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, true)
+        val graph = app.graph
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.mediaController.begin("call", true)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        activity.setTheme(R.style.Theme_DirectVC)
+        activity.setContentView(R.layout.activity_main)
+        fun field(name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val views = ScreenViews(activity.findViewById(R.id.root_container))
+        val local = field("local").get(activity) as UiLocalState
+        val chrome = CallChromeRenderer(views, local, Handler(Looper.getMainLooper())) {}
+        field("views").set(activity, views)
+        field("chrome").set(activity, chrome)
+        field("screenRenderer").set(activity, ScreenRenderer(views, local, chrome) {})
+        val render = MainActivity::class.java.getDeclaredMethod("setUiState", UiState::class.java).apply { isAccessible = true }
+        val sync = MainActivity::class.java.getDeclaredMethod("syncProximitySensor").apply { isAccessible = true }
+        val lock = com.directvc.call.AudioRouter::class.java.getDeclaredField("proximityWakeLock").apply { isAccessible = true }
+        fun held() = (lock.get(graph.audioRouter) as android.os.PowerManager.WakeLock?)?.isHeld == true
+        fun media(change: () -> Unit) { change(); sync.invoke(activity) }
+
+        render.invoke(activity, UiState.InCall())
+        assertFalse("Both cameras on", held())
+        media { graph.mediaController.camera("call", true) }
+        assertFalse("Peer camera still on", held())
+        media { graph.mediaController.peer("call", PeerMediaFacts(cameraOn = false)) }
+        assertTrue("Every video off", held())
+        media { graph.mediaController.camera("call", false) }
+        assertFalse("Local camera back on", held())
+        media { graph.mediaController.camera("call", true) }
+        assertTrue(held())
+        media { graph.mediaController.peer("call", PeerMediaFacts(cameraOn = true)) }
+        assertFalse("Peer camera back on", held())
+        media { graph.mediaController.peer("call", PeerMediaFacts(cameraOn = false)) }
+        assertTrue(held())
+        render.invoke(activity, UiState.CallEnded(attemptId = "call"))
+        assertFalse("Released when the call screen closes", held())
+        assertFalse("Screen share is video", UiState.InCall(isCameraOff = true, isRemoteCameraOff = true,
+            isScreenSharing = true).usesProximitySensor)
+        chrome.detach()
+    }
 }

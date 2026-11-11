@@ -73,7 +73,10 @@ sealed class UiState {
         val audioDevice: AudioDevice? = null,
         val isBluetoothAvailable: Boolean = false,
         val mediaRestrictions: List<String> = emptyList()
-    ) : UiState()
+    ) : UiState() {
+        /** Proximity screen-off is for ear-held calls, so only while no video is enabled on either side. */
+        val usesProximitySensor: Boolean get() = isCameraOff && !isScreenSharing && isRemoteCameraOff
+    }
 
     // 7. Clean Call Termination (Non-Error)
     data class CallEnded(

@@ -330,21 +330,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun setUiState(newState: UiState) {
         runOnUiThread {
-            // Call-scoped proximity sensor: Active ONLY during InCall
             val wasInCall = currentUiState is UiState.InCall
             val isInCall = newState is UiState.InCall
-            if (isInCall && !wasInCall) {
-                audioRouter.startProximitySensor()
-            } else if (!isInCall && wasInCall) {
-                audioRouter.stopProximitySensor()
-            }
-
             if (newState !is UiState.InCall && graph.screen.value != newState) {
                 graph.setUiState(newState)
             }
             val screen = if (newState is UiState.InCall) mediaController.state.applyTo(newState)
                 .copy(isInPictureInPicture = isInPictureInPictureMode) else newState
             currentUiState = screen
+            syncProximitySensor()
             screenRenderer.render(screenModel())
             if (local.settingsOpen && isInCall != wasInCall) renderSettingsContents()
             if (isInCall) {
@@ -354,6 +348,13 @@ class MainActivity : AppCompatActivity() {
             if (isInCall && !wasInCall) startCallTimer()
             else if (!isInCall && wasInCall) stopCallTimer()
         }
+    }
+
+    /** Call-scoped proximity sensor: held only in a call while every video (local, screen, peer) is off. */
+    private fun syncProximitySensor() {
+        val call = currentUiState as? UiState.InCall
+        if (call != null && mediaController.state.applyTo(call).usesProximitySensor) audioRouter.startProximitySensor()
+        else audioRouter.stopProximitySensor()
     }
 
     private fun updatePresenceDots(serverConnected: Boolean, peerOnline: Boolean) {
@@ -741,6 +742,7 @@ class MainActivity : AppCompatActivity() {
                 graph.mediaChanges.observe {
                     clampDisplayRefreshRate(if (it.sharing) 60f else 30f)
                     updateSheetAudioRoutingUI()
+                    syncProximitySensor()
                 },
                 graph.uiRequest.observe { request -> if (request != null && graph.consumeUiRequest(request)) {
                     when (request) {
