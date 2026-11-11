@@ -93,7 +93,7 @@ class UiVerificationTest {
 
     @Test
     fun testInCallMuteAndCameraOffIndicatorsUseCleanOverlay() {
-        val layout = File("src/main/res/layout/activity_main.xml").readText()
+        val layout = File("src/main/res/layout/environment_call.xml").readText()
         val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText().replace("views.", "").replace("local.", "")
         assertTrue(layout.contains("@+id/iv_remote_mute_indicator"))
         assertTrue(layout.contains("android:background=\"#18181B\""))
@@ -104,7 +104,7 @@ class UiVerificationTest {
 
     @Test
     fun testVideoFocusSwapsTracksWithoutResizingSurfaceViews() {
-        val layout = File("src/main/res/layout/activity_main.xml").readText()
+        val layout = File("src/main/res/layout/environment_call.xml").readText()
         val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText().replace("views.", "").replace("local.", "")
         val remoteRenderer = layout.substringAfter("@+id/remote_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
         val localRenderer = layout.substringAfter("@+id/local_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")

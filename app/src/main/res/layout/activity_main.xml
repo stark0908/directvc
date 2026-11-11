@@ -1,93 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_canvas"
     android:keepScreenOn="true">
-
-    <!-- 1. Fullscreen Remote Video Surface -->
-    <org.webrtc.SurfaceViewRenderer
-        android:id="@+id/remote_video_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:visibility="gone" />
-
-    <!-- 2. Centered Rotating Single-Circle Spinner on Network Drop -->
-    <ProgressBar
-        android:id="@+id/pb_network_drop"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:layout_gravity="center"
-        android:indeterminate="true"
-        android:indeterminateTint="@color/white"
-        android:elevation="26dp"
-        android:visibility="gone" />
-
-    <!-- 3. Remote Video Paused Placeholder Overlay (Pocket/Screen-Off Mode) -->
-    <LinearLayout
-        android:id="@+id/remote_video_paused_overlay"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#18181B"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="32dp"
-        android:visibility="gone">
-
-        <!-- Pure Clean Circular Avatar (Bug 7: zero text clutter) -->
-        <FrameLayout
-            android:layout_width="104dp"
-            android:layout_height="104dp"
-            android:background="@drawable/bg_avatar_paused">
-
-            <TextView
-                android:id="@+id/tv_paused_avatar_initial"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:text="U"
-                android:textColor="@color/white"
-                android:textSize="36sp"
-                android:textStyle="bold" />
-        </FrameLayout>
-
-        <TextView
-            android:id="@+id/tv_remote_paused_title"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Video Paused"
-            android:textColor="@color/white"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/tv_remote_paused_subtext"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center"
-            android:text=""
-            android:textColor="#A1A1AA"
-            android:textSize="14sp"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <!-- 4. Local Video Preview Surface (Top-Right PiP - Anchored below Settings at 84dp, Bug 5) -->
-    <org.webrtc.SurfaceViewRenderer
-        android:id="@+id/local_video_view"
-        android:layout_width="110dp"
-        android:layout_height="165dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="84dp"
-        android:layout_marginEnd="16dp"
-        android:elevation="6dp"
-        android:visibility="gone" />
-
-    <!-- 5. Top-Left Ambient Reachability Dots (Server & Peer - Bare Dots, Bug 14) -->
+    <include
+        layout="@layout/environment_call" />
     <LinearLayout
         android:id="@+id/ll_status_indicators"
         android:layout_width="wrap_content"
@@ -98,15 +19,11 @@
         android:elevation="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
-
-        <!-- Dot 1: Server Reachability -->
         <View
             android:id="@+id/view_dot_server"
             android:layout_width="8dp"
             android:layout_height="8dp"
             android:background="@drawable/bg_dot_red" />
-
-        <!-- Dot 2: Peer Online Presence -->
         <View
             android:id="@+id/view_dot_peer"
             android:layout_width="8dp"
@@ -114,89 +31,6 @@
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_dot_red" />
     </LinearLayout>
-
-    <!-- 6. In-Call Duration Timer (Top Center, Clean text with drop shadow, Screen 6) -->
-    <TextView
-        android:id="@+id/tv_call_timer"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="28dp"
-        android:elevation="8dp"
-        android:fontFamily="monospace"
-        android:shadowColor="#80000000"
-        android:shadowDx="0"
-        android:shadowDy="2"
-        android:shadowRadius="4"
-        android:text="00:00"
-        android:textColor="@color/white"
-        android:textSize="14sp"
-        android:visibility="gone" />
-
-    <ImageView
-        android:id="@+id/iv_remote_mute_indicator"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="52dp"
-        android:contentDescription="Peer microphone muted"
-        android:elevation="8dp"
-        android:src="@drawable/ic_mic_off"
-        android:visibility="gone"
-        app:tint="#FFFF6B6B" />
-
-    <!-- 7. Screen Sharing Active Indicator -->
-    <TextView
-        android:id="@+id/tv_screen_share_indicator"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="56dp"
-        android:background="#99000000"
-        android:elevation="8dp"
-        android:paddingStart="12dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="6dp"
-        android:text="Sharing Screen"
-        android:textColor="@color/white"
-        android:textSize="13sp"
-        android:visibility="gone" />
-
-    <!-- 8. Floating In-Call Reconnecting Pill Banner -->
-    <TextView
-        android:id="@+id/tv_reconnecting_banner"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="88dp"
-        android:background="@drawable/bg_warning_pill"
-        android:elevation="8dp"
-        android:paddingStart="16dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="6dp"
-        android:text="Reconnecting…"
-        android:textColor="@color/white"
-        android:textSize="13sp"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/tv_media_restrictions"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="128dp"
-        android:layout_marginHorizontal="16dp"
-        android:background="#CC18181B"
-        android:elevation="8dp"
-        android:padding="8dp"
-        android:textColor="@color/white"
-        android:textSize="13sp"
-        android:accessibilityLiveRegion="polite"
-        android:visibility="gone" />
-
-    <!-- 9. Settings Gear Icon (Persistent Header Action, Bug 1 & Screen 8) -->
     <ImageButton
         android:id="@+id/btn_server_settings"
         android:layout_width="44dp"
@@ -210,401 +44,8 @@
         android:padding="8dp"
         android:src="@drawable/ic_settings"
         app:tint="@color/text_primary" />
-
-    <!-- 10. Central Card Layout (Unboxed Clean Aesthetic, Bug 10) -->
-    <LinearLayout
-        android:id="@+id/waiting_layout"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="28dp">
-
-        <!-- Large Peer Avatar with Corner Presence Badge (Screen 3 & 4) -->
-        <FrameLayout
-            android:id="@+id/peer_avatar_container"
-            android:layout_width="104dp"
-            android:layout_height="104dp"
-            android:layout_marginBottom="20dp">
-
-            <!-- Circular Avatar -->
-            <FrameLayout
-                android:layout_width="104dp"
-                android:layout_height="104dp"
-                android:background="@drawable/bg_avatar_circle">
-
-                <TextView
-                    android:id="@+id/tv_peer_avatar_initial"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:text="U"
-                    android:textColor="@color/text_primary"
-                    android:textSize="40sp"
-                    android:textStyle="bold" />
-            </FrameLayout>
-
-            <!-- 18dp Corner Presence Dot Badge -->
-            <View
-                android:id="@+id/peer_presence_ring"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:layout_gravity="bottom|end"
-                android:layout_marginEnd="4dp"
-                android:layout_marginBottom="4dp"
-                android:background="@drawable/bg_presence_badge_red" />
-        </FrameLayout>
-
-        <!-- Legacy Alert/Info Icon (Kept for Permission/Error states only) -->
-        <ImageView
-            android:id="@+id/iv_status_icon"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginBottom="16dp"
-            android:contentDescription="Status Icon"
-            app:tint="@color/text_primary"
-            android:visibility="gone" />
-
-        <ProgressBar
-            android:id="@+id/pb_connecting"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginBottom="20dp"
-            android:indeterminate="true"
-            android:indeterminateTint="@color/text_primary"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/tv_waiting_text"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="DirectVC"
-            android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tv_waiting_subtext"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:lineSpacingExtra="3dp"
-            android:maxWidth="280dp"
-            android:text="Direct peer-to-peer encrypted video calling."
-            android:textColor="@color/text_muted"
-            android:textSize="14sp" />
-
-        <!-- Call Ended Duration Badge (Bug 15 & Screen 7) -->
-        <TextView
-            android:id="@+id/tv_call_ended_duration"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_duration_badge"
-            android:paddingStart="16dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="6dp"
-            android:text="Duration: 00:00 • User"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <Button
-            android:id="@+id/btn_state_action"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginTop="28dp"
-            android:background="@drawable/bg_primary_button"
-            android:minWidth="180dp"
-            android:text="Continue"
-            android:textColor="@color/white"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <Button
-            android:id="@+id/btn_start_call"
-            android:layout_width="wrap_content"
-            android:layout_height="52dp"
-            android:layout_marginTop="28dp"
-            android:background="@drawable/bg_start_call_green"
-            android:drawableStart="@drawable/ic_call_start"
-            android:drawablePadding="10dp"
-            android:paddingStart="32dp"
-            android:paddingEnd="36dp"
-            android:text="Start Call"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <!-- One-Time Cryptographic Pairing Container -->
-        <LinearLayout
-            android:id="@+id/pairing_container"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <Button
-                android:id="@+id/btn_start_pairing"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_primary_button"
-                android:paddingStart="28dp"
-                android:paddingEnd="28dp"
-                android:text="Start Pairing"
-                android:textColor="@color/white"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tv_pairing_code"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:fontFamily="monospace"
-                android:letterSpacing="0.15"
-                android:text="----  ----"
-                android:textColor="@color/text_primary"
-                android:textSize="32sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/tv_pairing_instructions"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:maxWidth="280dp"
-                android:text="Confirm this code matches the code on User's device."
-                android:textColor="@color/text_muted"
-                android:textSize="13sp"
-                android:visibility="gone" />
-
-            <LinearLayout
-                android:id="@+id/pairing_actions"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <Button
-                    android:id="@+id/btn_reject_code"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:background="@drawable/bg_danger_button"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:text="Reject"
-                    android:textColor="@color/white" />
-
-                <Button
-                    android:id="@+id/btn_match_code"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="16dp"
-                    android:background="@drawable/bg_success_button"
-                    android:paddingStart="24dp"
-                    android:paddingEnd="24dp"
-                    android:text="Match"
-                    android:textColor="@color/white"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Monospace Terminal Card for Approval with 1-Tap Copy (Bug 13) -->
-            <LinearLayout
-                android:id="@+id/terminal_approval_card"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:background="@drawable/bg_terminal_card"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="16dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tv_approval_command"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="monospace"
-                    android:text="approve --------"
-                    android:textColor="#00E676"
-                    android:textSize="14sp" />
-
-                <Button
-                    android:id="@+id/btn_copy_approval"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_glass_dock"
-                    android:text="Copy"
-                    android:textColor="@color/white"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tv_awaiting_approval"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:gravity="center"
-                android:text="Run approval command on your VM terminal."
-                android:textColor="@color/text_muted"
-                android:textSize="13sp"
-                android:visibility="gone" />
-        </LinearLayout>
-
-        <!-- Pairing recovery action -->
-        <Button
-            android:id="@+id/btn_reset_pairing"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/bg_glass_dock"
-            android:text="Reset pairing"
-            android:textColor="@color/white"
-            android:visibility="gone" />
-
-        <!-- Hidden Compatibility Anchor -->
-        <Button
-            android:id="@+id/btn_share_logs"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <!-- 11. Bottom Call Invitation Actions (Floating Circular Buttons, Bug 11) -->
-
-    <!-- Outgoing Call Cancel Button (Bottom Floating Red Circle) -->
-    <ImageButton
-        android:id="@+id/btn_cancel_outgoing_call"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="44dp"
-        android:background="@drawable/bg_circle_button_red"
-        android:contentDescription="Cancel Call"
-        android:elevation="12dp"
-        android:src="@drawable/ic_call_end"
-        app:tint="@color/white"
-        android:visibility="gone" />
-
-    <!-- Incoming Call Action Buttons (Bottom Floating Circular Circles: Decline & Accept) -->
-    <LinearLayout
-        android:id="@+id/incoming_call_actions"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="44dp"
-        android:elevation="12dp"
-        android:orientation="horizontal"
-        android:visibility="gone">
-
-        <!-- Decline Call (Red Circle) -->
-        <ImageButton
-            android:id="@+id/btn_decline_call"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:background="@drawable/bg_circle_button_red"
-            android:contentDescription="Decline Call"
-            android:src="@drawable/ic_call_end"
-            app:tint="@color/white" />
-
-        <!-- Accept Call (Green Circle) -->
-        <ImageButton
-            android:id="@+id/btn_accept_call"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:layout_marginStart="44dp"
-            android:background="@drawable/bg_circle_button_green"
-            android:contentDescription="Accept Call"
-            android:rotation="135"
-            android:src="@drawable/ic_call_end"
-            app:tint="@color/white" />
-    </LinearLayout>
-
-    <!-- 12. Floating 5-Button In-Call Controls Dock (No Pill Container, Bug 3 & 4) -->
-    <LinearLayout
-        android:id="@+id/controls_layout"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="36dp"
-        android:elevation="16dp"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:visibility="gone">
-
-        <!-- Button 1: Mute Mic -->
-        <ImageButton
-            android:id="@+id/btn_mute"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:background="@drawable/bg_call_button"
-            android:contentDescription="Mute Audio"
-            android:elevation="4dp"
-            android:src="@drawable/ic_mic_on"
-            app:tint="@color/text_primary" />
-
-        <!-- Button 2: Toggle Camera -->
-        <ImageButton
-            android:id="@+id/btn_camera_toggle"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:layout_marginStart="14dp"
-            android:background="@drawable/bg_call_button"
-            android:contentDescription="Toggle Video"
-            android:elevation="4dp"
-            android:src="@drawable/ic_camera_on"
-            app:tint="@color/text_primary" />
-
-        <!-- Button 3: Share Screen -->
-        <ImageButton
-            android:id="@+id/btn_screen_share"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:layout_marginStart="14dp"
-            android:background="@drawable/bg_call_button"
-            android:contentDescription="Share Screen"
-            android:elevation="4dp"
-            android:src="@drawable/ic_screen_share"
-            app:tint="@color/text_primary" />
-
-        <!-- Button 4: Flip Camera -->
-        <ImageButton
-            android:id="@+id/btn_switch_camera"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:layout_marginStart="14dp"
-            android:background="@drawable/bg_call_button"
-            android:contentDescription="Switch Camera"
-            android:elevation="4dp"
-            android:src="@drawable/ic_switch_camera"
-            app:tint="@color/text_primary" />
-
-        <!-- Button 5: End Call -->
-        <ImageButton
-            android:id="@+id/btn_end_call"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:layout_marginStart="14dp"
-            android:background="@drawable/bg_end_call_button"
-            android:contentDescription="End Call"
-            android:elevation="6dp"
-            android:src="@drawable/ic_call_end"
-            app:tint="@color/white" />
-    </LinearLayout>
-
-    <!-- On-screen Status Line (Debug Builds Only) -->
+    <include
+        layout="@layout/environment_resting" />
     <TextView
         android:id="@+id/tv_debug_status"
         android:layout_width="match_parent"
@@ -617,8 +58,6 @@
         android:textColor="#88FFFFFF"
         android:textSize="11sp"
         android:visibility="gone" />
-
-    <!-- 13. Developer Diagnostics In-Activity Overlay (Zero Lifecycle Disruption) -->
     <FrameLayout
         android:id="@+id/diagnostics_container"
         android:layout_width="match_parent"
@@ -626,21 +65,17 @@
         android:background="#E60A0A0A"
         android:elevation="50dp"
         android:visibility="gone">
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:padding="16dp">
-
-            <!-- Diagnostics Header Bar -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingBottom="12dp">
-
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -649,7 +84,6 @@
                     android:textColor="#00E676"
                     android:textSize="16sp"
                     android:textStyle="bold" />
-
                 <Button
                     android:id="@+id/btn_diag_copy"
                     android:layout_width="wrap_content"
@@ -658,7 +92,6 @@
                     android:text="Copy"
                     android:textColor="@color/white"
                     android:textSize="12sp" />
-
                 <Button
                     android:id="@+id/btn_diag_share"
                     android:layout_width="wrap_content"
@@ -668,7 +101,6 @@
                     android:text="Share"
                     android:textColor="@color/white"
                     android:textSize="12sp" />
-
                 <Button
                     android:id="@+id/btn_diag_close"
                     android:layout_width="wrap_content"
@@ -679,14 +111,11 @@
                     android:textColor="@color/white"
                     android:textSize="12sp" />
             </LinearLayout>
-
-            <!-- Scrollable Monospace Telemetry Body -->
             <ScrollView
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:fadeScrollbars="false"
                 android:fillViewport="true">
-
                 <TextView
                     android:id="@+id/tv_diag_text"
                     android:layout_width="match_parent"
@@ -699,8 +128,6 @@
             </ScrollView>
         </LinearLayout>
     </FrameLayout>
-
-    <!-- 14. Settings Bottom Sheet Modal (Clean White Sheet, Screen 8) -->
     <FrameLayout
         android:id="@+id/settings_modal_backdrop"
         android:layout_width="match_parent"
@@ -710,7 +137,6 @@
         android:clickable="true"
         android:focusable="true"
         android:visibility="gone">
-
         <LinearLayout
             android:id="@+id/settings_modal_sheet"
             android:layout_width="match_parent"
@@ -724,22 +150,17 @@
             android:paddingBottom="36dp"
             android:clickable="true"
             android:focusable="true">
-
-            <!-- Sheet Drag Handle -->
             <View
                 android:layout_width="36dp"
                 android:layout_height="4dp"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginBottom="16dp"
                 android:background="#FFE4E4E7" />
-
-            <!-- Header: Title + Close Button -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
-
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -748,7 +169,6 @@
                     android:textColor="@color/text_primary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
-
                 <TextView
                     android:id="@+id/btn_close_settings"
                     android:layout_width="32dp"
@@ -760,8 +180,6 @@
                     android:textSize="14sp"
                     android:textStyle="bold" />
             </LinearLayout>
-
-            <!-- Dynamic In-Call Settings Section -->
             <LinearLayout
                 android:id="@+id/settings_in_call_section"
                 android:layout_width="match_parent"
@@ -769,8 +187,6 @@
                 android:layout_marginTop="16dp"
                 android:orientation="vertical"
                 android:visibility="gone">
-
-                <!-- In-Call Status Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -778,12 +194,10 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:padding="14dp">
-
                     <FrameLayout
                         android:layout_width="36dp"
                         android:layout_height="36dp"
                         android:background="@drawable/bg_start_call_green">
-
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -793,14 +207,12 @@
                             android:textSize="16sp"
                             android:textStyle="bold" />
                     </FrameLayout>
-
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="12dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
-
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -808,7 +220,6 @@
                             android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
-
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -819,8 +230,6 @@
                             android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>
-
-                <!-- Audio Output Route Segmented 3-Way Picker -->
                 <TextView
                     android:id="@+id/tv_sheet_audio_route"
                     android:layout_width="wrap_content"
@@ -830,13 +239,11 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold" />
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:orientation="horizontal">
-
                     <Button
                         android:id="@+id/btn_sheet_audio_speaker"
                         android:layout_width="0dp"
@@ -847,7 +254,6 @@
                         android:textAllCaps="false"
                         android:textColor="@color/white"
                         android:textSize="12sp" />
-
                     <Button
                         android:id="@+id/btn_sheet_audio_earpiece"
                         android:layout_width="0dp"
@@ -859,7 +265,6 @@
                         android:textAllCaps="false"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
-
                     <Button
                         android:id="@+id/btn_sheet_audio_bluetooth"
                         android:layout_width="0dp"
@@ -872,7 +277,6 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -882,16 +286,12 @@
                     android:textColor="@color/text_muted"
                     android:textSize="11.5sp" />
             </LinearLayout>
-
-            <!-- Standby Settings Section -->
             <LinearLayout
                 android:id="@+id/settings_standby_section"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:orientation="vertical">
-
-                <!-- Pairing Status Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -899,12 +299,10 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:padding="14dp">
-
                     <FrameLayout
                         android:layout_width="36dp"
                         android:layout_height="36dp"
                         android:background="@drawable/bg_avatar_circle">
-
                         <TextView
                             android:id="@+id/tv_sheet_avatar_initial"
                             android:layout_width="wrap_content"
@@ -915,14 +313,12 @@
                             android:textSize="15sp"
                             android:textStyle="bold" />
                     </FrameLayout>
-
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="12dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
-
                         <TextView
                             android:id="@+id/tv_sheet_paired_title"
                             android:layout_width="wrap_content"
@@ -931,7 +327,6 @@
                             android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
-
                         <TextView
                             android:id="@+id/tv_sheet_paired_key"
                             android:layout_width="wrap_content"
@@ -943,8 +338,6 @@
                             android:textSize="11.5sp" />
                     </LinearLayout>
                 </LinearLayout>
-
-                <!-- Server Address Configuration -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -953,7 +346,6 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold" />
-
                 <EditText
                     android:id="@+id/input_sheet_server_url"
                     android:layout_width="match_parent"
@@ -967,7 +359,6 @@
                     android:singleLine="true"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp" />
-
                 <Button
                     android:id="@+id/btn_sheet_save_server"
                     android:layout_width="match_parent"
@@ -979,15 +370,12 @@
                     android:textColor="@color/text_primary"
                     android:textSize="13.5sp"
                     android:textStyle="bold" />
-
-                <!-- Danger Zone -->
                 <View
                     android:id="@+id/divider_sheet_danger"
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:layout_marginTop="16dp"
                     android:background="#FFE8E6E1" />
-
                 <Button
                     android:id="@+id/btn_sheet_reset_pairing"
                     android:layout_width="match_parent"
@@ -1000,8 +388,6 @@
                     android:textSize="13.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
-
-            <!-- Video Quality Expandable Row -->
             <LinearLayout
                 android:id="@+id/row_sheet_video_quality"
                 android:layout_width="match_parent"
@@ -1014,7 +400,6 @@
                 android:paddingEnd="16dp"
                 android:clickable="true"
                 android:focusable="true">
-
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -1023,8 +408,6 @@
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
-
-                <!-- Current Quality Text (HD / FHD) -->
                 <TextView
                     android:id="@+id/tv_sheet_quality_current"
                     android:layout_width="wrap_content"
@@ -1034,16 +417,12 @@
                     android:textColor="@color/text_primary"
                     android:textSize="13sp"
                     android:textStyle="bold" />
-
-                <!-- Network Advisory Dot (Simple Color Dot) -->
                 <View
                     android:id="@+id/view_network_advisory_dot"
                     android:layout_width="10dp"
                     android:layout_height="10dp"
                     android:background="@drawable/bg_dot_advisory_yellow" />
             </LinearLayout>
-
-            <!-- Expandable Quality Options (Two side-by-side boxes in same row) -->
             <LinearLayout
                 android:id="@+id/drawer_sheet_video_quality"
                 android:layout_width="match_parent"
@@ -1051,7 +430,6 @@
                 android:layout_marginTop="6dp"
                 android:orientation="horizontal"
                 android:visibility="gone">
-
                 <Button
                     android:id="@+id/btn_box_quality_hd"
                     android:layout_width="0dp"
@@ -1063,7 +441,6 @@
                     android:textColor="@color/white"
                     android:textSize="13sp"
                     android:textStyle="bold" />
-
                 <Button
                     android:id="@+id/btn_box_quality_fhd"
                     android:layout_width="0dp"
@@ -1077,8 +454,6 @@
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
-
-            <!-- Diagnostics Launcher -->
             <Button
                 android:id="@+id/btn_sheet_diagnostics"
                 android:layout_width="match_parent"
@@ -1089,7 +464,6 @@
                 android:textAllCaps="false"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
-
         </LinearLayout>
     </FrameLayout>
 </FrameLayout>
