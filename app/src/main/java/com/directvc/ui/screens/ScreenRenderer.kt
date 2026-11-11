@@ -32,7 +32,9 @@ class ScreenRenderer(
 
     fun render(model: ScreenModel) {
         TransitionManager.endTransitions(views.rootContainer)
+        // In-call updates (mute, camera, status) change in place; a screen transition there makes the video blink.
         if (previousState != null && previousState != model.state && views.rootContainer.motionEnabled() &&
+            !(previousState is UiState.InCall && model.state is UiState.InCall) &&
             (model.state as? UiState.InCall)?.isInPictureInPicture != true &&
             (previousState as? UiState.InCall)?.isInPictureInPicture != true) {
             val transition = TransitionSet().addTransition(Fade().setDuration(180L)).addTransition(ChangeBounds().setDuration(220L))
@@ -80,6 +82,9 @@ class ScreenRenderer(
         btnServerSettings.alpha = 1f
         val inCall = state as? UiState.InCall
         if (inCall == null) {
+            // Video SurfaceViews are hidden only off the call screen: toggling them recreates the surface (visible blink).
+            remoteVideoView.visibility = View.GONE
+            localVideoView.visibility = View.GONE
             chrome.detach(cancelTransition = false)
             local.areInCallControlsVisible = true
             local.isLocalVideoExpanded = false
@@ -111,7 +116,7 @@ class ScreenRenderer(
             btnStartPairing, tvPairingCode, tvPairingInstructions, pairingActions,
             terminalApprovalCard, tvAwaitingApproval, btnStateAction, btnStartCall,
             btnResetPairing, btnCancelOutgoingCall, incomingCallActions, controlsLayout,
-            tvCallTimer, ivRemoteMuteIndicator, pbNetworkDrop, remoteVideoView, localVideoView,
+            tvCallTimer, ivRemoteMuteIndicator, pbNetworkDrop,
             remoteVideoPausedOverlay, tvRemotePausedTitle, tvRemotePausedSubtext,
             tvReconnectingBanner, tvCallEndedDuration).forEach { it.visibility = View.GONE }
         listOf(btnStateAction, btnStartCall, btnMatchCode, btnRejectCode, btnAcceptCall,
