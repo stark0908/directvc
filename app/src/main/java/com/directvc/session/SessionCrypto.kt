@@ -6,6 +6,7 @@ import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
 import java.security.spec.X509EncodedKeySpec
 import java.util.Arrays
 import javax.crypto.Cipher
@@ -28,17 +29,21 @@ object SessionCrypto {
     private val HKDF_OFFERER_INFO = "DirectVC-offerer-to-answerer-v1".toByteArray(Charsets.UTF_8)
     private val HKDF_ANSWERER_INFO = "DirectVC-answerer-to-offerer-v1".toByteArray(Charsets.UTF_8)
 
+    /** Android 13/14 expose X25519 only under its generic JCA name "XDH" (same curve, same keys). */
+    private fun <T> x25519(get: (String) -> T): T =
+        try { get("X25519") } catch (_: NoSuchAlgorithmException) { get("XDH") }
+
     fun generateEphemeralX25519(): KeyPair {
-        val kpg = KeyPairGenerator.getInstance("X25519")
+        val kpg = x25519 { KeyPairGenerator.getInstance(it) }
         return kpg.generateKeyPair()
     }
 
     fun computeSharedSecret(localPrivateKey: java.security.PrivateKey, peerPublicKeyDer: ByteArray): ByteArray {
         val keySpec = X509EncodedKeySpec(peerPublicKeyDer)
-        val kf = KeyFactory.getInstance("X25519")
+        val kf = x25519 { KeyFactory.getInstance(it) }
         val peerKey = kf.generatePublic(keySpec)
 
-        val ka = KeyAgreement.getInstance("X25519")
+        val ka = x25519 { KeyAgreement.getInstance(it) }
         ka.init(localPrivateKey)
         ka.doPhase(peerKey, true)
         return ka.generateSecret()
