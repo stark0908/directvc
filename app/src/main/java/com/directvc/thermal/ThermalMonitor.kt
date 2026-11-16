@@ -41,6 +41,10 @@ class ThermalMonitor(
 
     private var isRunning = false
 
+    /** Latest thermal status seen, for the diagnostics screen; null while stopped. */
+    @Volatile var lastStatus: Int? = null
+        private set
+
     fun start() {
         if (isRunning) return
         isRunning = true
@@ -68,6 +72,7 @@ class ThermalMonitor(
         }
         handler?.removeCallbacks(pollRunnable)
         isMitigating = false
+        lastStatus = null
     }
 
     override fun onThermalStatusChanged(status: Int) {
@@ -93,6 +98,7 @@ class ThermalMonitor(
     }
 
     fun evaluateThermalState(status: Int, headroom: Float) {
+        lastStatus = status
         val isSevere = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             status >= PowerManager.THERMAL_STATUS_MODERATE
         } else {

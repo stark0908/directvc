@@ -1,6 +1,5 @@
 package com.directvc.ui
 
-import android.content.Context
 import android.os.PowerManager
 import com.directvc.call.MediaWatchdog
 import org.webrtc.RTCStatsReport
@@ -26,6 +25,7 @@ object CallDiagnosticsCollector {
         val rxResolution: String = "Unknown",
         val rxFps: Double = 0.0,
         val receivedVideoPackets: Long = 0,
+        val receivedAudioPackets: Long = 0,
         val decodedVideoFrames: Long = 0,
         val decoderImpl: String = "unknown",
         val transportState: String = "UNKNOWN",
@@ -40,7 +40,8 @@ object CallDiagnosticsCollector {
         val timestampMs: Long = System.currentTimeMillis()
     )
 
-    var latestSnapshot: Snapshot = Snapshot()
+    /** Written on the stats thread, read by the diagnostics screen on the UI thread. */
+    @Volatile var latestSnapshot: Snapshot = Snapshot()
         private set
 
     // Rate calculation state caches
@@ -68,14 +69,12 @@ object CallDiagnosticsCollector {
     }
 
     /**
-     * Executes once per second from the stats ticker.
-     * Coordinates MediaWatchdog, live diagnostics snapshot, and 10s DeviceLog.
+     * Reads one stats report and updates the rate counters. Runs on the stats thread only, so the
+     * per-second report never costs UI-thread time. Acting on the result is [applySample]'s job.
      */
-    fun processStatsReport(
+    fun parse(
         report: RTCStatsReport,
-        context: Context?,
-        watchdog: MediaWatchdog,
-        secondsCount: Int,
+        thermalStatus: Int?,
         nowMs: Long = System.nanoTime() / 1_000_000L
     ): Snapshot {
         val previousTime = lastSampleTimeMs
@@ -258,47 +257,14 @@ object CallDiagnosticsCollector {
         val audioTotal = deltaAudioLost + deltaAudioRecv
         val audioLossPct = if (audioTotal > 0) (deltaAudioLost.toDouble() / audioTotal.toDouble()) * 100.0 else 0.0
 
-        // 4. System thermals & memory
-        var thermalStatus = "NORMAL"
-        try {
-            val pm = context?.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (pm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                thermalStatus = when (pm.currentThermalStatus) {
-                    PowerManager.THERMAL_STATUS_NONE -> "NORMAL (0)"
-                    PowerManager.THERMAL_STATUS_LIGHT -> "LIGHT (1)"
-                    PowerManager.THERMAL_STATUS_MODERATE -> "MODERATE (2)"
-                    PowerManager.THERMAL_STATUS_SEVERE -> "SEVERE (3)"
-                    PowerManager.THERMAL_STATUS_CRITICAL -> "CRITICAL (4)"
-                    PowerManager.THERMAL_STATUS_EMERGENCY -> "EMERGENCY (5)"
-                    PowerManager.THERMAL_STATUS_SHUTDOWN -> "SHUTDOWN (6)"
-                    else -> "NORMAL"
-                }
-            }
-        } catch (_: Throwable) {}
+        // 4. System thermals (from ThermalMonitor, which already tracks them) & memory
+        val thermalStatusText = thermalText(thermalStatus)
 
         val memoryPssMb = try {
             val runtime = Runtime.getRuntime()
             ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).toInt()
         } catch (_: Throwable) {
             0
-        }
-
-        // 5. Feed MediaWatchdog
-        watchdog.onStatsSample(
-            audioPacketsReceived = audioPacketsRecv,
-            videoPacketsReceived = videoPacketsRecv,
-            framesDecoded = framesDecoded,
-            estimatedBandwidthKbps = bweKbps
-        )
-
-        // 6. Periodic 10-Second Compact Logging (Single Thread-Safe Tick)
-        if (secondsCount > 0 && secondsCount % 10 == 0) {
-            val txKbps = (txMbps * 1000).toLong()
-            val rxKbps = (rxMbps * 1000).toLong()
-            com.directvc.log.DeviceLog.logStatsSummary(txKbps, rxKbps, txFps, rxFps)
-            com.directvc.log.DeviceLog.logReceivePipeline(
-                videoPacketsRecv, framesDecoded, decoderImpl, rttMs, bweKbps, videoLossPct, audioLossPct
-            )
         }
 
         // 7. Build Snapshot
@@ -320,6 +286,7 @@ object CallDiagnosticsCollector {
             rxResolution = if (rxW > 0 && rxH > 0 && framesDecoded > 0) "${rxW}x${rxH}" else "Unknown",
             rxFps = rxFps,
             receivedVideoPackets = videoPacketsRecv,
+            receivedAudioPackets = audioPacketsRecv,
             decodedVideoFrames = framesDecoded,
             decoderImpl = decoderImpl,
             transportState = transportState,
@@ -327,12 +294,53 @@ object CallDiagnosticsCollector {
             srtpCipher = srtpCipher,
             framesDropped = framesDropped,
             freezeCount = freezeCount,
-            thermalStatus = thermalStatus,
+            thermalStatus = thermalStatusText,
             memoryPssMb = memoryPssMb,
             timestampMs = System.currentTimeMillis()
         )
 
         return latestSnapshot
+    }
+
+    /** Feeds the watchdog and writes the 10-second log line. Runs on the UI thread. */
+    fun applySample(snapshot: Snapshot, watchdog: MediaWatchdog, secondsCount: Int) {
+        watchdog.onStatsSample(
+            audioPacketsReceived = snapshot.receivedAudioPackets,
+            videoPacketsReceived = snapshot.receivedVideoPackets,
+            framesDecoded = snapshot.decodedVideoFrames,
+            estimatedBandwidthKbps = snapshot.bweKbps
+        )
+
+        // Periodic 10-second compact logging
+        if (secondsCount > 0 && secondsCount % 10 == 0) {
+            val txKbps = (snapshot.txVideoMbps * 1000).toLong()
+            val rxKbps = (snapshot.rxVideoMbps * 1000).toLong()
+            com.directvc.log.DeviceLog.logStatsSummary(txKbps, rxKbps, snapshot.txFps, snapshot.rxFps)
+            com.directvc.log.DeviceLog.logReceivePipeline(
+                snapshot.receivedVideoPackets, snapshot.decodedVideoFrames, snapshot.decoderImpl,
+                snapshot.rttMs, snapshot.bweKbps, snapshot.videoLossPct, snapshot.audioLossPct
+            )
+        }
+    }
+
+    /** [parse] then [applySample] on one thread; kept for callers and tests that need both. */
+    fun processStatsReport(
+        report: RTCStatsReport,
+        thermalStatus: Int?,
+        watchdog: MediaWatchdog,
+        secondsCount: Int,
+        nowMs: Long = System.nanoTime() / 1_000_000L
+    ): Snapshot = parse(report, thermalStatus, nowMs).also { applySample(it, watchdog, secondsCount) }
+
+    private fun thermalText(status: Int?): String = when (status) {
+        PowerManager.THERMAL_STATUS_NONE -> "NORMAL (0)"
+        PowerManager.THERMAL_STATUS_LIGHT -> "LIGHT (1)"
+        PowerManager.THERMAL_STATUS_MODERATE -> "MODERATE (2)"
+        PowerManager.THERMAL_STATUS_SEVERE -> "SEVERE (3)"
+        PowerManager.THERMAL_STATUS_CRITICAL -> "CRITICAL (4)"
+        PowerManager.THERMAL_STATUS_EMERGENCY -> "EMERGENCY (5)"
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "SHUTDOWN (6)"
+        else -> "NORMAL"
     }
 
     fun formatTelemetryText(snapshot: Snapshot): String {

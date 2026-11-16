@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -120,6 +121,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     private var remoteHdEnabled = false
     private var currentEffective1080p = false
     private var statsSummaryRunnable: Runnable? = null
+    /** Reads stats reports off the UI thread. One thread for the app, so readings never overlap. */
+    private val statsHandler: Handler by lazy { Handler(HandlerThread("directvc-stats").apply { start() }.looper) }
+    /** Changes on every stats start/stop, so readings from an earlier run are dropped. */
+    @Volatile private var statsGeneration = 0
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
     private var isPeerOnline = false
@@ -1360,18 +1365,26 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     fun startStatsLogging() {
         stopStatsLogging()
+        val generation = statsGeneration
         var secondsCount = 0
         mediaWatchdog.reset()
         networkHealthEvaluator.reset()
-        CallDiagnosticsCollector.reset()
+        statsHandler.post { CallDiagnosticsCollector.reset() } // the counters belong to the stats thread
         val runnable = object : Runnable {
             override fun run() {
                 if (callStateMachine.currentState == CallState.CONNECTED) {
                     secondsCount++
+                    val second = secondsCount
                     val token = engineCallbackToken ?: return
-                    webRtcEngine?.pollStatsReport { report -> callCallbacks.post(token) {
-                        val snapshot = CallDiagnosticsCollector.processStatsReport(report, applicationContext, mediaWatchdog, secondsCount)
-                        advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
+                    val thermal = thermalMonitor.lastStatus
+                    webRtcEngine?.pollStatsReport { report -> statsHandler.post {
+                        if (generation != statsGeneration) return@post
+                        // Read the report off the UI thread; act on the result on the UI thread.
+                        val snapshot = CallDiagnosticsCollector.parse(report, thermal)
+                        callCallbacks.post(token) {
+                            CallDiagnosticsCollector.applySample(snapshot, mediaWatchdog, second)
+                            advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
+                        }
                     } }
 
                     // 1-second weak Wi-Fi check for cellular standby backup
@@ -1386,6 +1399,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     fun stopStatsLogging() {
+        statsGeneration++
         statsSummaryRunnable?.let { mainHandler.removeCallbacks(it) }
         statsSummaryRunnable = null
     }
