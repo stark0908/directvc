@@ -1,6 +1,7 @@
 package com.directvc.ui
 
 import android.Manifest
+import android.app.Notification
 import android.content.Intent
 import android.os.PowerManager
 import com.directvc.app.DirectVcApplication
@@ -133,5 +134,29 @@ class CallRejoinLifetimeTest {
         rig.graph.callController.dispatch(CallEvent.Deadline("new", CallDeadline.HANDSHAKE))
         rig.deliverCommands(service)
         assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test fun connectedCallNotificationShowsTimerFromCallStart() {
+        val rig = Rig()
+        val service = Robolectric.buildService(CallService::class.java).create().get()
+        service.onStartCommand(rig.command(CallService.ACTION_START_CALL, "old"), 0, 1)
+        val notification = shadowOf(service).lastForegroundNotification
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+        val expected = System.currentTimeMillis() - rig.graph.callController.durationMs()
+        assertTrue("Timer must start when the call connected", kotlin.math.abs(notification.`when` - expected) < 2_000L)
+    }
+
+    @Test fun rejoinKeepsTheNotificationTimerInStepWithTheInAppTimer() {
+        val rig = Rig()
+        val service = Robolectric.buildService(CallService::class.java).create().get()
+        service.onStartCommand(rig.command(CallService.ACTION_START_CALL, "old"), 0, 1)
+        val shown = shadowOf(service).lastForegroundNotification.`when`
+        rig.graph.callController.dispatch(CallEvent.Incoming("new", 2))
+        rig.deliverCommands(service)
+        // A rejoin keeps the original start (CallController), so the in-app timer keeps counting.
+        assertEquals(1L, rig.graph.callController.state.startedAtMs)
+        val inApp = System.currentTimeMillis() - rig.graph.callController.durationMs()
+        assertTrue("Notification and in-app timers must match", kotlin.math.abs(shown - inApp) < 2_000L)
     }
 }

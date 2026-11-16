@@ -34,6 +34,13 @@ class CallService : Service() {
         const val EXTRA_CALL_ID = "sharing_call_id"
         const val EXTRA_PREVIOUS_CALL_ID = "previous_call_id"
         const val EXTRA_REQUEST_ID = "sharing_request_id"
+
+        /**
+         * Wall-clock start for the notification chronometer, matching the in-app timer
+         * ([CallController.durationMs]); null until the call has connected.
+         */
+        fun timerStartWallMs(call: CallModel, durationMs: Long, nowWallMs: Long): Long? =
+            if (call.startedAtMs != null) nowWallMs - durationMs else null
     }
 
     private val graph get() = (application as com.directvc.app.DirectVcApplication).graph
@@ -234,14 +241,22 @@ class CallService : Service() {
             "Reminder Call Active"
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Reminder")
             .setContentText(contentText)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
+        // Android counts the chronometer itself, so the timer costs no per-second work here.
+        val call = graph.callController
+        val startWallMs = timerStartWallMs(call.state, call.durationMs(), System.currentTimeMillis())
+        if (startWallMs != null) {
+            builder.setWhen(startWallMs).setUsesChronometer(true).setShowWhen(true)
+        } else {
+            builder.setShowWhen(false)
+        }
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
