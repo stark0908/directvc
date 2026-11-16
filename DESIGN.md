@@ -8,14 +8,14 @@
 
 ---
 
-> **Status:** This document describes the current implementation where identified and labels verification targets and future work explicitly. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
+> **Status:** Re-verified against the code at **v2.0.0** (2026-11-16). It describes what the app does today; verification targets and future work are labelled explicitly. Planned call-quality work (adaptive ladder, diagnostics additions) lives in `docs/CALL_QUALITY_LADDER.md` and is **not** described here as implemented. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
 
 ## 1. System Philosophy & Scope
 
 ### 1.1 In-Scope Capabilities
 * **Remote Pairing via the Signaling Daemon:** Public-key exchange through the daemon, verified by comparing a short code, pinning exactly one peer device per phone. Users do not need to meet in person.
-* **Calm Standby & Explicit Mutual Call Consent:** Opening the app establishes an authenticated signaling session and enters calm standby (*"Waiting for peer..."*) with subtle ambient micro-dots. When both devices are online, the UI displays `[ Start Call ]`. Calls connect only after mutual consent via in-app invitations (`call_request` / `call_accepted`), preventing unexpected camera/mic exposure. If both peers tap `[ Start Call ]` simultaneously, glare handling accepts the incoming invitation and begins the handshake without an extra confirmation.
-* **Native 1080p Video:** Hardware-accelerated H.265 (HEVC) direct peer-to-peer streaming.
+* **Calm Standby & Explicit Mutual Call Consent:** Opening the app establishes an authenticated signaling session and enters calm standby (*"Waiting for the other person…"*) with subtle ambient micro-dots. When both devices are online, the UI displays `[ Start Call ]`. Calls connect only after mutual consent via in-app invitations (`call_request` / `call_accepted`), preventing unexpected camera/mic exposure. If both peers tap `[ Start Call ]` simultaneously, glare handling accepts the incoming invitation and begins the handshake without an extra confirmation.
+* **HD Video:** Hardware-accelerated H.265 (HEVC) direct peer-to-peer streaming at 720p30 by default; 1080p30 (FHD) only when both users select it. Hardware H.264 is the fallback.
 * **Low-Latency Screen Share:** Hardware-encoded display streaming maintaining native aspect ratios.
 * **Essential In-Call Controls:** Mic mute, camera toggle/switch, screen-share toggle, and terminate call.
 
@@ -30,7 +30,7 @@
 * **Camouflage:** Publicly labeled as "Reminder" with neutral system styling and two 8dp ambient micro-dots (left = Server, right = Peer) replacing technical text labels.
 * **Video Surfaces:** Local and remote video render through `SurfaceView`-based renderers.
 * **Controls:** A few `ImageButton`s with vector icons cover the in-call controls.
-* **Dependencies:** `material-icons-extended` and `zxing` are not used. Pairing needs no QR code library.
+* **Dependencies:** Only `androidx.core`, `appcompat`, `annotation`, OkHttp (WebSocket client), and the bundled `libwebrtc.aar`. `material-icons-extended` and `zxing` are not used. Pairing needs no QR code library.
 
 ---
 
@@ -72,23 +72,18 @@ sequenceDiagram
     Note over P1,P2: SDP and ICE candidates sent end-to-end encrypted
     
     Note over P1,P2: Direct P2P Hole Punching (IPv6 / STUN)
-    P1->>P2: Direct Bidirectional DTLS-SRTP 1080p Stream Established
+    P1->>P2: Direct Bidirectional DTLS-SRTP Stream (720p default, 1080p if both choose FHD)
     
-    P1-->>L: Disconnects WSS
-    P2-->>L: Disconnects WSS
-    Note over L: Relay is now idle and carries zero media
+    Note over P1,L: WSS stays open as an encrypted control path; it carries zero media
     
     alt Network Disruption (Wi-Fi to Cellular Handoff)
-        P1->>L: Reconnects WSS for ICE Restart
-        P2->>L: Reconnects WSS for ICE Restart
+        P1->>P2: reconnect (data channel and daemon relay, identical bytes)
         Note over P1,P2: Dedicated Offerer (Lower PK) initiates ICE Restart Offer
         P1->>P2: New Bidirectional P2P Path Established
-        P1-->>L: Disconnects WSS
-        P2-->>L: Disconnects WSS
     end
     
-    alt Either User Exits / Times Out
-        P1->>P2: Sends Encrypted End Call over Data Channel
+    alt Either User Ends the Call
+        P1->>P2: Sends End Call over Data Channel
         P1->>P1: Ends call and releases media; shows Call Ended
     end
 ```
@@ -97,27 +92,27 @@ sequenceDiagram
 1. **Out-of-Band Agreement:** Users confirm they are ready on an existing messaging channel.
 2. **Launch & Rendezvous:** DirectVC opens. Both phones establish an authenticated TLS WebSocket (`wss://`) connection to the signaling daemon.
 3. **Deterministic Asymmetric Role Pinning:** The peer whose public key sorts lower in byte order ($PK_{\text{low}}$) acts as the dedicated WebRTC Offerer for both initial handshake and ICE restarts; the other ($PK_{\text{high}}$) acts as the Answerer.
-4. **Disconnect-on-Connect:** When WebRTC reports the peer connection as connected, the app initiates cipher verification and disconnects its signaling WebSocket. This does not wait for the first media packet.
-5. **Infinite Calm Standby:** Waiting states have no 10-minute client timeout. The app waits calmly and indefinitely (*"Waiting for peer…"*) without prompting "Try Again". (The daemon closes each call-room connection after 11 minutes, including active connections; the client can reconnect.)
+4. **Connected & Control Path:** When WebRTC reports the peer connection as connected, the app verifies the negotiated ciphers (section 3.3) and enters Connected. The signaling WebSocket is **kept open** during the call as a second control path for hang-up and recovery messages; media never touches it. (The daemon closes call-room connections after 11 minutes; the client reconnects.) When a call attempt is cleaned up, the shared signaling connection is kept for rejoin and closed only if the app is no longer in the foreground.
+5. **Infinite Calm Standby:** Waiting states have no 10-minute client timeout. The app waits calmly and indefinitely (*"Waiting for the other person…"*) without prompting "Try Again". (The daemon closes each call-room connection after 11 minutes, including active connections; the client can reconnect.)
 6. **Network Recovery:** Section 2.2 defines how calls recover without user action.
 7. **Call End:** A small encrypted WebRTC data channel carries End Call, camera-state, and recovery messages. If a phone disappears without sending End Call, recovery times out and the call ends.
 8. **Signaling Server:** The signaling daemon can run on-demand on a laptop via Tailscale Funnel or continuously 24/7 as a systemd service on an independent cloud VPS.
 9. **Explicit Mutual Consent:** Pairing happens once. Subsequent sessions enter Standby and connect when both users initiate/accept a call via the UI.
 
 ### 2.1 Phone State Machine
-The following table describes the implemented transitions and timeouts. Runtime recovery and liveness still require validation.
+`CallStateMachine` tracks the connection state; `CallController` owns the attempt-scoped deadlines for production calls (`CallDeadline`: invitation 45 s, handshake 15 s, connecting 20 s, recovery 60 s) and maps failures to a call outcome screen. Runtime recovery and liveness still require validation.
 
 | State | Entered When | Timeout | Next State |
 | :--- | :--- | :--- | :--- |
 | **Waiting for Server** | App launch, or daemon unreachable | None (reconnects with exponential backoff 1s, 2s, 4s.. 10s) | Waiting for Peer once authenticated |
-| **Waiting for Peer** | Daemon authentication succeeded | None (infinite calm standby: "Waiting for peer…") | Standby with `[ Start Call ]` once peer appears |
-| **Handshake** | Call invitation accepted or glare auto-accepted | 15 seconds | Waiting for Peer / Standby |
-| **Connecting** | Session keys ready, offer and answer in progress | 20 seconds | No Direct Path error |
-| **Connected** | WebRTC reports peer connection `CONNECTED` | None | Reconnecting if media stops |
-| **Reconnecting** | Path lost or audio watchdog triggered | 60 seconds | Recovery Failed |
-| **Recovery Failed** | Reconnecting timed out | None | Automatically returns to Waiting for Peer while the app stays open |
-| **Call Ended** | End Call received from the peer | None | Rejoin, which returns to Waiting for Peer |
-| **Timed Out** | Diagnostic boundary limit reached | None | Auto-reconnects or returns to calm waiting without terminal lockout |
+| **Waiting for Peer** | Daemon authentication succeeded | None (infinite calm standby: "Waiting for the other person…") | Standby with `[ Start Call ]` once peer appears |
+| **Outgoing / Incoming invitation** | `[ Start Call ]` tapped / `call_request` received | 45 seconds | No Answer / Missed Call |
+| **Handshake** | Call invitation accepted or glare auto-accepted | 15 seconds | Call Setup Failed outcome |
+| **Connecting** | Session keys ready, offer and answer in progress | 20 seconds | No Direct Path outcome |
+| **Connected** | WebRTC reports peer connection `CONNECTED` and ciphers verified | None | Reconnecting if the path or audio stops |
+| **Reconnecting** | Path lost or audio watchdog triggered | 60 seconds | Recovery Failed outcome (Call disconnected, Rejoin) |
+| **Call Ended** | End Call sent or received | None | Rejoin, which starts a new invitation |
+| **Timed Out** | Legacy state; the 10-minute waiting timeouts are disabled | None | Not reached in production waiting states |
 | **No Direct Path** | Direct P2P failed | None | Shows an error with a retry action; TURN is not configured |
 
 **Ending a Call:** Tapping End Call sends End Call, releases call resources, and displays Call Ended with a Rejoin action. Starting another call requires user action.
@@ -131,26 +126,31 @@ The following table describes the implemented transitions and timeouts. Runtime 
 * `peer_left` during a handshake returns the phone to Waiting for Peer, and discards unused session data.
 * A handshake timeout also closes and reopens the daemon connection, which clears a dead socket.
 
-**Status Messages:** The UI displays calm, human-friendly guidance rather than developer jargon. Waiting states reassure the user (*"Waiting for User… DirectVC will connect as soon as both peers tap Start Call"*).
+**Status Messages:** The UI displays calm, human-friendly guidance rather than developer jargon. Waiting states reassure the user (*"Waiting for the other person…" with "Keep the app open on both phones."*). The app is labelled "Reminder" and never names the person.
 
 ### 2.2 Network Recovery & Glare-Free Negotiation
 * **Standby Path:** Continual ICE gathering is enabled for the peer connection. During connected calls, the app checks Wi-Fi signal and requests a cellular network when a usable signal reading is at or below -70 dBm. The request is conditional and does not explicitly bind the peer connection to that network.
-* **Detection & STUN Keep-Alive:** ICE timeouts are tuned to detect a lost path in 2 to 5 seconds. To prevent aggressive 20–30s mobile carrier NAT pinhole collapse on Jio and Airtel, active STUN binding keep-alives are sent every 5 seconds (`WebRTC-StunKeepAliveIntervalMs/5000/`).
-* **Grace Period:** A phone waits 1 second for ICE to recover by itself, to avoid restarts on brief loss.
-* **Peer Notification:** A phone that detects trouble sends `reconnect` over any working path. Each phone also reacts independently.
+* **Detection & STUN Keep-Alive:** `iceConnectionReceivingTimeout = 5000` and `iceBackupCandidatePairPingInterval = 2000`, so a lost path is detected in about 5 seconds. To prevent aggressive 20–30s mobile carrier NAT pinhole collapse on Jio and Airtel, active STUN binding keep-alives are sent every 5 seconds (`WebRTC-StunKeepAliveIntervalMs/5000/`).
+* **Grace Period:** On ICE `DISCONNECTED` a phone waits 1 second for ICE to recover by itself; `FAILED` reacts immediately.
+* **Peer Notification:** A phone that detects trouble sends `reconnect`. Control messages are sent as identical bytes over both the data channel and the daemon relay; if the daemon is not authenticated, its copy is queued and the daemon is reconnected. Each phone also reacts independently.
+* **ICE Restart Retry:** The offerer retransmits an unanswered ICE-restart offer every 5 seconds (`ICE_RESTART_RETRY_MS`).
 * **Deterministic Asymmetric Role Pinning (Glare-Free Recovery):** Roles are deterministically assigned by public key byte comparison ($PK_{\text{low}} = \text{Offerer}$, $PK_{\text{high}} = \text{Answerer}$) for both initial connection and network recovery:
   * **Dedicated Offerer ($PK_{\text{low}}$):** The only peer permitted to generate session offers and initiate ICE restarts via `startIceRestart()`.
   * **Dedicated Answerer ($PK_{\text{high}}$):** Awaits incoming offers, verifies their generation and offer-hash binding, and replies with encrypted answers.
   * **Zero WebRTC Glare:** Because offer initiation is strictly asymmetric, offer collisions cannot occur at the WebRTC signaling layer, completely bypassing the need for native `ROLLBACK`.
 * **Fixed-Epoch Retransmission:** Retransmissions send the **identical SDP and generation number**. The generation number increments only when an epoch terminates (on valid answer), eliminating generation-chasing loops. Offers are mapped by generation so late answers reconcile without throwing exceptions.
-* **Recovery Window:** The phones keep trying for 60 seconds, then the call resets cleanly. The phone closes the peer connection, resets session state, and returns to Waiting for Peer, where the next `peer_present` starts a fresh handshake. Daemon-based recovery uses the cloud/laptop signaling daemon.
+* **Recovery Window:** The phones keep trying for 60 seconds, then the attempt ends with the Recovery Failed outcome ("Call disconnected" with Rejoin). The phone closes the peer connection and resets session state; a new call needs Rejoin or Start Call.
+* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog and network advisory receive no new samples during Reconnecting.
 
 ### 2.3 Media Resilience
-* **Audio First:** If available bandwidth falls below about 350 kbps, the sender pauses video, sends `video_paused`, and audio continues. This threshold sits above the 300 kbps video minimum, so video never exceeds the available bandwidth. Video resumes with a keyframe after bandwidth stays above about 500 kbps for 5 seconds.
+* **Native Adaptation:** Above the pause threshold, WebRTC's own congestion control sets the video bitrate. The app sets bounds only (section 4.3): `minBitrateBps = 0`, the profile maximum, `maxFramerate = 30`, and `MAINTAIN_FRAMERATE`. There is no app-level resolution or frame-rate ladder; whether WebRTC lowers resolution on H.265 is unverified (see `docs/CALL_QUALITY_LADDER.md`).
+* **Audio First:** If WebRTC's estimated outgoing bandwidth (`availableOutgoingBitrate`) falls below 350 kbps, the sender disables its camera and screen-share tracks (`LocalMediaPolicy`), tells the peer, and audio continues. Video resumes with a rate-limited keyframe request after the estimate stays at or above 500 kbps for 5 consecutive seconds. The minimum video bitrate is 0, so WebRTC may already send very little video before this pause.
+* **Camera Lost:** If another app takes the camera or the camera errors (`CameraEventsHandler.onCameraError` / `onCameraDisconnected`), the app turns the camera off as if the user had, so the peer sees camera-off instead of a frozen frame.
 * **Media Watchdog:** Connection state alone does not prove media is flowing, so the app checks WebRTC stats every second. Watchdog state and packet counters are explicitly reset (`mediaWatchdog.reset()`) on connection and re-establishment, with wrap-around protection guarding against counter decreases between subsequent calls.
 * **Audio Liveness:** DTX is configured off. After initial audio arrives, three consecutive samples without new audio packets trigger reconnection unless the peer has reported a pause. Startup, reconnection, and packet-counter resets re-arm a six-sample grace period.
 * **Missing Video:** If the peer's camera is on, video is not paused, and no video data arrives for 3 seconds, the phone requests a keyframe, at most once every 2 seconds.
-* **Decoder Stall:** If video data arrives but no frame decodes for 3 seconds, the phone reinitializes the decoder and requests a keyframe.
+* **Decoder Stall:** If video data arrives but no frame decodes for 3 seconds, the phone requests a decoder restart and a keyframe. The restart runs on WebRTC's decoder thread at the next frame, because the decoder is bound to the thread that initialized it.
+* **Remote Video Paused:** While the peer's video is paused (not on hold), the last remote frame stays on screen, dimmed, with the pause message on top.
 
 ### 2.4 Interruption Handling
 
@@ -158,16 +158,17 @@ The following table describes the implemented transitions and timeouts. Runtime 
 | :--- | :--- |
 | App minimized | On pause, the app disables video outside Picture-in-Picture or when the screen is off and signals video paused; it leaves the microphone active. Call continuity requires device testing. |
 | App minimized while waiting | Closes the daemon connection, then reconnects when the app returns |
-| Screen while waiting or in a call | Stays on with `FLAG_KEEP_SCREEN_ON`; proximity sensor turns screen off when held to ear |
+| Screen while waiting or in a call | Stays on with `FLAG_KEEP_SCREEN_ON`. The proximity sensor (screen off at the ear) is held only during a call when all video is off: own camera, screen share, and the peer's camera |
 | Call connects | Plays a short sound, so nobody is connected without noticing |
-| Volume keys | Control call volume with `setVolumeControlStream(AudioManager.STREAM_VOICE_CALL)` |
-| Peer has a different protocol version | Shows Update Needed instead of failing silently |
+| Volume keys | Control call volume (`volumeControlStream = AudioManager.STREAM_VOICE_CALL`) |
+| Peer has a different protocol version | The handshake fails and the attempt ends with Call Setup Failed. There is no dedicated Update Needed screen. `APP_VERSION` is sent in `hello` for information only and is not checked |
 | Device rotated | Call continues, because the call engine lives in the foreground service |
 | Incoming phone call | Handled via `AudioManager.OnAudioFocusChangeListener`; `AUDIOFOCUS_LOSS_TRANSIENT` cleanly pauses audio, and `AUDIOFOCUS_GAIN` restores `MODE_IN_COMMUNICATION` and hardware AEC without dropping the session. During screen sharing, audio interruption pauses/resumes only the screen-share track (`setScreenShareTrackEnabled`), preserving the user's camera preference (`isVideoDesired`) |
-| Bluetooth or wired headset connects | Audio moves to headset automatically via AudioDeviceCallback; disconnecting headphones dynamically returns audio to loudspeaker (preventing inaudible earpiece drop) |
+| Bluetooth or wired headset connects | Audio moves automatically via `AudioDeviceCallback` in priority Bluetooth → wired/USB → speaker; disconnecting headphones returns audio to the loudspeaker. The user can also pick a route (speaker, earpiece, Bluetooth, wired) in settings |
 | No headset | Audio defaults to the speaker |
-| Camera or mic busy, or permission denied | Shows a clear message and continues with whatever still works |
-| App crashes or is killed | When reopened, it sends a new `hello` and rejoins without pairing. The peer stays in Reconnecting |
+| Camera taken by another app or camera error | Treated as camera off (section 2.3) |
+| Mic busy or permission denied | Shows a clear message and continues with whatever still works |
+| App crashes or is killed | When reopened, it reconnects without pairing; a new call needs Start Call or Rejoin. The peer stays in Reconnecting until its 60-second recovery window ends |
 | Peer ends the call | Shows Call Ended with Rejoin, and never reconnects automatically |
 | Laptop/Server is not on yet | Shows "Connecting…" and keeps retrying with exponential backoff |
 
@@ -217,7 +218,7 @@ The following table describes the implemented transitions and timeouts. Runtime 
 ### 3.2 Session Handshake & Replay Defense
 The laptop, Tailscale Funnel, and the network are treated as untrusted during every handshake.
 
-1. **Hello:** Each phone creates a random 32-byte nonce $N$ and an ephemeral X25519 key $E$ in memory, then sends both through the daemon.
+1. **Hello:** Each phone creates a random 32-byte nonce $N$ and an ephemeral X25519 key $E$ in memory, then sends both through the daemon. The JCA algorithm is requested as `"X25519"` and falls back to the generic `"XDH"` name, because Android 13/14 expose the same curve only under `XDH` (`SessionCrypto.x25519`). Keys from both names interoperate.
 2. **Transcript:** Each phone computes one transcript covering both identities, nonces, and ephemeral keys, sorted by public key byte order:
 $$\text{Transcript} = H\big(\text{"DirectVC-v1"} \parallel PK_{\text{low}} \parallel PK_{\text{high}} \parallel N_{\text{low}} \parallel N_{\text{high}} \parallel E_{\text{low}} \parallel E_{\text{high}}\big)$$
 3. **Signature:** Each phone signs once for the session and verifies the other's signature against its pinned key:
@@ -225,7 +226,7 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 4. **Session Keys:** HKDF over the X25519 shared secret and transcript derives one AES-256-GCM key per direction.
 5. **Encrypted Signaling:** All SDP, DTLS fingerprints, and ICE candidates are encrypted end-to-end under these keys. For these session messages, the laptop and Tailscale Funnel see encrypted payloads, sizes, and timing; pairing and signed invitation payloads are separate.
 
-* **Freshness:** Each phone's nonce binds the peer signature to the current handshake without using device clocks. Invitations are separate: they use signed wall-clock timestamps with a ten-minute window, and a process-local cache of at most 50 request IDs. Replays after eviction or process restart are not prevented by that cache.
+* **Freshness:** Each phone's nonce binds the peer signature to the current handshake without using device clocks. Invitations are separate: each signs `Label || call_id || ts` (decimal milliseconds) with the identity key. `call_request`, `call_accepted`, and `call_cancelled` must be within ±10 minutes of the receiver's clock; `call_declined` has no freshness check. A `call_request` whose ID equals the previous attempt or is in a process-local cache of the last 50 request IDs is dropped. Replays after eviction or process restart are not prevented by that cache.
 * **Message Ordering:** AES-GCM nonces come from a per-direction counter, never from the time. A counter value is never used twice, even when several threads send messages. Section 7.3 defines how repeated, late, and invalid messages are handled. None of them can end a session.
 * **Offer Binding:** Every offer carries an ICE generation number, and every answer includes the hash of the offer it answers. This is checked for every answer, including ICE restarts, and an answer for an older `gen` is dropped.
 * **Verify Before Parsing:** Signatures and AES-GCM tags are verified **before** any SDP or ICE candidate string reaches the WebRTC parser.
@@ -243,7 +244,7 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 * `android:allowBackup="false"` and `android:dataExtractionRules` in manifest to prevent backup and device-to-device transfer of app data.
 * Cleartext network traffic explicitly prohibited (`android:usesCleartextTraffic="false"`).
 * Camera capture pauses when the app is minimized or the screen is off, while microphone streaming continues via the foreground service (`FOREGROUND_SERVICE_TYPE_MICROPHONE` / `PHONE_CALL`) so pocket/screen-off calls remain audible.
-* `MainActivity` creates and controls the call engine, session router, signaling client, and recovery coordinator. After connection, `CallService` retains references for reattachment and acquires a `PARTIAL_WAKE_LOCK` and low-latency Wi-Fi lock. Survival across activity recreation and OEM background restrictions requires device testing.
+* `AppGraph` (one per process, created lazily by `DirectVcApplication`) owns the call engine, session router, signaling client, recovery coordinator, media controller, and watchdogs. `MainActivity` only attaches and detaches the UI and video sinks, so activity recreation does not touch the call. `CallService` is the foreground service for the call and acquires a `PARTIAL_WAKE_LOCK` and a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock. Survival under OEM background restrictions requires device testing.
 * Service types are set from the permissions actually granted, because requesting `camera` or `microphone` without permission throws an error. If both are denied, no service starts and the app shows a clear message.
 * Screen sharing adds the `mediaProjection` type to that service, only by a user action during a call, and removes it when sharing ends. Android 14+ requires a new user consent for each sharing session.
 * Camera and screen sharing use separate `SurfaceTextureHelper` instances. Engine teardown stops capture and detaches renderer sinks before disposing tracks, sources, and the peer connection. The Activity owns the shared EGL context; `CallService` clears its reference without releasing that context.
@@ -253,7 +254,7 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 * WebRTC security releases are checked monthly, and the custom build is rebuilt whenever a relevant fix is available.
 * Updates are delivered as signed APKs. The signing key is kept offline, and Android rejects updates signed with a different key.
 * Release builds must use a dedicated release signing key and never the debug key.
-* Both phones must be updated, as older builds keep their known bugs. A protocol version mismatch shows Update Needed.
+* Both phones must be updated, as older builds keep their known bugs. A protocol version mismatch fails the handshake (Call Setup Failed).
 * **First Install:** Android has no earlier signature to compare against, so a tampered first APK would break all security. Users compare the APK's SHA-256 on a voice call before installing.
 * **Samsung Auto Blocker:** This can block sideloaded apps on the S24, so it may need to be turned off during installation.
 
@@ -272,7 +273,7 @@ Debug and release builds keep a small local log, so problems on either phone can
 
 * **Size:** Two rotating 1 MB files in app-private storage, so the total never exceeds 2 MB.
 * **Age:** Entries older than 7 days are deleted.
-* **Allowed Content:** Time, app version, call state changes and failure reasons, handshake step, connection and ICE state, negotiated cipher names, codec and `encoderImplementation`, a bitrate and frame-rate summary every 10 seconds during a call, and app crashes.
+* **Allowed Content:** Time, app version, call state changes and failure reasons, handshake step, connection and ICE state, active network type, failed ICE pair summary, negotiated cipher names, codec and `encoderImplementation`, every 10 seconds during a call a summary of Tx/Rx kbps and FPS plus the receive pipeline (packets, decoded frames, decoder, RTT, bandwidth estimate, loss), and app crashes.
 * **Never Logged:** Keys, nonces, signatures, session data, SDP, ICE candidates, IP addresses, the server address, the pairing code, or any message contents.
 * **Fixed Events:** Log entries use fixed event names and checked values. Raw exception messages, SDP, and server data are never written directly.
 * **Performance:** Writing happens on a background thread and can never block or end a call. If the log cannot be written, the app continues.
@@ -304,13 +305,13 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 ```
 
 ### 4.2 WebRTC Custom Build & Codec Enforcement
-* **Target Architecture:** `arm64-v8a` only. Android 13+ (`minSdk 33`) to ensure platform-native `X25519` key agreement support without external dependencies. 32-bit ARM, x86, and software video codecs (libvpx VP8/VP9, openh264, AV1 software) are stripped from the compilation build where practical. Removing libvpx may need patches; if so, it stays linked but unused.
+* **Target Architecture:** `arm64-v8a` only. Android 13+ (`minSdk 33`, `targetSdk 34`) for platform-native X25519 key agreement without external dependencies (requested as `X25519`, falling back to `XDH`). 32-bit ARM, x86, and software video codecs (libvpx VP8/VP9, openh264, AV1 software) are stripped from the compilation build where practical. Removing libvpx may need patches; if so, it stays linked but unused.
 * **Custom Build Only:** Production uses the custom WebRTC build, not a prebuilt library such as `stream-webrtc-android`.
 * **Custom Build Script:** A fresh source checkout uses the configured WebRTC revision and patch failures stop the build. An existing source tree is reused without verifying its revision; the bundled AAR provenance must be verified separately.
 * **H.265 Enablement:** The custom WebRTC build script enables H.265. RTP packetization and hardware behavior on both phones remain device-verification tasks.
 * **Hardware Enforcement:** Implement a custom `CustomHardwareVideoEncoderFactory` and `CustomHardwareVideoDecoderFactory` querying `MediaCodecInfo.isHardwareAccelerated`. H.265 or H.264 is offered only if the device has both a hardware encoder and a hardware decoder for that codec. Software codecs are strictly excluded.
-* **Fallback Strategy:** If H.265 is supported on both devices, H.265 is used. If one device only supports hardware H.264, both fall back to hardware H.264. If a phone lacks hardware video codecs, the call operates in audio-only mode.
-* **Codec Failure & Restart:** If a hardware codec fails during a call, the app reinitializes it once through the customized path, calling `initEncode` or `initDecode` with saved settings and callbacks. If that fails, audio continues and the app shows a clear video error.
+* **Fallback Strategy:** H.265 is listed first, so it is used if both devices support it. If one device only supports hardware H.264, both fall back to hardware H.264 (offered as Constrained Baseline, `profile-level-id=42e01f`, packetization mode 1). If a phone lacks hardware video codecs, the call operates in audio-only mode.
+* **Codec Failure & Restart:** If a hardware codec fails during a call, the app reinitializes it once through the customized path (`DirectVcMediaCodecCustomizer`), calling `initEncode` or `initDecode` with saved settings and callbacks. Decoder restarts always run on the decoder thread. If that fails, audio continues and the app shows a clear video error.
 
 ### 4.3 Resolution, Bitrate, and Framing
 
@@ -318,20 +319,26 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Camera Feed (720p Baseline)** | 1280 × 720 | 30 FPS (24–30 low-light) | 1.5 Mbps (0.054 bpp) | 0.6 – 2.5 Mbps | Preserves frame rate; resilient baseline on cellular data and variable networks |
 | **Camera Feed (1080p HD)** | 1920 × 1080 | 30 FPS (24–30 low-light) | 3.5 Mbps (0.056 bpp) | 1.5 – 6.0 Mbps | High-definition profile; dynamically active when negotiated by both peers |
-| **Screen Share** | Native Aspect Ratio (Even dims) | 30 FPS target | 4.0 Mbps | 0.5 – 6.0 Mbps | Preserves resolution over frame rate to keep text razor-sharp |
+| **Screen Share** | Native Aspect Ratio (Even dims) | 30 FPS | 4.0 Mbps | 0 – 6.0 Mbps (min bitrate 0, like camera) | Preserves resolution over frame rate (`MAINTAIN_RESOLUTION`) to keep text sharp |
+
+The "Bitrate Range" minimum for camera profiles only clamps the **starting** bitrate. During congestion the floor is `CONGESTION_MIN_BITRATE_BPS = 0`.
 
 * **Dynamic Quality Negotiation ($\min(A, B)$ Consensus):**
-  * Baseline capture always initializes at 720p @ 30 FPS.
-  * When peers connect, preferences are exchanged silently over WebRTC DataChannel (`{"t": "quality_pref", "pref": "720p" | "1080p"}`).
-  * 1080p transmission is engaged only if both peers prefer 1080p ($\min(\text{Local}, \text{Remote}) == 1080p$). If either peer selects 720p, transmission switches to 720p. Network health updates an advisory indicator; the watchdog may separately pause video under low bandwidth.
-  * Quality adjustments dynamically reconfigure camera capture format (`changeCaptureFormat`) and encoder bitrate bounds without SDP renegotiation, followed by an immediate IDR keyframe dispatch.
+  * The HD/FHD setting is stored locally and defaults to HD (720p).
+  * Capture starts at the current effective mode (720p on a fresh call, because the peer's preference is not yet known), using the encoder's capabilities (`CodecUtils.selectCameraResolution`).
+  * When peers connect, preferences are exchanged over the WebRTC data channel (`quality_pref`).
+  * 1080p transmission is engaged only if both peers prefer 1080p ($\min(\text{Local}, \text{Remote}) == 1080p$). If either peer selects 720p, transmission switches to 720p.
+  * A mode switch calls `changeCaptureFormat` (the camera session restarts, causing a short freeze), `setBitrate(0, profileTarget, profileMax)` (which also resets WebRTC's current bandwidth estimate to the profile target), updates encoder bounds without SDP renegotiation, and requests a keyframe.
+  * Network health only drives an advisory indicator (section 10.8). It never changes the mode. The watchdog separately pauses video below 350 kbps (section 2.3).
+* **Encoder Adaptation:** Within a mode, WebRTC adapts bitrate and (where supported) resolution natively under `MAINTAIN_FRAMERATE`. The encoder wrapper reports `ScalingSettings(QP 24, 36)`; this only takes effect if WebRTC can read QP for the active codec.
 * **Screen Share Dimensions:**
   * OnePlus 12R (19.8:9): Rendered at **1920 × 874**
   * Samsung S24 (19.5:9): Rendered at **1920 × 886**
   * Display dimensions are derived dynamically via universal aspect-ratio arithmetic in `ScreenShareConfig.kt` (scaling the longer dimension to $\le 1920$ and clamping the shorter dimension to even numbers without device-specific branches, never upscaling smaller screens). WebRTC rounds further as needed for VPU macroblock alignment.
 * **Rotation:** Camera and screen-share streams handle portrait and landscape, with resolution recalculated for screen share when the device rotates.
-* **Starting Bitrate:** The network monitor recommends 2.5 Mbps on good Wi-Fi, Ethernet, or high-estimated-bandwidth cellular, and 1.0 Mbps otherwise. The engine clamps that recommendation to the active video profile before congestion control adjusts it.
-* **Low Light:** The camera auto-exposure range is about 24–30 FPS instead of a fixed 30, because a locked frame rate limits exposure and makes dim rooms dark and noisy.
+* **Starting Bitrate:** The network monitor recommends 2.5 Mbps on good Wi-Fi, Ethernet, or high-estimated-bandwidth cellular, and 1.0 Mbps otherwise. The engine clamps that recommendation to the active video profile (720p: 0.6–2.5 Mbps; 1080p: 1.5–6.0 Mbps) before congestion control adjusts it.
+* **Low Light:** The app prefers a camera FPS range of 24–30 (`CameraConfigUtils.selectBestFpsRange`) instead of a fixed 30, because a locked frame rate limits exposure and makes dim rooms dark and noisy.
+* **Data Use (estimate):** On a good network WebRTC ramps toward the profile maximum, so a 720p call can approach 2.5 Mbps video per direction (≈ 2.5 GB/hour send + receive including audio and overhead). Not yet measured.
 * **High-Bitrate Use:** The 6 Mbps camera limit is used only when the network allows it in 1080p mode. It uses up to about 2.7 GB/hour of video data and adds some heat.
 * **Keyframes & Rate Control:**
   * Uses an 8-second periodic IDR keyframe interval (`KEY_I_FRAME_INTERVAL = 8`, `KEYFRAME_INTERVAL_SEC = 8`) to support recovery from burst packet loss.
@@ -350,9 +357,10 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 * **DTX Disabled (Traffic Analysis Defense):** Discontinuous Transmission is turned **OFF**. At 32 kbps, constant audio transmission costs only ~14 MB/hour while hiding conversational cadence in the audio stream from network eavesdroppers. Video traffic can still reveal general activity.
 * **Framing & Algorithmic Delay:** 20 ms audio packets (~26.5 ms total algorithmic delay including lookahead).
 * **In-Band FEC:** Enabled. Isolated packet losses can be reconstructed using predictive redundancy without requesting retransmissions. Burst losses may still be audible.
+* **RED & NACK:** RFC 2198 audio redundancy is enabled through field trials (`WebRTC-Audio-Red-Send/Enabled/`, `WebRTC-Audio-Red-Receive/Enabled/`), and `a=rtcp-fb:<opus> nack` is injected into the SDP. The Opus `fmtp` line is rewritten to enforce the values above (`cbr=1`, `useinbandfec=1`, `usedtx=0`, mono, 20 ms). With RED and packet headers, audio uses roughly 100 kbps on the wire, not 32.
 * **Echo Cancellation & Noise Suppression:** Master constraints `googEchoCancellation` and `googNoiseSuppression` are set to `true`. WebRTC automatically delegates to platform hardware AEC/NS through `JavaAudioDeviceModule` when hardware effects are available, and falls back cleanly to software APM (`AEC3`) without duplicate cancellation or howling.
 * **Hardware Sidetone Elimination:** Muting the microphone disables the WebRTC `AudioTrack` and cuts hardware Qualcomm HAL sidetone by invoking `JavaAudioDeviceModule.setMicrophoneMute(true)`. Global `AudioManager.isMicrophoneMute` is strictly avoided to prevent altering OS-wide microphone state across other applications. Settings are safely restored on call termination.
-* **Bandwidth Hierarchy:** During severe packet congestion, video bitrate steps down first; audio allocation (32 kbps) is strictly protected.
+* **Bandwidth Hierarchy:** The audio sender uses `minBitrateBps = maxBitrateBps = 32000` and `bitratePriority = 2.0`, so under congestion video bitrate steps down first and the audio allocation is protected.
 
 ---
 
@@ -372,10 +380,11 @@ These are unmeasured estimates and must be confirmed on both phones.
 ### 6.2 Thermal Mitigation Measures
 1. **Dynamic Thermal Headroom Monitoring:**
    * App registers an `OnThermalStatusChangedListener` and queries `PowerManager.getThermalHeadroom()`.
-   * If thermal headroom approaches critical thresholds, the app proactively scales camera resolution (1080p $\rightarrow$ 720p) and caps frame rate before the Android kernel triggers aggressive CPU thermal throttling. 1080p is kept until the phone is close to throttling.
+   * Polled every 5 seconds and on status changes. Mitigation starts when headroom ≥ `0.85` or status ≥ `MODERATE`, and ends when status is below `MODERATE` and headroom ≤ `0.70`.
+   * Mitigation calls `changeCaptureFormat` to 720p @ 24 FPS (the camera session restarts, causing a short freeze) and requests a keyframe. The encoder's `maxFramerate` and bitrate bounds are **not** changed, so the encoder ceiling stays at 30 FPS. Normalizing restores the current mode at 30 FPS.
 2. **Display Refresh Rate Clamping:**
    * Modern LTPO displays on the 12R and S24 default to 120 Hz.
-   * DirectVC invokes `Surface.setFrameRate()` with `Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` on the video rendering surface, using 30 for camera and screen share. This prevents the GPU from compositing identical frames at 120 Hz.
+   * DirectVC invokes `Surface.setFrameRate()` with `Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` on the video rendering surface, using 30 for camera and 60 while screen sharing. This prevents the GPU from compositing identical frames at 120 Hz.
 3. **Camera Sensor Shutdown on Inactivity:**
    * While waiting for the peer or while the camera is muted, the `CameraCaptureSession` is halted completely. The camera ISP draws zero power during idle waiting.
    * The camera is started when a peer connection is created during the accepted-call handshake, subject to permissions and video support.
@@ -407,7 +416,7 @@ Add these only if measurements show a need:
   * Issues a random challenge to authenticate each phone connection.
   * Provides one pairing slot and relays pairing messages without being able to approve them.
   * Relays pairing and signed invitation payloads as well as encrypted session payloads. SDP, ICE candidates, and fingerprints are carried inside encrypted session payloads; invitation metadata is visible to the daemon.
-  * Phones close their own connections once P2P is established.
+  * Phones keep their connection open during a call as a second control path (section 2, rule 4); it never carries media.
 * **Daemon Hardening:** Runs as a non-admin user with rate limiting on all connections. No router ports are opened.
 
 ### 7.2 NAT Traversal & Connectivity
@@ -434,7 +443,7 @@ Add these only if measurements show a need:
 * **Before a Call:** Tailscale does not start at boot, so the laptop owner runs `sudo systemctl start tailscaled` first. If Tailscale is stopped, `directvc up` prints that command and exits without starting anything.
 * **During a Call:** `directvc up` blocks sleep, including when the lid closes, until `directvc down` runs. The block uses `systemd-inhibit` with `sleep:handle-lid-switch`, and is released whenever the daemon exits, including idle shutdown.
 * **Failed Steps:** If any step of `directvc up` or `directvc down` fails, the command says which step failed and exits with an error. It never reports success for a step that did not work. `directvc up` also fails if the daemon is not running or the sleep block was not taken.
-* **Daemon Timer:** The daemon schedules shutdown four hours after startup or the most recent successful authentication. This timer is not reset on disconnect or ordinary room activity.
+* **Daemon Timer:** The daemon schedules shutdown four hours after startup. The timer is reset by every successful authentication and every valid message from an authenticated client, so it fires after four idle hours.
 * **Live Check:** `directvc up` reports the local daemon and `tailscale funnel status`. It cannot fully prove public access, because the laptop may resolve its Tailscale name locally. A phone showing that the server is live is the real test.
 
 | Command | Purpose |
@@ -445,6 +454,7 @@ Add these only if measurements show a need:
 | `directvc serve` | Runs the daemon, used by the service |
 | `directvc pending` | Shows any completed pairing waiting for approval, with its code and key fingerprints |
 | `directvc approve <code>` | Replaces the approved keys with the pending pair, only if the code matches |
+| `directvc revoke` | Replaces the approved keys with an empty list and removes pending pairing and pairing-window state |
 
 #### Files
 Directories use mode `0700` and files use mode `0600`. Writes use a temporary file and atomic rename.
@@ -471,6 +481,7 @@ Every identity signature starts with a unique label, so a signature made for one
 | Daemon access | `"DirectVC-daemon-v1" \|\| Challenge` |
 | Pairing confirmation | `"DirectVC-pair-confirm-v1" \|\| PK_low \|\| PK_high \|\| Nonce_low \|\| Nonce_high` |
 | Session handshake | `"DirectVC-session-v1" \|\| Role \|\| Transcript` |
+| Call invitation | `"DirectVC-invite-v1"`, `"DirectVC-invite-accept-v1"`, `"DirectVC-invite-decline-v1"`, or `"DirectVC-invite-cancel-v1"` `\|\| call_id \|\| ts` |
 
 #### Daemon Messages
 Each WebSocket message is one JSON text frame with `"v": 1` and a type field `"t"`.
@@ -495,7 +506,7 @@ These travel inside `relay.data` as JSON, encoded as UTF-8 and then base64url. T
 | :--- | :--- | :--- |
 | `commit` | `c` | Pairing commitment |
 | `reveal` | `key`, `nonce` | Checked against the commitment |
-| `hello` | `n`, `e`, `proto`, `app` | `n` and `e` are covered by the session signature. A `proto` mismatch shows Update Needed |
+| `hello` | `n`, `e`, `proto`, `app` | `n` and `e` are covered by the session signature. A `proto` mismatch fails the handshake (Call Setup Failed) |
 | `sig` | `s` | Verified against the pinned key |
 | `call_request`, `call_accepted`, `call_declined`, `call_cancelled` | `call_id`, `ts`, `sig` | Signed by the sender; visible to the signaling daemon |
 | `enc` | `ctr`, `ct` | AES-256-GCM |
@@ -517,7 +528,7 @@ An `enc` payload decrypts to one of these messages:
   * **New counter:** The message is accepted, even if it arrives late. The receiver remembers the last 64 counters, because the data channel and daemon paths can deliver out of order.
   * **Older than the 64-counter window:** The message is dropped.
 
-**Data Channel Messages:** These are JSON messages over the DTLS-encrypted data channel: `end_call`, `camera` with `on`, `paused` with `on`, `video_paused` with `on`, `reconnect`, `request_keyframe`, and `quality_pref`. ICE restart messages sent over the data channel still use `enc`.
+**Data Channel Messages:** These are JSON messages over the DTLS-encrypted data channel: `end_call`, `camera` with `on`, `mute` (microphone state), `paused` with `on`, `video_paused` with `on`, `reconnect`, `request_keyframe`, and `quality_pref`. ICE restart messages sent over the data channel still use `enc`.
 
 #### Connection Rules
 1. The daemon sends `challenge` as soon as a phone connects. The phone must send `auth` within 5 seconds.
@@ -532,7 +543,7 @@ An `enc` payload decrypts to one of these messages:
 1. The daemon relays `commit` and `reveal` without parsing them.
 2. After both phones send `pair_confirm`, the daemon checks that keys and nonces match and verifies both signatures against each client's authenticated key.
 3. It computes the same 8-digit code, writes `pending.json`, and sends `pair_done`. Approval is never automatic.
-4. Invalid confirmations abort pairing and count as failures. An early disconnect aborts pairing and sends `pair_failed` to any remaining peer without counting as a failed attempt; the pairing-room timeout closes the timed-out connection.
+4. Invalid confirmations abort pairing and count as failures. An early disconnect aborts pairing and sends `pair_failed` to any remaining peer without counting as a failed attempt; the pairing-room timeout closes the timed-out connection. Once pairing is complete, a phone leaving no longer aborts it for the other phone, and further relay messages from a completed client are ignored.
 
 #### Reconnection
 * During network recovery, the phones send `enc` messages with the existing session keys, a higher `gen`, and continuing counters. Both paths share one counter sequence per direction.
@@ -555,10 +566,11 @@ Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap
 | Maximum message size | 64 KiB |
 | Messages per connection | 50 per second |
 | WebSocket ping interval | 20 seconds; an individual ping has a 5-second timeout |
+| HTTP read timeout | 60 seconds |
 | Call-room connection lifetime | 11 minutes, regardless of activity |
 | Pairing window | 10 minutes |
 | Failed pairing attempts | 3 per window, then the window closes |
-| Daemon shutdown timer | 4 hours after startup or the most recent successful authentication |
+| Daemon shutdown timer | 4 hours without a successful authentication or valid message |
 
 | Close Code | Meaning |
 | :--- | :--- |
@@ -613,7 +625,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 5. **Cloud Signaling:** The daemon can be deployed on a VPS. Availability depends on deployment configuration and has not been established by the codebase.
 
 ### 9.3 Pillar 2: Android OS & OEM Survivability (OxygenOS & One UI)
-1. **CallService and Engine References:** `MainActivity` creates and controls the engines. Once connected, `CallService` retains references and acquires a `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY`; `MainActivity.onPause()` does not mute the microphone. Actual background survival needs device testing.
+1. **AppGraph and CallService:** `AppGraph` owns the engines for the process lifetime; `CallService` is the call's foreground service and holds a `PARTIAL_WAKE_LOCK` and `WIFI_MODE_FULL_LOW_LATENCY`. `MainActivity.onPause()` allows the camera only when the screen is interactive and the app is in Picture-in-Picture; it does not mute the microphone. Actual background survival needs device testing.
 2. **Exception-Safe Camera Capturer Lifecycle:** Wraps WebRTC `Camera2Capturer` and `Camera2Enumerator` with comprehensive exception handling, state logging (`DeviceLog.logError`), and lifecycle management coordinated by the Activity and engine. Camera release and call continuity need device validation.
 3. **Audio Focus Interruption Handling:** Handles cellular and third-party call interruptions cleanly via `AudioManager.OnAudioFocusChangeListener`. An incoming call triggers `AUDIOFOCUS_LOSS_TRANSIENT`, pausing audio safely, while call termination triggers `AUDIOFOCUS_GAIN`, restoring `MODE_IN_COMMUNICATION` and hardware AEC without dropping the peer session.
 
@@ -623,15 +635,15 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 3. **Double-Buffered Crypto Handshake:** Buffers incoming handshakes during reconnection in a `PendingHandshakeManager`. Media continues flowing under active session keys until the new peer signature verifies against the pinned identity key, executing an atomic key swap.
 
 ### 9.5 Pillar 4: Silicon & Thermal Budgeting (Snapdragon 8 Gen 2 / 8 Gen 3)
-1. **Dynamic 2-Tier Proactive Headroom Monitoring:** Operates in 1080p mode until `PowerManager.getThermalHeadroom(30)` reaches `HEADROOM_THROTTLING_THRESHOLD = 0.85f` or status $\ge \text{MODERATE}$. Proactively scales to 720p @ 24 FPS to stay ahead of Linux kernel CPU throttling, cooling down and returning to 1080p when headroom drops below `0.70f`.
+1. **Dynamic 2-Tier Proactive Headroom Monitoring:** When `PowerManager.getThermalHeadroom(30)` reaches `HEADROOM_THROTTLING_THRESHOLD = 0.85f` or status $\ge \text{MODERATE}$, capture is changed to 720p @ 24 FPS (camera restart; encoder limits unchanged, see section 6.2). It returns to the current mode at 30 FPS when status is below `MODERATE` and headroom is at or below `0.70f`.
 2. **Periodic IDR Keyframe Interval & Sync-Frame Injection:** Configures an 8-second periodic IDR keyframe interval (`KEYFRAME_INTERVAL_SEC = 8`) in `VideoConfig.kt` to support reference buffer recovery under burst packet loss. Intra-refresh is explicitly disabled (`INTRA_REFRESH_PERIOD_FRAMES = 0`) to prevent hardware rate-controller macroblocking on Qualcomm Snapdragon and Exynos SoCs. Dynamic sync frames are injected on demand via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
 
 ### 9.6 Pillar 5: Non-Technical Human Factors & UX
-1. **Infinite Calm Waiting:** Eliminates the 10-minute client timeout in `CallStateMachine` waiting states. Peer B sees *"Waiting for User… DirectVC will connect as soon as both peers tap Start Call"*.
+1. **Infinite Calm Waiting:** Eliminates the 10-minute client timeout in `CallStateMachine` waiting states. The waiting screen shows *"Waiting for the other person…"* and *"Keep the app open on both phones."*
 2. **Back-Gesture Interception & PiP:** `MainActivity` registers an `OnBackPressedCallback` to transition an active call into Android Picture-in-Picture (`android:supportsPictureInPicture="true"`).
-3. **Proximity Sensor Ear Detection:** Acquires `PROXIMITY_SCREEN_OFF_WAKE_LOCK`. Raising the phone to the ear turns off the screen to prevent accidental touches.
-4. **Dynamic AudioDeviceCallback:** Registers `AudioDeviceCallback`. When Bluetooth earbuds disconnect, audio instantly switches to `TYPE_BUILTIN_SPEAKER` (preventing inaudible 30 dB drops).
-5. **Always-Accessible Settings Modal:** Adds a discrete Settings Gear (⚙) on the Waiting screen to edit the server URL without unpairing or wiping Keystore identity keys.
+3. **Proximity Sensor Ear Detection:** Acquires `PROXIMITY_SCREEN_OFF_WAKE_LOCK` only during a call while all video is off (`UiState.InCall.usesProximitySensor`). Raising the phone to the ear then turns off the screen to prevent accidental touches; with any video on, the sensor is released.
+4. **Dynamic AudioDeviceCallback:** Registers `AudioDeviceCallback` and routes automatically in priority Bluetooth → wired/USB → speaker. When Bluetooth earbuds disconnect, audio returns to the speaker.
+5. **Always-Accessible Settings:** A settings button on the waiting, pairing, connecting, and call screens opens the settings sheet to edit the server URL without unpairing or wiping Keystore identity keys.
 
 ---
 
@@ -648,14 +660,17 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 * **Glare Auto-Accept:** If both peers tap `[ Start Call ]` simultaneously, an incoming invitation is auto-accepted while an outgoing invitation is pending; the signaling and media handshake still follow.
 
 ### 10.3 Non-Disruptive Developer Diagnostics Overlay
+* **Available in All Builds:** Opened from "Developer diagnostics" in settings, in debug and release builds.
 * **Zero Lifecycle Disruption:** Operates as an in-activity overlay (`diagnostics_container`). Opening, closing, copying, or sharing telemetry never triggers Activity lifecycle pauses, never stops camera capture, and never interrupts active WebRTC streams.
-* **The 16-Metric Specification:** Single 1-second `CallDiagnosticsCollector` monitors:
-  1. Path & Connection (DIRECT P2P vs TURN RELAY via `selectedCandidatePairId`, RTT latency ms, ICE state).
-  2. Network Quality (Tx/Rx Mbps throughput, Video/Audio packet loss %, jitter ms).
-  3. Video Pipeline (Active codec, hardware encoder name `c2.qti.hevc.encoder`, outgoing/incoming resolution & FPS, dropped frames).
-  4. Thermals & Memory (PowerManager thermal headroom, JVM Heap RAM MB).
-  5. Recovery Events (ICE restarts, Watchdog triggers).
-* **Copy & Share:** Instant plain-text clipboard copy and secure `FileProvider` export. Zero private keys, IPs, or candidate strings are exposed.
+* **Metrics:** `CallDiagnosticsCollector` samples `getStats` once per second while Connected:
+  1. Path & Connection: direct vs relay from the selected candidate pair, RTT ms, transport (DTLS) state, DTLS and SRTP cipher.
+  2. Network Quality: bandwidth estimate (`availableOutgoingBitrate`), Tx/Rx Mbps, video/audio packet loss %, video/audio jitter ms.
+  3. Video Pipeline: codec, encoder implementation and whether it is hardware, decoder implementation, outgoing/incoming resolution & FPS, received packets, decoded frames, dropped frames, freeze count.
+  4. Device: thermal status (`PowerManager.currentThermalStatus`), memory PSS MB.
+  5. Recovery Events: ICE restarts, watchdog triggers.
+  * Not collected today: `qualityLimitationReason`, QP, video-only send bitrate, candidate network type (planned, `docs/CALL_QUALITY_LADDER.md` §9).
+* **Display:** Styled text with section headings and a health colour per value (green / amber / red) for RTT (<150 / <300 ms), loss (<2 / <5 %), FPS (≥24 / ≥12), freezes, and thermal status.
+* **Copy & Share:** Plain-text clipboard copy and `FileProvider` export (the exported file is deleted on the next resume). Zero private keys, IPs, or candidate strings are exposed.
 
 ### 10.4 Ambient Reachability Micro-Dots
 * **Minimalist Dual-Dot Indicator:** In the top-left corner, a subtle translucent dock displays two 8dp micro-dots (`●  ●`):
@@ -663,24 +678,35 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
   * Right Dot: Peer online presence (🟢 Green / 🔴 Red).
 * **Zero Jargon:** Technical labels (`SVR`, `PEER`) are omitted from the UI to preserve complete visual camouflage as a clean "Reminder" app.
 
-### 10.5 Upgraded Settings Dialog (Zero-Pairing-Trap)
-* Accessible via top-right Settings Gear (⚙) on Waiting and Error screens.
-* Displays paired status badge and peer fingerprint, server WebSocket URL editor (allowing immediate Azure VM switching without unpairing), Developer Diagnostics launcher, and a biometric/PIN-secured "Reset & Pair Again" button.
+### 10.5 Settings Bottom Sheet (Zero-Pairing-Trap)
+* Opened from the settings button; a bottom sheet that closes on swipe-down from its header (beyond 25 % of its height or a fast flick), on back, or on tap outside.
+* Displays paired status and peer key fingerprint, server WebSocket URL editor (switch servers without unpairing; locked during an active call), audio output route, video quality (section 10.8), "Developer diagnostics" launcher, and a screen-lock-secured "Reset pairing" button.
 
 ### 10.6 7-Level Back-Gesture Hierarchy
 * Priority 1: Close Developer Diagnostics Overlay.
-* Priority 2: Dismiss Settings Dialog.
-* Priority 3: Active Call $\rightarrow$ Enter Picture-in-Picture (PiP).
+* Priority 2: Dismiss Settings Bottom Sheet.
+* Priority 3: Active Call $\rightarrow$ Enter Picture-in-Picture (PiP); while screen sharing, move to background instead. Pressing Home during a call (not sharing) also enters PiP.
 * Priority 4: Outgoing Call Ringing $\rightarrow$ Cancel Call.
 * Priority 5: Incoming Call Ringing $\rightarrow$ Decline Call.
 * Priority 6: Pairing Steps in Progress $\rightarrow$ Return to Step 1.
 * Priority 7: Standby, Permissions, or Idle $\rightarrow$ Minimize to Home (`moveTaskToBack`).
 
-### 10.7 Minimalist Video Quality Selector & Network Telemetry Dot
+### 10.7 Call Screen (v2.0.0)
+Full UI rules live in `docs/ui/ui.md`; the implemented behaviour is:
+* **Full Screen:** Edge-to-edge (`setDecorFitsSystemWindows(false)`, cutout mode short edges). During a call the status bar is hidden (swipe to reveal it briefly) and the remote video bleeds under the system bars.
+* **Self Preview:** 100 × 178 dp (9:16) floating preview with 16 dp rounded corners, drawn by a GL shader (`org.webrtc.roundedVideoDrawer`) on a translucent `SurfaceView`, because `SurfaceView` ignores outline clipping. It can be dragged and snaps to the nearer long edge, keeping its height; within 10 % of the top or bottom it snaps to the corner.
+* **No Blink:** Video surfaces are never hidden mid-call (toggling a `SurfaceView` recreates its surface); InCall → InCall updates run without a screen transition.
+* **Controls Dock:** Button size scales with screen width (`(shortSide − 80 dp) / 5`, at least the touch target), icons scale with it, and the dock fades with an alpha animator.
+* **Top Chrome:** Timer pill sized to its content and scaled by screen width; when controls are hidden and the peer is muted, only a bare mute icon remains.
+* **Remote Video Paused / Camera Off:** Full-screen cover; when paused, the last remote frame stays visible, dimmed.
+* **Connecting:** Spinner drawn as a ring around the avatar.
+
+### 10.8 Minimalist Video Quality Selector & Network Telemetry Dot
 * **Header Row:** Positioned inside the Settings Bottom Sheet, displaying `Video Quality` on the left, followed by the current mode label (`HD` or `FHD`) and a single colored advisory dot (`●`) on the right. Down-arrows, chevrons, ticks, and explanatory text are strictly omitted to maintain a clean aesthetic.
 * **Side-by-Side Dual-Box Control:** Tapping the row expands a horizontal container with two side-by-side buttons `[  HD  ]` and `[  FHD  ]` in the same row.
-  * **Selected Option:** Lights up in **Accent Green** (`#16A34A`) with bold white text.
-  * **Unselected Option:** Elevated white card box (`#FFFFFF` background, `#DCD9D2` crisp border, `#18181B` bold dark text) to ensure neither option ever looks disabled or unsupported.
+  * **Selected Option:** Success-button style (`bg_success_button`, `positive` green) with white text.
+  * **Unselected Option:** Secondary-button style (`bg_secondary_button`) with `text_primary` text, so neither option looks disabled.
+* **Effect:** The selection is sent to the peer (`quality_pref`); FHD applies only when both phones choose it (section 4.3).
 * **Real-Time Network Advisory Dot:** Evaluated at 1 Hz by `NetworkHealthEvaluator` applying Liebig's Law of the Minimum across 4 sub-scores (BWE, Loss, RTT, Jitter), smoothed with dual-rate asymmetric EMA and 4-point deadband hysteresis:
   * 🔴 **Red:** Degraded / Unsuitable for 1080p (< 1.8 Mbps, $\ge 5\%$ loss, $\ge 250$ ms RTT, $\ge 60$ ms jitter, or circuit-breaker emergency).
   * 🟡 **Yellow:** Borderline (1.8–3.2 Mbps, 2–5% loss, 120–250 ms RTT, 30–60 ms jitter).
