@@ -9,8 +9,6 @@ class ScreenShareConfigTest {
 
     @Test
     fun testScreenShareTargets() {
-        assertEquals(500_000, ScreenShareConfig.BITRATE_MIN_BPS)
-        assertEquals(4_000_000, ScreenShareConfig.BITRATE_TARGET_BPS)
         assertEquals(6_000_000, ScreenShareConfig.BITRATE_MAX_BPS)
         assertEquals(30, ScreenShareConfig.FPS_MOTION)
         assertEquals(15, ScreenShareConfig.FPS_STATIC)
