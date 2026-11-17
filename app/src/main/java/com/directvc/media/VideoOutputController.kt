@@ -1,0 +1,82 @@
+package com.directvc.media
+
+internal interface VideoOutputSink {
+    fun adaptOutput(width: Int, height: Int, fps: Int)
+    fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean)
+    fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int>
+}
+
+/** Owns the format and sender profile of the source shared by the camera and screen capturers. */
+internal class VideoOutputController(private val sink: VideoOutputSink) {
+    private data class Format(val width: Int, val height: Int, val fps: Int)
+    private data class SenderProfile(val minBps: Int, val maxBps: Int, val fps: Int, val sharing: Boolean)
+
+    var mode = VideoQualityMode.HD
+        private set
+    private var requestedRung = QualityRung.P720_30
+    private var thermalLimited = false
+    private var cameraSize = VideoConfig.CAMERA_WIDTH_720P to VideoConfig.CAMERA_HEIGHT_720P
+    private var screenFormat: Format? = null
+    private var ready = false
+    private var appliedFormat: Format? = null
+    private var appliedSender: SenderProfile? = null
+
+    val heatCap: QualityRung?
+        get() = if (thermalLimited) QualityRung.entries[QualityLadder.top(mode).ordinal - 1] else null
+
+    val cameraRung: QualityRung
+        get() = minOf(requestedRung, heatCap ?: QualityLadder.top(mode), QualityLadder.top(mode))
+
+    fun start(startingBitrateBps: Int) {
+        ready = true
+        apply(BitrateBounds.start(mode, startingBitrateBps))
+    }
+
+    fun setCameraOutput(nextMode: VideoQualityMode, rung: QualityRung) {
+        val crossedFhd = (mode == VideoQualityMode.FHD) != (nextMode == VideoQualityMode.FHD)
+        mode = nextMode
+        requestedRung = rung
+        if (crossedFhd) cameraSize = sink.changeCameraFormat(mode == VideoQualityMode.FHD)
+        apply()
+    }
+
+    fun setCameraCaptureSize(width: Int, height: Int) {
+        cameraSize = width to height
+        apply()
+    }
+
+    fun setThermalLimited(limited: Boolean) {
+        thermalLimited = limited
+        apply()
+    }
+
+    fun showScreen(width: Int, height: Int, fps: Int) {
+        screenFormat = Format(width, height, fps)
+        apply()
+    }
+
+    fun showCamera() {
+        screenFormat = null
+        apply()
+    }
+
+    private fun apply(cameraBounds: BitrateBounds = BitrateBounds.update(mode)) {
+        if (!ready) return
+        val screen = screenFormat
+        val format = screen ?: run {
+            val rung = cameraRung
+            val (width, height) = rung.outputSize(cameraSize.first, cameraSize.second)
+            Format(width, height, rung.fps)
+        }
+        val bounds = if (screen != null) BitrateBounds.screenShare() else cameraBounds
+        val profile = SenderProfile(bounds.minBps, bounds.maxBps, format.fps, screen != null)
+        if (profile != appliedSender || bounds.startBps != null) {
+            sink.updateSender(bounds, format.fps, screen != null)
+            appliedSender = profile
+        }
+        if (format != appliedFormat) {
+            sink.adaptOutput(format.width, format.height, format.fps)
+            appliedFormat = format
+        }
+    }
+}

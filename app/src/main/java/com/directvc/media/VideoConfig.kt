@@ -6,7 +6,7 @@ import org.webrtc.RtpParameters
  * Section 4.3: Resolution, Bitrate, and Framing Specifications:
  * - Baseline Camera: 720p (1280x720) at 30 FPS, 0.6 to 2.5 Mbps, target 1.5 Mbps (0.054 bpp).
  * - High-Definition Camera: 1080p (1920x1080) at 30 FPS, 1.5 to 6.0 Mbps, target 3.5 Mbps (0.056 bpp).
- * - Degradation preference: MAINTAIN_FRAMERATE (preserve frame rate for camera).
+ * - Degradation preference: MAINTAIN_RESOLUTION (preserve the selected camera rung).
  * - Keyframe interval: 8 seconds (recovers from cellular burst packet loss without bufferbloat).
  * - QP thresholds tuned for cellular HEVC rate-control.
  */
@@ -50,5 +50,5 @@ object VideoConfig {
     const val INTRA_REFRESH_PERIOD_FRAMES = 0
     const val KEYFRAME_INTERVAL_SEC = 8
 
-    val CAMERA_DEGRADATION_PREFERENCE = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+    val CAMERA_DEGRADATION_PREFERENCE = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
 }

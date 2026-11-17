@@ -118,7 +118,6 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     private val invitationProtocol = InvitationProtocol(storage::getPinnedPeerKey, storage::getCallAttemptId)
     private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
     private var remoteQualityMode: VideoQualityMode? = null
-    private var currentEffective1080p = false
     private var statsSummaryRunnable: Runnable? = null
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
@@ -462,6 +461,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             val engine = webRtcEngineFactory(applicationContext, eglBase, callbacks, callbacks)
             webRtcEngine = engine
             mediaController.attachEngine(attempt.id, engine)
+            engine.setCameraOutput(effectiveVideoQualityMode())
             engine.createPeerConnection(isOfferer, networkMonitor.getRecommendedStartingBitrateBps())
             dataChannelController.dataChannel = engine.dataChannel
             return engine
@@ -584,7 +584,6 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         engine?.close()
         dataChannelController.close()
         remoteQualityMode = null
-        currentEffective1080p = false
     }
 
     // CallStateListener implementation
@@ -1351,7 +1350,6 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         pendingCallCleanup = null
         networkHealthEvaluator.reset()
         remoteQualityMode = null
-        currentEffective1080p = false
         if (!rejoining) {
             stopCallTimer()
             callStateMachine.transitionTo(CallState.CALL_ENDED)
@@ -1391,11 +1389,11 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     override fun onThermalMitigationRequired(scaleDownTo720p: Boolean, targetFps: Int) {
-        webRtcEngine?.applyThermalMitigation(scaleDownTo720p, targetFps)
+        runOnUiThread { webRtcEngine?.setCameraThermalLimit(true) }
     }
 
     override fun onThermalNormalized() {
-        webRtcEngine?.applyThermalMitigation(false, VideoConfig.CAMERA_FPS_TARGET)
+        runOnUiThread { webRtcEngine?.setCameraThermalLimit(false) }
     }
 
     fun setLocalVideoQualityMode(mode: VideoQualityMode) {
@@ -1405,11 +1403,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     private fun evaluateVideoQualityMode() {
-        val effective1080p = VideoQualityMode.negotiate(storage.getVideoQualityMode(), remoteQualityMode) == VideoQualityMode.FHD
-        if (effective1080p != currentEffective1080p) {
-            currentEffective1080p = effective1080p
-            webRtcEngine?.setVideoQualityMode(effective1080p)
-        }
+        webRtcEngine?.setCameraOutput(effectiveVideoQualityMode())
     }
 
+    private fun effectiveVideoQualityMode() = VideoQualityMode.negotiate(storage.getVideoQualityMode(), remoteQualityMode)
 }

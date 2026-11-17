@@ -33,7 +33,7 @@ class VideoQualityTest {
         assertEquals(24, VideoConfig.QP_SCALE_LOW)
         assertEquals(36, VideoConfig.QP_SCALE_HIGH)
         assertEquals(8, VideoConfig.KEYFRAME_INTERVAL_SEC)
-        assertEquals(RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE, VideoConfig.CAMERA_DEGRADATION_PREFERENCE)
+        assertEquals(RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION, VideoConfig.CAMERA_DEGRADATION_PREFERENCE)
     }
 
     @Test

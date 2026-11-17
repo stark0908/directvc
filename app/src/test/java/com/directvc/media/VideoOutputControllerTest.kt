@@ -1,0 +1,81 @@
+package com.directvc.media
+
+import com.directvc.media.QualityRung.*
+import com.directvc.media.VideoQualityMode.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class VideoOutputControllerTest {
+    private class Sink : VideoOutputSink {
+        val formats = mutableListOf<Triple<Int, Int, Int>>()
+        val restarts = mutableListOf<Boolean>()
+        val senders = mutableListOf<Triple<BitrateBounds, Int, Boolean>>()
+
+        override fun adaptOutput(width: Int, height: Int, fps: Int) { formats += Triple(width, height, fps) }
+        override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean) {
+            senders += Triple(bounds, fps, sharing)
+        }
+        override fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int> {
+            restarts += preferFhd
+            return if (preferFhd) 1920 to 1080 else 1280 to 720
+        }
+    }
+
+    @Test fun modeHeatAndLadderSelectTheLowestCeiling() {
+        val output = VideoOutputController(Sink())
+        val thermalCaps = mapOf(SD to P360_30, HD to P540_30, FHD to P720_30)
+        val modeCaps = mapOf(SD to P540_30, HD to P720_30, FHD to P1080_30)
+        for (mode in VideoQualityMode.entries) {
+            for (hot in listOf(false, true)) {
+                output.setThermalLimited(hot)
+                for (rung in QualityRung.entries) {
+                    output.setCameraOutput(mode, rung)
+                    assertEquals(minOf(rung, (if (hot) thermalCaps else modeCaps).getValue(mode)), output.cameraRung)
+                }
+            }
+        }
+    }
+
+    @Test fun unchangedFormatsAreDeduplicatedButFpsChangesStillReachTheSource() {
+        val sink = Sink()
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+        output.setCameraOutput(HD, P144_30)
+        output.setCameraOutput(HD, P144_30)
+        output.setCameraOutput(HD, P144_15)
+        assertEquals(listOf(Triple(1280, 720, 30), Triple(256, 144, 30), Triple(256, 144, 15)), sink.formats)
+        assertEquals(listOf(30, 15), sink.senders.map { it.second })
+        assertNull(sink.senders.last().first.startBps)
+    }
+
+    @Test fun onlyCrossingTheFhdModeBoundaryChangesTheCaptureFormat() {
+        val sink = Sink()
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+        output.setCameraOutput(SD, P540_30)
+        output.setCameraOutput(HD, P720_30)
+        output.setCameraOutput(FHD, P720_30)
+        output.setThermalLimited(true)
+        output.setCameraOutput(FHD, P270_30)
+        output.setThermalLimited(false)
+        output.setCameraOutput(SD, P540_30)
+        assertEquals(listOf(true, false), sink.restarts)
+    }
+
+    @Test fun shareAndHeatChangesRestoreTheLatestCameraFormat() {
+        val sink = Sink()
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+        output.showScreen(1920, 886, 30)
+        output.setCameraOutput(SD, P540_30)
+        output.setThermalLimited(true)
+        assertEquals(Triple(1920, 886, 30), sink.formats.last())
+        output.showCamera()
+        output.setThermalLimited(false)
+        output.setThermalLimited(true)
+        assertEquals(listOf(Triple(640, 360, 30), Triple(960, 540, 30), Triple(640, 360, 30)), sink.formats.takeLast(3))
+        assertEquals(listOf(false, true, false), sink.senders.map { it.third })
+        assertNull(sink.senders.last().first.startBps)
+    }
+}
