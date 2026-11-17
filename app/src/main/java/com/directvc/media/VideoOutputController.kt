@@ -22,7 +22,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
     private var appliedSender: SenderProfile? = null
 
     val heatCap: QualityRung?
-        get() = if (thermalLimited) QualityRung.entries[QualityLadder.top(mode).ordinal - 1] else null
+        get() = if (thermalLimited) QualityLadder.heatCeiling(mode) else null
 
     val cameraRung: QualityRung
         get() = minOf(requestedRung, heatCap ?: QualityLadder.top(mode), QualityLadder.top(mode))
@@ -32,21 +32,17 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         apply(BitrateBounds.start(mode, startingBitrateBps))
     }
 
-    fun setCameraOutput(nextMode: VideoQualityMode, rung: QualityRung) {
+    fun setCameraOutput(nextMode: VideoQualityMode, rung: QualityRung, limited: Boolean = thermalLimited) {
         val crossedFhd = (mode == VideoQualityMode.FHD) != (nextMode == VideoQualityMode.FHD)
         mode = nextMode
         requestedRung = rung
+        thermalLimited = limited
         if (crossedFhd) cameraSize = sink.changeCameraFormat(mode == VideoQualityMode.FHD)
         apply()
     }
 
     fun setCameraCaptureSize(width: Int, height: Int) {
         cameraSize = width to height
-        apply()
-    }
-
-    fun setThermalLimited(limited: Boolean) {
-        thermalLimited = limited
         apply()
     }
 

@@ -27,6 +27,8 @@ enum class QualityRung(val height: Int, val fps: Int, val minUploadKbps: Int) {
 object QualityLadder {
     fun top(mode: VideoQualityMode): QualityRung = QualityRung.entries.last { it.height <= mode.topHeight }
 
+    internal fun heatCeiling(mode: VideoQualityMode): QualityRung = QualityRung.entries[top(mode).ordinal - 1]
+
     fun rungFor(uploadKbps: Int, mode: VideoQualityMode): QualityRung = rungFor(uploadKbps, top(mode))
 
     internal fun rungFor(uploadKbps: Int, ceiling: QualityRung): QualityRung {

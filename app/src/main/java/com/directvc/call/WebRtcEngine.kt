@@ -81,8 +81,7 @@ interface IWebRtcEngine {
     fun setVideoEnabled(enabled: Boolean)
     fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null)
     fun requestKeyframe()
-    fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung = QualityLadder.top(mode)) {}
-    fun setCameraThermalLimit(limited: Boolean) {}
+    fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung = QualityLadder.top(mode), thermalLimited: Boolean = false) {}
     fun startScreenShare(
         mediaProjectionPermissionResultData: Intent,
         targetWidth: Int,
@@ -518,12 +517,8 @@ class WebRtcEngine(
         }
     }
 
-    override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung) {
-        if (!isClosed) videoOutput.setCameraOutput(mode, rung)
-    }
-
-    override fun setCameraThermalLimit(limited: Boolean) {
-        if (!isClosed) videoOutput.setThermalLimited(limited)
+    override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean) {
+        if (!isClosed) videoOutput.setCameraOutput(mode, rung, thermalLimited)
     }
 
     /**

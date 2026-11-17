@@ -28,9 +28,8 @@ class VideoOutputControllerTest {
         val modeCaps = mapOf(SD to P540_30, HD to P720_30, FHD to P1080_30)
         for (mode in VideoQualityMode.entries) {
             for (hot in listOf(false, true)) {
-                output.setThermalLimited(hot)
                 for (rung in QualityRung.entries) {
-                    output.setCameraOutput(mode, rung)
+                    output.setCameraOutput(mode, rung, limited = hot)
                     assertEquals(minOf(rung, (if (hot) thermalCaps else modeCaps).getValue(mode)), output.cameraRung)
                 }
             }
@@ -56,9 +55,9 @@ class VideoOutputControllerTest {
         output.setCameraOutput(SD, P540_30)
         output.setCameraOutput(HD, P720_30)
         output.setCameraOutput(FHD, P720_30)
-        output.setThermalLimited(true)
-        output.setCameraOutput(FHD, P270_30)
-        output.setThermalLimited(false)
+        output.setCameraOutput(FHD, P720_30, limited = true)
+        output.setCameraOutput(FHD, P270_30, limited = true)
+        output.setCameraOutput(FHD, P270_30, limited = false)
         output.setCameraOutput(SD, P540_30)
         assertEquals(listOf(true, false), sink.restarts)
     }
@@ -68,12 +67,11 @@ class VideoOutputControllerTest {
         val output = VideoOutputController(sink)
         output.start(1_000_000)
         output.showScreen(1920, 886, 30)
-        output.setCameraOutput(SD, P540_30)
-        output.setThermalLimited(true)
+        output.setCameraOutput(SD, P540_30, limited = true)
         assertEquals(Triple(1920, 886, 30), sink.formats.last())
         output.showCamera()
-        output.setThermalLimited(false)
-        output.setThermalLimited(true)
+        output.setCameraOutput(SD, P540_30, limited = false)
+        output.setCameraOutput(SD, P540_30, limited = true)
         assertEquals(listOf(Triple(640, 360, 30), Triple(960, 540, 30), Triple(640, 360, 30)), sink.formats.takeLast(3))
         assertEquals(listOf(false, true, false), sink.senders.map { it.third })
         assertNull(sink.senders.last().first.startBps)

@@ -117,7 +117,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     private var pendingCallCleanup: CallCleanup? = null
     private val invitationProtocol = InvitationProtocol(storage::getPinnedPeerKey, storage::getCallAttemptId)
     private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
-    private var remoteQualityMode: VideoQualityMode? = null
+    private var callVideoQuality: CallVideoQuality? = null
     private var statsSummaryRunnable: Runnable? = null
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
@@ -450,6 +450,9 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         sessionRouter?.reset()
         resetIceCandidateCounts()
         val attempt = callCallbacks.begin(requireNotNull(activeCallAttemptId))
+        if (resourceAttemptId != attempt.id || callVideoQuality == null) {
+            callVideoQuality = CallVideoQuality(storage.getVideoQualityMode(), android.os.SystemClock::elapsedRealtime)
+        }
         resourceAttemptId = attempt.id
         mediaController.begin(attempt.id, newCall = false)
         lateinit var coordinator: RecoveryCoordinator
@@ -461,7 +464,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             val engine = webRtcEngineFactory(applicationContext, eglBase, callbacks, callbacks)
             webRtcEngine = engine
             mediaController.attachEngine(attempt.id, engine)
-            engine.setCameraOutput(effectiveVideoQualityMode())
+            applyCameraQuality(engine)
             engine.createPeerConnection(isOfferer, networkMonitor.getRecommendedStartingBitrateBps())
             dataChannelController.dataChannel = engine.dataChannel
             return engine
@@ -583,7 +586,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         webRtcEngine = null
         engine?.close()
         dataChannelController.close()
-        remoteQualityMode = null
+        callVideoQuality?.pause()
     }
 
     // CallStateListener implementation
@@ -1202,8 +1205,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     override fun onQualityPreferenceReceived(mode: VideoQualityMode) {
         runOnUiThread {
-            remoteQualityMode = mode
-            evaluateVideoQualityMode()
+            callVideoQuality?.setRemoteMode(mode)
+            applyCameraQuality()
         }
     }
 
@@ -1327,6 +1330,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             callCallbacks.invalidate()
             engineCallbackToken = null
             resourceAttemptId = null
+            callVideoQuality = null
             sessionRouter = null
             recoveryCoordinator = null
             webRtcEngine = null
@@ -1349,7 +1353,6 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         pendingCallCleanup?.run()
         pendingCallCleanup = null
         networkHealthEvaluator.reset()
-        remoteQualityMode = null
         if (!rejoining) {
             stopCallTimer()
             callStateMachine.transitionTo(CallState.CALL_ENDED)
@@ -1388,23 +1391,22 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         statsSummaryRunnable = null
     }
 
-    override fun onThermalMitigationRequired(scaleDownTo720p: Boolean, targetFps: Int) {
-        runOnUiThread { webRtcEngine?.setCameraThermalLimit(true) }
-    }
-
-    override fun onThermalNormalized() {
-        runOnUiThread { webRtcEngine?.setCameraThermalLimit(false) }
+    override fun onThermalLimitChanged(limited: Boolean) {
+        runOnUiThread {
+            callVideoQuality?.setThermalLimited(limited)
+            applyCameraQuality()
+        }
     }
 
     fun setLocalVideoQualityMode(mode: VideoQualityMode) {
         storage.setVideoQualityMode(mode)
-        evaluateVideoQualityMode()
+        callVideoQuality?.setLocalMode(mode)
+        applyCameraQuality()
         dataChannelController.sendQualityPreference(mode)
     }
 
-    private fun evaluateVideoQualityMode() {
-        webRtcEngine?.setCameraOutput(effectiveVideoQualityMode())
+    private fun applyCameraQuality(engine: IWebRtcEngine? = webRtcEngine) {
+        val quality = callVideoQuality ?: return
+        engine?.setCameraOutput(quality.effectiveMode, quality.decision.rung, quality.thermalLimited)
     }
-
-    private fun effectiveVideoQualityMode() = VideoQualityMode.negotiate(storage.getVideoQualityMode(), remoteQualityMode)
 }
