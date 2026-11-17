@@ -1,5 +1,39 @@
 # Phone Test Plan: Call Quality (Tests A, B, optional random throttling)
 
+## Verification on the `quality` branch
+
+Use the same debug APK on an S24 and a second phone. Authorize USB debugging on both, keep mobile data available for the handover run, and verify they can place a direct call. Use Developer Diagnostics to see the negotiated camera target alongside actual sending and receiving stats.
+
+For each device, start a trace before placing the call.
+
+```sh
+adb -s "$serial" logcat -v epoch -s DirectVC:D | rg --line-buffered 'CALL_QUALITY|HANDOVER|ICE_|RECOVERY' > "quality-$serial.log"
+```
+
+Write debug controls to the device app's private directory. This example applies a 500 kbps cap.
+
+```sh
+printf '%s\n' 'cap_kbps=500' | adb -s "$serial" shell -T run-as com.directvc.debug tee files/quality_test.conf
+```
+
+Use `rung=540p30` for a forced rung, `thermal=on` to force the cap, or `thermal=off` to suppress the thermal limit during isolated bandwidth tests. Use one setting per line. Write an empty file to clear the controls.
+
+```sh
+printf '' | adb -s "$serial" shell -T run-as com.directvc.debug tee files/quality_test.conf
+```
+
+| Check | Procedure and evidence |
+|---|---|
+| Test A | Select HD on both phones. Sweep `cap_kbps` through 2000, 1499, 849, 549, 399, 239, and 159. Wait for three valid estimates below each current rung's threshold and confirm the requested rung and actual encoded size. Clear the cap and record the climb. Compare any later QP transitions separately. |
+| Modes | Start with different preferences on the phones and check that the lower mode wins while the drawer shows each local setting. Try FHD on both and observe the 3 Mbps threshold. Check portrait, landscape, and a screen share round trip. |
+| Heat | With bandwidth sufficient for the current top rung, apply `thermal=on`. Confirm one lower rung at a 30 fps target, with no camera restart. Clear the override and confirm the rung climbs after fresh samples. Record actual FPS and video gaps. |
+| Handover | During a Wi-Fi call, wait for `CELLULAR_STANDBY_AVAILABLE` if the Wi-Fi signal is weak. Check `ICE_PATH` for Wi-Fi selected with a nonzero `succeeded_backups`. Turn Wi-Fi off on one phone, then back on. Compare the default network event, selected ICE path, `RECOVERY` events, and the receiver's `REMOTE_VIDEO_RESUMED` event. Repeat in the opposite direction. The target is video back in under 3 s. |
+| Real throttling | Clear app controls and shape the Ethernet uplink of the test hotspot with `tc` on the operator's test interface. Compare the raw WebRTC estimate, rung transitions, and video gaps. Use repeated dips and recoveries to check the climb backoff and 60 s reset. |
+
+The debug app cap also limits the ladder's input, which makes it useful for checking threshold behavior. The Ethernet run measures behavior driven by WebRTC's estimate on the constrained path. Phone results for the `quality` branch are pending.
+
+## Historical measurement procedure on `quality-debug`
+
 **Goal:** real numbers for the ladder in [CALL_QUALITY_LADDER.md](CALL_QUALITY_LADDER.md) §6–7, from real phones with hardware H.265.
 **Phones:** S24 (**Phone 1**) ↔ Snapdragon 8 Gen 5 phone (**Phone 2**). Each direction measures the *sending* phone's encoder.
 **Video source:** the real front camera (no test video).

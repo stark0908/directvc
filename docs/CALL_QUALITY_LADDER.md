@@ -1,22 +1,22 @@
 # Call Quality Plan: Resolution, FPS and Stability
 
-**Status:** Plan. Nothing implemented yet. Thresholds are v1 and must be calibrated (§9).
+**Status** · Implemented on `quality`. The ladder uses the phone measurements in [Call Quality Findings](CALL_QUALITY_FINDINGS.md) as its starting point. FHD and handover still need phone verification.
 **Scope:** Camera video during calls. Screen share keeps its own resolution-first policy.
 
 ---
 
 ## 1. Goals
 
-1. **Smooth over sharp.** Keep motion (24–30 fps) as long as possible; give up resolution first.
+1. **Smooth over sharp.** Aim for 30 fps as long as the connection can support it. Lower resolution first.
 2. **Clean over big.** Never show a blocky higher resolution. Clean 540p beats artifact-heavy 720p.
 3. **No self-inflicted freezes.** Network and heat changes must never restart the camera.
 4. **Calm.** Ignore short dips, don't bounce between qualities.
 
 ---
 
-## 2. Current behaviour (as of v2.0.0)
+## 2. Baseline before the ladder (v2.0.0)
 
-| Area | Today | Code |
+| Area | Baseline | Code at the time |
 |---|---|---|
 | Modes | 720p30 (target 1.5, max 2.5 Mbps); 1080p30 (target 3.5, max 6) only if both phones choose FHD. Default is HD (720p). | `VideoConfig.kt`, `StorageManager.kt:131`, `AppGraph.kt:1401` |
 | Camera capture | 720p in HD, 1080p in FHD at call start | `WebRtcEngine.kt:460` |
@@ -30,29 +30,23 @@
 
 ---
 
-## 3. What WebRTC does not do for us
+## 3. Why the app sets the output size
 
-1. **Never turns video off.** That suits us: we never go audio-only (§6).
-2. **No FPS floor.** The encoder drops frames when bitrate is short, even with `MAINTAIN_FRAMERATE` → slideshow.
-3. **No resolution floor.** Keeps shrinking (270p seen on the emulator at 200 kbps). Our floor is 144p.
-4. **No hysteresis.** Resolution can flap; every change costs a keyframe.
-5. **Doesn't combine our limits** (user setting, thermal).
-6. **Possibly no resolution scaling on H.265 (unverified, most important).** WebRTC scales via encoder QP. If our `libwebrtc.aar` can't parse H.265 QP, resolution never drops and a weak link gives blocky/choppy 720p. `getScalingSettings(24, 36)` only works if QP is readable.
+The phone tests found that WebRTC could hold 720p as QP rose and picture quality fell. The bundled library also ignored `scaleResolutionDownBy` in forced resolution tests. The app applies the selected rung with `VideoSource.adaptOutputFormat` and `MAINTAIN_RESOLUTION`. WebRTC still controls how many bits to send. The encoder can send fewer frames than the requested FPS on a constrained link.
 
 ---
 
 ## 4. Camera capture rule
 
-**Only the user's setting changes camera capture.** Network and thermal only change the encoder.
-
-| Mode | Camera | Rung | Encoder `scaleResolutionDownBy` |
+| Mode | Requested capture | Top rung | Bitrate cap |
 |---|---|---|---|
-| HD (default, ~99 % of calls) | 720p | 720p / 540p / 360p / 270p / 180p / 144p | 1 / 1.333 / 2 / 2.667 / 4 / 5 |
-| FHD (both phones) | 1080p | 1080p / 720p / 540p / 360p / 270p / 180p / 144p | 1 / 1.5 / 2 / 3 / 4 / 6 / 7.5 |
+| SD (default) | 720p30 | 540p30 | 1.5 Mbps |
+| HD | 720p30 | 720p30 | 2.5 Mbps |
+| FHD | 1080p30 | 1080p30 | 6 Mbps |
 
-- HD ↔ FHD switch keeps the camera restart (~1 s freeze). Rare, user-triggered, acceptable.
-- In FHD on a weak network the camera stays at 1080p while sending 720p (≈ +3–8 % battery). Acceptable: FHD is rare and chosen.
-- FPS via `encoding.maxFramerate`. Camera keeps capturing at 30.
+- Settings holds the local preference. The lower of the two phones' preferences sets the call ceiling. Until the peer value arrives, the call uses the lower of the local preference and HD.
+- Only a negotiated mode change across the FHD boundary can restart the running camera. Bandwidth and heat change the source output and sender settings. The camera still requests 30 fps.
+- Screen share applies its own source and sender profile, then restores the latest camera profile when sharing ends.
 
 ---
 
@@ -108,27 +102,18 @@ Each threshold is the point where the higher resolution would need such heavy co
 
 ## 6. The ladder (v1)
 
-| Upload (per direction) | Video budget | Quality |
-|---|---|---|
-| ≥ 3.0 Mbps | ≥ 2.3 Mbps | 1080p30 *(FHD only)* |
-| 2.6 – 3.0 Mbps | 2.0 – 2.3 Mbps | 1080p24 *(FHD only)* |
-| **≥ 1.5 Mbps** | ≥ 1.1 Mbps | **720p30** |
-| 1.3 – 1.5 Mbps | 0.96 – 1.1 Mbps | 720p24 |
-| 1.0 – 1.3 Mbps | 0.72 – 0.96 Mbps | 540p30 |
-| 850 kbps – 1.0 Mbps | 0.60 – 0.72 Mbps | 540p24 |
-| 575 – 850 kbps | 0.38 – 0.60 Mbps | 360p30 |
-| 500 – 575 kbps | 0.32 – 0.38 Mbps | 360p24 |
-| 410 – 500 kbps | 0.25 – 0.32 Mbps | 270p30 |
-| 260 – 410 kbps | 0.13 – 0.25 Mbps | 180p30 |
-| 180 – 260 kbps | 0.06 – 0.13 Mbps | 144p30 |
-| **< 180 kbps** | < 0.06 Mbps | **144p15** *(floor; audio always kept, video never turned off)* |
+| Estimated outgoing bandwidth (kbps, includes audio) | Rung |
+|---|---|
+| ≥ 3,000 | 1080p30 (FHD only, provisional threshold) |
+| 1,500–2,999 | 720p30 |
+| 850–1,499 | 540p30 |
+| 550–849 | 360p30 |
+| 400–549 | 270p30 |
+| 240–399 | 180p30 |
+| 160–239 | 144p30 |
+| 0–159 | 144p15 (floor) |
 
-- **No 480p:** each rung should roughly halve the pixels (1080→720 2.25×, 720→540 1.78×, 540→360 2.25×). 480p would save only 1.27× over 540p for an extra keyframe switch.
-- **24 fps on every rung:** changing `maxFramerate` needs no keyframe, so it is invisible. It's a cushion before a resolution change, not a replacement.
-- **15 fps only at 144p**, the last step. Below it the encoder drops frames; video is never turned off.
-- **No audio-only mode** (decided 2026-11-17): some video beats none. Audio stays protected by `bitratePriority = 2.0`.
-- Rungs below 360p are v1 estimates from the bpp model; calibrate on the phones like the rest.
-- WebRTC's own minimums are lower (720p 600, 540p 350, 360p 150 kbps). Ours are higher on purpose: they mark where a quality looks *clean*, not where it barely works.
+Use the highest supported rung at or below both ceilings. All entries above the floor request 30 fps. The floor keeps video enabled and lets the encoder drop frames as needed, with audio protected by `bitratePriority = 2.0`.
 
 ---
 
@@ -136,12 +121,12 @@ Each threshold is the point where the higher resolution would need such heavy co
 
 ### Drop
 - Only after **3 consecutive seconds** below the current quality's threshold. A 1–2 s dip does nothing (WebRTC softens bitrate inside the rung; audio stays protected).
-- Jump **directly** to the quality supported by the 3 s average (720p at 500 kbps → 360p30, one keyframe).
+- Jump directly to the quality supported by the 3 s average. At 500 kbps, 720p drops to 270p30.
 
 ### Climb
 1. Bandwidth steady for **3 s**.
-2. Find the highest quality it supports at 30 fps.
-3. Go **one step below** that, at 30 fps (e.g. 3 s at 1.5 Mbps → 540p30).
+2. Use the lowest supported rung seen during the climb window.
+3. Move to one step below that rung, or hold if already there.
 4. If it still holds **3 s later**, go up one step. Then at most one step per 3 s.
 
 Why one step lower: the estimate is least reliable right after recovery (probe overshoot), and the first keyframe at the new size is the biggest burst. The extra 3 s confirms the bandwidth.
@@ -158,36 +143,36 @@ Examples:
 - A drop within 30 s of a climb doubles the climb wait: 3 → 6 → 12 s (max).
 - 60 s without a drop resets it to 3 s.
 
-### Artifact guard (if H.265 reports QP)
-If the encoder's average QP stays high for 3 s, step down even when bandwidth says the current quality is fine. Bandwidth only predicts artifacts; QP measures them. Threshold set during calibration.
+### Artifact guard
+
+Five consecutive valid average QP samples at 36 or above drop one rung. A 30 second block prevents returning to the dropped rung. Missing QP breaks the streak.
 
 ### Other
-- **Ceiling = min(user setting, thermal cap 720p24, network rung).**
-- **During reconnect: hold the rung.** No stats ≠ zero bandwidth.
-- **At 144p**, set degradation to `MAINTAIN_RESOLUTION` so the encoder drops frames instead of going below 144p.
-- **Never lower the bitrate cap per rung.** WebRTC only discovers more bandwidth by sending more; WebRTC still picks the exact bitrate inside the rung.
+- **Heat:** at SEVERE, cap the output one rung below the negotiated mode's top. At MODERATE or lower, remove the cap and let the ladder climb with fresh samples.
+- **Paused samples:** reconnecting, missing bandwidth, screen sharing, or a paused camera hold the rung and reset consecutive sample windows. A lower heat or mode ceiling still applies immediately.
+- **Bitrate cap:** stays at the negotiated mode's cap across rungs so the bandwidth estimator can recover.
 
 ---
 
-## 8. Independent fixes (do before or with the ladder)
+## 8. Bitrate startup and handover
 
 | # | Fix | Why |
 |---|---|---|
-| 1 | `setBitrate(min, null, max)` in all 3 places (`WebRtcEngine.kt:413, 527, 673`) | Passing a target resets WebRTC's measured bandwidth → overshoot on weak links → loss → freeze after a switch. Part of the "1 s stuck" on quality switch. |
-| 2 | Thermal via encoder (`scaleResolutionDownBy` + `maxFramerate`), not `changeCaptureFormat` | Removes the camera restart freeze; actually applies the 24 fps cap to the encoder. |
-| 3 | `iceConnectionReceivingTimeout` 5000 → 2500 | Wi-Fi death switches to the cellular backup pair twice as fast. Switching to a working backup needs no ICE restart. |
-| 4 | Verify the cellular standby actually produces a backup candidate pair | Otherwise every Wi-Fi drop becomes a full "Reconnecting". |
-| 5 | Check if ICE restarts immediately on Android network change; add if not | Faster recovery than waiting for ICE to notice. |
+| 1 | Supply a starting bitrate only on the first peer connection of the call. Updates use `setBitrate(min, null, max)`. | Lets mode and screen share updates keep the current estimate. |
+| 2 | Apply thermal changes through `VideoOutputController`. | The source changes resolution without a camera restart. |
+| 3 | `iceConnectionReceivingTimeout` is 2,500 ms. | Shortens ICE's receiving timeout. The time until a decoded frame returns must be measured on phones. |
+| 4 | Record cellular standby and selected ICE paths. | Check that a cellular pair succeeded while Wi-Fi was selected. |
+| 5 | Measure native handover first. | Use call recovery for a fallback only if the phone traces show it is needed. |
 
 ### The "1 s stuck" on quality switch — causes
 
-1. Camera restart (`changeCaptureFormat`): 300–1000 ms with no frames. **Main cause.** Kept only for HD ↔ FHD.
+1. Camera restart (`changeCaptureFormat`): 300–1000 ms with no frames in the earlier implementation. Kept only when crossing the FHD mode boundary.
 2. Bandwidth estimate reset by `setBitrate(…, target, …)` → fix #1.
-3. Encoder rebuild + keyframe at new size: ~100–200 ms, mostly unavoidable. The `requestKeyframe()` right after `changeCaptureFormat` is wasted (sent before new frames exist).
+3. Encoder rebuild and keyframe at the new size. The encoder requests a keyframe when it sees the first frame at that size.
 
 ---
 
-## 9. Diagnostics and calibration (step 1)
+## 9. Diagnostics and calibration
 
 ### New fields (from per-second `getStats`)
 
@@ -199,24 +184,23 @@ If the encoder's average QP stays high for 3 s, step down even when bandwidth sa
 | Video sent | video-only send bitrate + `targetBitrate` | Real video share of the upload |
 | Path | local candidate network type + candidate type of selected pair | Wi-Fi vs cellular; direct vs NAT |
 
-One extra overlay line, e.g. `Limit: bandwidth · QP 31 · video 1.12/1.20 Mbps · wifi/host`.
+Developer Diagnostics shows the actual outgoing size and FPS, plus a camera target such as `HD · 360p30 · net · climb 6 s`.
 
 ### Per-second call log
-`t, upload est., video kbps, resolution, fps, QP, limited-by, loss %, RTT` → DeviceLog, pulled with `adb` after a test.
+Debug calls emit `CALL_QUALITY` every accepted stats tick. `HANDOVER` logs record path changes and decoded video gaps. See [Phone verification](CALL_QUALITY_PHONE_TESTS.md) for the commands and acceptance checks.
 
 ### Debug-only test controls
-- **Bitrate cap:** off / 2.0 / 1.5 / 1.3 / 1.0 / 0.85 / 0.6 / 0.5 / 0.41 / 0.26 / 0.18 Mbps (via `setBitrate` max).
-- **Force resolution:** auto / 720 / 540 / 360 / 270 / 180 / 144 (via `scaleResolutionDownBy`).
-
-Nothing changes call behaviour unless a control is switched on.
+- `cap_kbps` caps the sender and the ladder's input. The raw WebRTC estimate remains visible in the log.
+- `rung` forces a supported rung such as `540p30`, subject to the mode and heat ceilings.
+- `thermal=on` forces the heat limit. `thermal=off` suppresses it for calibration. Clearing the setting restores platform status.
 
 ### Tests (both directions, S24 ↔ 12R)
 
 | Test | How | Answers |
 |---|---|---|
-| A. Does H.265 scale? | Auto resolution, step the cap 1.5 → 0.3 | Does resolution drop by itself; is QP reported → ladder size, artifact guard |
-| B. Calibration | At each threshold, alternate neighbours (e.g. 720p24 vs 540p30 at 1.3 Mbps); judge by eye on the receiver + QP | Real thresholds under the "no visible artifacts" rule (expect ±20 %) |
-| C. Network switch | Walk out of Wi-Fi mid-call | Cellular failover, freeze length, reconnect or not |
+| A. Verify the ladder | Step the cap down, then clear it | Compare camera target with encoded size and FPS |
+| B. Calibration | Compare adjacent 30 fps rungs at the same cap | Compare artifacts on the receiver and outgoing QP |
+| C. Network switch | Turn Wi-Fi off during a call with mobile data available | Record the selected ICE path, decoded video gap, and recovery events |
 
 ### Emulator results (2026-11-17)
 
@@ -228,13 +212,6 @@ Two emulators, software H.265 (`c2.android.hevc.encoder`), looping face video, a
 - `qualityLimitationResolutionChanges` is always 0 in this libwebrtc build; use the resolution column instead.
 - The emulator's software HEVC encoder rejects portrait buffers (720×1280) and WebRTC silently falls back to H.264. Test video is fed as landscape + rotation, like a camera.
 - After removing a 200 kbps cap the estimate is back at ~2.5 Mbps within ~3 s.
-
-### Outcomes
-
-| Test A result | Build |
-|---|---|
-| Resolution drops smoothly on its own | Smaller layer: 144p floor, 24/15 fps steps, rules from §7 |
-| Stays 720p while QP/FPS collapse | Full ladder from §6–7 — the main fix |
 
 ---
 
@@ -271,15 +248,12 @@ On a good network WebRTC ramps to the 2.5 Mbps cap, so Wi-Fi calls likely use �
 ## 12. Open items
 
 - H.264 fallback: High profile instead of Constrained Baseline (~10–20 % better at the same bitrate) — fallback calls only.
-- Lower 720p max bitrate (2.5 → ~1.8 Mbps) — decide after measuring.
+- Verify the 3 Mbps FHD threshold and the 3, 30, and 60 second ladder timers on real links.
 - Visible "Poor connection" label instead of only the coloured dot (FaceTime does this).
 
-## 13. Order
+## 13. Verification order
 
-1. Diagnostics: fields, per-second log, debug controls (§9).
-2. Tests A–C.
-3. Independent fixes (§8).
-4. Ladder with calibrated numbers (§6–7).
+Run the Gradle build and unit suite for each implementation slice. Then use two phones to verify the mode picker, ladder, heat, screen share, and handover. Use Ethernet throttling to calibrate timer behavior on a constrained path.
 
 ## 14. Reference: FaceTime
 

@@ -74,7 +74,7 @@ Both phones capped together, 30 s per step, then the cap removed for 60 s. Data:
 - **QP stays flat around 30–31** across a wide bandwidth range. On these phones, QP alone is a rough guide.
 - Recovery on a clean link is fast (7–11 s). The emulators' slow recovery came with loss and delay.
 - **Freezes on a good link:** the receivers counted 13 and 25 freezes in ~400 s, including at 1000–1300 kbps (bug B2).
-- **fps:** the S24 dropped to ~25 fps after ~60 s (heat guard, §8). The vivo sent 20 fps for the whole call (bug B1, now fixed).
+- **fps:** the S24 dropped to ~25 fps after ~60 s (heat guard, §8). The vivo sent 20 fps for the whole call (bug B1; the fix was verified on `quality-debug`).
 
 ---
 
@@ -157,7 +157,7 @@ Data: `scratch/quality_runs/phone_clips_s24/` (all 10 rungs, phones on a stand, 
 
 ---
 
-## 7. Proposed: SD / HD / FHD modes
+## 7. SD / HD / FHD modes
 
 Each mode sets the **top** rung; below it, all modes share the ladder in §6.
 
@@ -169,9 +169,8 @@ Each mode sets the **top** rung; below it, all modes share the ladder in §6.
 
 - Why SD: 540p looked the same as 720p on a phone, needs ~40 % less upload, and means less encoder work, so less heat.
 - SD's max of ~1.5 Mbps: a still face stops improving around 800 kbps (QP ~27). A busy scene still improves up to 1500 (QP 31 → 28). Past that, extra bits only cost data and heat.
-- **Shared choice:** today FHD is used only when both phones choose it (`AppGraph.evaluateVideoQualityMode`). With three modes, the lower choice of the two wins.
-- Work: the setting goes from a boolean to SD/HD/FHD (keeping old saved values), a third button in the quality sheet, a `"540p"` value in the `quality_pref` data-channel message (backward compatible), and the engine change. Best built as the first step of the ladder, since mode, heat guard and ladder all need one place that sets the output size.
-- **Open decision:** which mode is the default (SD suggested).
+- **Shared choice:** the lower of the two preferences sets the call ceiling. The settings drawer shows the local preference. Both phones need the updated app to negotiate SD.
+- SD is the default. The old preference maps `true` to FHD and `false` to SD.
 
 ---
 
@@ -183,10 +182,9 @@ Each mode sets the **top** rung; below it, all modes share the ladder in §6.
 | During calls | LIGHT at start, **MODERATE after ~3 min**, SEVERE (42 °C) during long tests | LIGHT within seconds, MODERATE later |
 | Effect | app heat guard caps at 24 fps from ~60 s into the call | heat guard fired ~8 s into the call |
 
-- The app's heat guard (`ThermalMonitor`) fires at MODERATE **or** when the predicted headroom is ≥ 0.85. A warm phone crosses 0.85 almost at once, so in practice **S24 users rarely get 30 fps**.
-- It releases only when the headroom falls into a narrow band (`0.01..0.70`, `ThermalMonitor.kt:104`). Suspected: it can stay on long after the phone cools (not confirmed).
+- During these measurements, the old heat guard fired at MODERATE or predicted headroom ≥ 0.85. It released only within a narrow headroom band, so it could have stayed on after cooling.
 - During clip runs the S24 sat at SEVERE and still sent the forced rungs at ~25–30 fps. Compression quality at a given bitrate didn't visibly suffer.
-- **Open decision:** what the heat guard should do (threshold, and whether to lower resolution, e.g. to SD, before lowering fps).
+- The `quality` implementation now activates at SEVERE and releases at MODERATE or lower. The guard lowers the ceiling by one rung and keeps camera capture at its 30 fps target. Phone verification of that behavior is pending.
 
 ---
 
@@ -201,11 +199,11 @@ Each mode sets the **top** rung; below it, all modes share the ladder in §6.
 
 ## 10. Bugs
 
-### Fixed in the app
+### Fixed in the `quality-debug` test build
 
 | # | Bug | Fix | Verified |
 |---|---|---|---|
-| B1 | **Heat guard gave 20 fps instead of 24.** It restarted the camera at 24 fps; the vivo camera has no clean 24 fps range and fell back to `[5:20]` → 20 fps. | Camera stays at 30 fps; frames are dropped to the target fps with `adaptOutputFormat` (`WebRtcEngine.applyThermalMitigation`). The camera is restarted only when the size changes. | vivo: camera stayed `[5:30]`, 30 fps at start, exactly 24 after the guard fired. Installed on the vivo only. |
+| B1 | **Heat guard gave 20 fps instead of 24.** It restarted the camera at 24 fps; the vivo camera has no clean 24 fps range and fell back to `[5:20]` → 20 fps. | `quality-debug` left capture at 30 fps and used `adaptOutputFormat` to send 24 fps. The `quality` branch replaces that path with a rung ceiling and removes the 24 fps cap. | vivo on `quality-debug`: capture stayed `[5:30]`, with 30 fps sent at start and 24 after the guard fired. The new policy still needs device verification. |
 
 ### Found, still open
 
@@ -216,7 +214,7 @@ Each mode sets the **top** rung; below it, all modes share the ladder in §6.
 | B4 | **The other phone showed "Waiting for the other person…"** after reconnecting, until the caller ended the call. | Not found; a presence message lost or out of order around the reconnect. vivo logs saved. | Reproduce with logs. |
 | B5 | **`scaleResolutionDownBy` is ignored** by our `libwebrtc.aar`. The setting is accepted (fps changes in the same call work), but the resolution stays. | Library behaviour. | The ladder uses `adaptOutputFormat`. |
 | B6 | **`qualityLimitationResolutionChanges` is always 0** (emulators). | Library behaviour. | Count switches from `frameWidth` instead. |
-| B7 | **Heat guard fires very early** (headroom ≥ 0.85) and may not release after cooling. | Design of `ThermalMonitor`. | Heat decision (§8). |
+| B7 | **Heat guard fired early** (headroom ≥ 0.85) and could stay on after cooling. | Old `ThermalMonitor` policy. | The new SEVERE/MODERATE policy has unit coverage. Device verification is pending. |
 | B8 | **Emulators: software HEVC rejects portrait, and WebRTC falls back to H.264 silently.** | Encoder limitation; the fallback raises no error. | Phones unaffected. Consider logging codec fallbacks. |
 | B9 | *(debug tool)* Turning the heat guard off after forcing a resolution resets it to 720p. | The heat restore runs after the test override (order in `AppGraph`). | 2-line reorder; pending. |
 
@@ -228,13 +226,13 @@ Each mode sets the **top** rung; below it, all modes share the ladder in §6.
 - **Test C:** Wi-Fi ↔ mobile data switching (together with B3/B4).
 - **vivo per-rung measurement**, to confirm the S24 thresholds on a second phone.
 - **1080p (FHD)** thresholds.
-- **Heat guard redesign** (§8) and the **default mode** (§7).
+- **Device verification of the new quality and thermal policies.**
 
 ---
 
 ## 12. Test tools and data
 
-### Tools (debug builds only; release unchanged)
+### Historical tools on `quality-debug`
 
 | Tool | Purpose |
 |---|---|
