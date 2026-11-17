@@ -27,8 +27,10 @@ enum class QualityRung(val height: Int, val fps: Int, val minUploadKbps: Int) {
 object QualityLadder {
     fun top(mode: VideoQualityMode): QualityRung = QualityRung.entries.last { it.height <= mode.topHeight }
 
-    fun rungFor(uploadKbps: Int, mode: VideoQualityMode): QualityRung {
+    fun rungFor(uploadKbps: Int, mode: VideoQualityMode): QualityRung = rungFor(uploadKbps, top(mode))
+
+    internal fun rungFor(uploadKbps: Int, ceiling: QualityRung): QualityRung {
         val budget = uploadKbps.coerceAtLeast(0)
-        return QualityRung.entries.last { it.minUploadKbps <= budget && it.height <= mode.topHeight }
+        return QualityRung.entries.last { it.minUploadKbps <= budget && it <= ceiling }
     }
 }
