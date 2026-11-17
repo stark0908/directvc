@@ -7,6 +7,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.directvc.BuildConfig
+import com.directvc.log.DeviceLog
 
 class NetworkMonitor(
     private val context: Context
@@ -19,7 +21,8 @@ class NetworkMonitor(
         context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
 
     private var wifiLock: WifiManager.WifiLock? = null
-    private var mobileNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var mobileNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var handoverCallback: ConnectivityManager.NetworkCallback? = null
     private var isMobileRequested = false
 
     companion object {
@@ -48,6 +51,42 @@ class NetworkMonitor(
             if (it.isHeld) it.release()
         }
         wifiLock = null
+    }
+
+    fun observeHandoverForDiagnostics() {
+        if (!BuildConfig.DEBUG || handoverCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var lastNetwork: Network? = null
+            private var lastType: String? = null
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (handoverCallback !== this) return
+                val type = when {
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                    else -> "OTHER"
+                }
+                if (network != lastNetwork || type != lastType) DeviceLog.logHandoverEvent("DEFAULT_PATH", type)
+                lastNetwork = network
+                lastType = type
+            }
+
+            override fun onLost(network: Network) {
+                if (handoverCallback !== this || network != lastNetwork) return
+                DeviceLog.logHandoverEvent("DEFAULT_LOST", lastType)
+                lastNetwork = null
+                lastType = null
+            }
+        }
+        handoverCallback = callback
+        try {
+            connectivityManager.registerDefaultNetworkCallback(callback)
+        } catch (e: Exception) {
+            handoverCallback = null
+            DeviceLog.logError("NetworkHandover", e.javaClass.simpleName)
+        }
     }
 
     /**
@@ -91,35 +130,43 @@ class NetworkMonitor(
 
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    // Mobile standby path is now warm and ready for ICE candidate gathering
+                    if (BuildConfig.DEBUG && mobileNetworkCallback === this) DeviceLog.logHandoverEvent("CELLULAR_STANDBY_AVAILABLE")
                 }
 
                 override fun onLost(network: Network) {
-                    // Standby cellular path lost
+                    if (BuildConfig.DEBUG && mobileNetworkCallback === this) DeviceLog.logHandoverEvent("CELLULAR_STANDBY_LOST")
                 }
             }
 
-            connectivityManager.requestNetwork(request, callback)
             mobileNetworkCallback = callback
+            connectivityManager.requestNetwork(request, callback)
             isMobileRequested = true
-        } catch (_: Exception) {
-            // Cellular request may be restricted on some devices/permissions
+        } catch (e: Exception) {
+            mobileNetworkCallback = null
+            DeviceLog.logError("CellularStandby", e.javaClass.simpleName)
         }
     }
 
     fun releaseMobileDataStandby() {
         if (!isMobileRequested) return
 
-        mobileNetworkCallback?.let {
+        val callback = mobileNetworkCallback
+        mobileNetworkCallback = null
+        callback?.let {
             try {
                 connectivityManager.unregisterNetworkCallback(it)
             } catch (_: Exception) {}
         }
-        mobileNetworkCallback = null
         isMobileRequested = false
     }
 
     fun releaseAll() {
+        val callback = handoverCallback
+        handoverCallback = null
+        if (callback != null) {
+            try { connectivityManager.unregisterNetworkCallback(callback) }
+            catch (e: Exception) { DeviceLog.logError("NetworkHandover", e.javaClass.simpleName) }
+        }
         releaseWifiLock()
         releaseMobileDataStandby()
     }

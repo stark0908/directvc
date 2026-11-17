@@ -6,6 +6,8 @@ import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import com.directvc.BuildConfig
 import com.directvc.media.AudioConfig
 import com.directvc.media.BitrateBounds
 import com.directvc.media.CodecErrorHandler
@@ -44,6 +46,7 @@ import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.concurrent.atomic.AtomicLong
 
 interface WebRtcEventListener {
     fun onLocalDescriptionCreated(sdp: SessionDescription)
@@ -154,6 +157,17 @@ class WebRtcEngine(
 
     private var localSink: VideoSink? = null
     private var remoteSink: VideoSink? = null
+    private val debugRemoteFrames: VideoSink? = if (BuildConfig.DEBUG) {
+        val lastFrameMs = AtomicLong(-1L)
+        VideoSink {
+            if (!isClosed) {
+                val now = SystemClock.elapsedRealtime()
+                val previous = lastFrameMs.getAndSet(now)
+                if (previous < 0) com.directvc.log.DeviceLog.logHandoverEvent("REMOTE_VIDEO_STARTED")
+                else if (now - previous >= 250L) com.directvc.log.DeviceLog.logRemoteVideoGap(now - previous)
+            }
+        }
+    } else null
     var remoteVideoTrack: VideoTrack? = null
         private set
 
@@ -337,8 +351,10 @@ class WebRtcEngine(
                     handler.post {
                         if (!isClosed) {
                             remoteSink?.let { remoteVideoTrack?.removeSink(it) }
+                            debugRemoteFrames?.let { remoteVideoTrack?.removeSink(it) }
                             remoteVideoTrack = track
                             remoteSink?.let { track.addSink(it) }
+                            debugRemoteFrames?.let { track.addSink(it) }
                             listener.onRemoteVideoTrack(track)
                         }
                     }
@@ -781,7 +797,7 @@ class WebRtcEngine(
             val camera = videoCapturer
             val cameraRelease = CaptureRelease({ camera?.stopCapture() }, { camera?.dispose() })
             closeCleanup = CallCleanup("engine", listOf(
-                { detachSinks(); remoteVideoTrack = null },
+                { detachSinks(); debugRemoteFrames?.let { remoteVideoTrack?.removeSink(it) }; remoteVideoTrack = null },
                 { channel?.unregisterObserver() },
                 { channel?.close(); dataChannel = null },
                 { releaseScreenCapture() },

@@ -1098,6 +1098,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             audioRouter.routeAudioAutomatically()
             audioRouter.playConnectChime()
             networkMonitor.acquireWifiLock()
+            networkMonitor.observeHandoverForDiagnostics()
             mediaWatchdog.start()
             thermalMonitor.start()
 
@@ -1372,6 +1373,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         stopStatsLogging()
         var secondsCount = 0
         var completedSample = 0
+        var lastHandoverPath: IceDiagnostics.HandoverPath? = null
         mediaWatchdog.reset()
         networkHealthEvaluator.reset()
         CallDiagnosticsCollector.reset()
@@ -1402,7 +1404,12 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                     if (!cameraActive) CallDiagnosticsCollector.resetQpBaseline()
                     callVideoQuality?.sample(snapshot.availableOutgoingKbps, snapshot.avgQp.takeIf { it >= 0.0 }, cameraActive, sampleTime)
                     applyCameraQuality()
-                    if (BuildConfig.DEBUG) com.directvc.log.DeviceLog.logCallQuality(CallDiagnosticsCollector.latestSnapshot)
+                    if (BuildConfig.DEBUG) {
+                        com.directvc.log.DeviceLog.logCallQuality(CallDiagnosticsCollector.latestSnapshot)
+                        val path = IceDiagnostics.handoverPath(report)
+                        if (path != lastHandoverPath) com.directvc.log.DeviceLog.logHandoverPath(path)
+                        lastHandoverPath = path
+                    }
                 } }
                 networkMonitor.checkCurrentWifiSignal()
                 if (statsSummaryRunnable === this) mainHandler.postDelayed(this, 1_000L)

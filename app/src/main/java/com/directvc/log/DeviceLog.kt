@@ -409,6 +409,19 @@ object DeviceLog {
             showDebugStatus = false)
     }
 
+    fun logHandoverEvent(event: String, network: String? = null) {
+        logEntry("HANDOVER", if (network == null) "event=$event" else "event=$event network=$network", showDebugStatus = false)
+    }
+
+    internal fun logHandoverPath(path: com.directvc.call.IceDiagnostics.HandoverPath) {
+        logEntry("HANDOVER", "event=ICE_PATH selected=${path.selected} cellular_backups=${path.cellularBackups} " +
+            "succeeded_backups=${path.succeededBackups}", showDebugStatus = false)
+    }
+
+    fun logRemoteVideoGap(gapMs: Long) {
+        logEntry("HANDOVER", "event=REMOTE_VIDEO_RESUMED gap_ms=$gapMs", showDebugStatus = false)
+    }
+
     fun logRecovery(step: String) {
         logEntry("RECOVERY", "step=$step")
     }

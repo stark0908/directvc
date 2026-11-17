@@ -8,6 +8,24 @@ import org.webrtc.RTCStats
 import org.webrtc.RTCStatsReport
 
 class IceDiagnosticsTest {
+    @Test fun handoverDiagnosticsSeparateSelectedCellularFromCheckedBackupPairs() {
+        fun stat(type: String, id: String, vararg members: Pair<String, Any>) =
+            RTCStats(0, type, id, members.toMap())
+        val paths = listOf(
+            stat("candidate-pair", "wifiPair", "localCandidateId" to "wifi", "state" to "succeeded"),
+            stat("candidate-pair", "cellPair", "localCandidateId" to "cell", "state" to "succeeded"),
+            stat("candidate-pair", "cellChecking", "localCandidateId" to "cell", "state" to "in-progress"),
+            stat("local-candidate", "wifi", "networkType" to "wifi", "address" to "192.0.2.1"),
+            stat("local-candidate", "cell", "networkType" to "cellular", "address" to "192.0.2.2")
+        )
+        fun sample(selected: String) = IceDiagnostics.handoverPath(RTCStatsReport(0,
+            (paths + stat("transport", "transport", "selectedCandidatePairId" to selected)).associateBy { it.id }))
+
+        assertEquals(IceDiagnostics.HandoverPath("WIFI", 2, 1), sample("wifiPair"))
+        assertEquals(IceDiagnostics.HandoverPath("CELLULAR", 1, 0), sample("cellPair"))
+        assertFalse(sample("wifiPair").toString().contains("192.0.2."))
+    }
+
     @Test
     fun candidateParserKeepsOnlyTypeProtocolAndAddressFamily() {
         val parsed = IceDiagnostics.parseCandidate(
