@@ -13,7 +13,6 @@ import com.directvc.media.CodecUtils
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
 import com.directvc.media.ScreenShareConfig
-import com.directvc.media.QualityLadder
 import com.directvc.media.QualityRung
 import com.directvc.media.VideoConfig
 import com.directvc.media.VideoOutputController
@@ -71,7 +70,7 @@ interface IWebRtcEngine {
     fun attachRemoteSink(sink: VideoSink) {}
     fun detachSinks() {}
     fun isIceConnectingOrConnected(): Boolean = false
-    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
+    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int? = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
     fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean = false)
     fun createAnswer(sdpObserver: SdpObserver)
     fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver)
@@ -81,7 +80,7 @@ interface IWebRtcEngine {
     fun setVideoEnabled(enabled: Boolean)
     fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null)
     fun requestKeyframe()
-    fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung = QualityLadder.top(mode), thermalLimited: Boolean = false) {}
+    fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int? = null) {}
     fun startScreenShare(
         mediaProjectionPermissionResultData: Intent,
         targetWidth: Int,
@@ -245,7 +244,7 @@ class WebRtcEngine(
         return decoderFactory.reinitializeDecoder()
     }
 
-    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {
+    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int?) {
         com.directvc.log.DeviceLog.logIceNetwork(IceDiagnostics.activeNetworkType(context))
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
@@ -362,7 +361,7 @@ class WebRtcEngine(
         }
     }
 
-    private fun setupAudioAndVideoTracks(pc: PeerConnection, startingBitrateBps: Int) {
+    private fun setupAudioAndVideoTracks(pc: PeerConnection, startingBitrateBps: Int?) {
         val f = factory ?: return
 
         // Audio setup: Opus 48 kHz mono 32 kbps CBR, DTX OFF (Section 5)
@@ -517,8 +516,8 @@ class WebRtcEngine(
         }
     }
 
-    override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean) {
-        if (!isClosed) videoOutput.setCameraOutput(mode, rung, thermalLimited)
+    override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
+        if (!isClosed) videoOutput.setCameraOutput(mode, rung, thermalLimited, capKbps)
     }
 
     /**

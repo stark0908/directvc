@@ -13,6 +13,9 @@ import com.directvc.app.UiLocalState
 import com.directvc.call.*
 import com.directvc.crypto.AndroidKeystoreIdentitySigner
 import com.directvc.crypto.SoftwareIdentitySigner
+import com.directvc.media.QualityRung
+import com.directvc.media.VideoQualityMode
+import com.directvc.session.TestDataChannelWrapper
 import com.directvc.session.TestWebRtcEngine
 import com.directvc.ui.screens.*
 import org.json.JSONObject
@@ -59,6 +62,52 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
+    @Test fun settingsOffersAllThreeModesAndAReceivedPreferenceReachesTheEngine() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        val graph = app.graph
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
+        val outputs = mutableListOf<Pair<VideoQualityMode, QualityRung>>()
+        graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
+            override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
+                outputs += mode to rung
+            }
+        }
+        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
+        graph.dataChannelController.channelWrapper = channel
+        shadowOf(Looper.getMainLooper()).idle()
+        channel.sentJsons.clear()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        activity.setTheme(R.style.Theme_DirectVC)
+        activity.setContentView(R.layout.activity_main)
+        val views = ScreenViews(activity.findViewById(R.id.root_container))
+        val local = MainActivity::class.java.getDeclaredField("local").apply { isAccessible = true }.get(activity) as UiLocalState
+        val chrome = CallChromeRenderer(views, local, Handler(Looper.getMainLooper())) {}
+        MainActivity::class.java.getDeclaredField("views").apply { isAccessible = true }.set(activity, views)
+        MainActivity::class.java.getDeclaredField("chrome").apply { isAccessible = true }.set(activity, chrome)
+        MainActivity::class.java.getDeclaredMethod("bindViews").apply { isAccessible = true }.invoke(activity)
+
+        views.rowSheetVideoQuality.performClick()
+        assertEquals(View.VISIBLE, views.drawerSheetVideoQuality.visibility)
+        val options = listOf(views.btnBoxQualitySd, views.btnBoxQualityHd, views.btnBoxQualityFhd)
+        for ((mode, button) in VideoQualityMode.entries.zip(options)) {
+            assertTrue(button.performClick())
+            assertEquals(mode, graph.storage.getVideoQualityMode())
+            assertEquals(mode.name, views.tvSheetQualityCurrent.text.toString())
+            assertEquals(listOf(button), options.filter { it.isSelected })
+        }
+        assertEquals(listOf("540p", "720p", "1080p"), channel.sentJsons.filter { it.optString("t") == "quality_pref" }
+            .map { it.getString("pref") })
+        assertEquals(VideoQualityMode.HD, outputs.last().first)
+        channel.deliver(JSONObject().put("t", "quality_pref").put("pref", "540p").put("call_id", "call"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(VideoQualityMode.SD to QualityRung.P540_30, outputs.last())
+        assertEquals(VideoQualityMode.FHD, graph.storage.getVideoQualityMode())
+        chrome.detach()
+    }
+
     @Test fun cameraOffAfterExpandingLocalVideoRestoresPeerToVisibleSurface() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)

@@ -89,6 +89,7 @@ class ScreenViews(root: View) {
     val drawerSheetVideoQuality: LinearLayout = root.findViewById(R.id.drawer_sheet_video_quality)
     val viewNetworkAdvisoryDot: View = root.findViewById(R.id.view_network_advisory_dot)
     val tvSheetQualityCurrent: TextView = root.findViewById(R.id.tv_sheet_quality_current)
+    val btnBoxQualitySd: Button = root.findViewById(R.id.btn_box_quality_sd)
     val btnBoxQualityHd: Button = root.findViewById(R.id.btn_box_quality_hd)
     val btnBoxQualityFhd: Button = root.findViewById(R.id.btn_box_quality_fhd)
     init {

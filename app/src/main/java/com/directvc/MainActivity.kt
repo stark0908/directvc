@@ -201,6 +201,10 @@ class MainActivity : AppCompatActivity() {
             views.drawerSheetVideoQuality.visibility = if (local.qualityExpanded) View.VISIBLE else View.GONE
         }
 
+        views.btnBoxQualitySd.setOnClickListener {
+            setVideoQualityFromSheet(VideoQualityMode.SD)
+        }
+
         views.btnBoxQualityHd.setOnClickListener {
             setVideoQualityFromSheet(VideoQualityMode.HD)
         }
@@ -588,19 +592,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSheetVideoQualityUI() {
-        val is1080p = storage.getVideoQualityMode() == VideoQualityMode.FHD
-        views.tvSheetQualityCurrent.text = if (is1080p) getString(R.string.fhd) else getString(R.string.hd)
-
-        if (is1080p) {
-            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_success_button)
-            views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.on_color))
-            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_secondary_button)
-            views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-        } else {
-            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_success_button)
-            views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.on_color))
-            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_secondary_button)
-            views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        val mode = storage.getVideoQualityMode()
+        val buttons = listOf(
+            VideoQualityMode.SD to views.btnBoxQualitySd,
+            VideoQualityMode.HD to views.btnBoxQualityHd,
+            VideoQualityMode.FHD to views.btnBoxQualityFhd
+        )
+        for ((choice, button) in buttons) {
+            val selected = choice == mode
+            button.isSelected = selected
+            button.setBackgroundResource(if (selected) R.drawable.bg_success_button else R.drawable.bg_secondary_button)
+            button.setTextColor(ContextCompat.getColor(this, if (selected) R.color.on_color else R.color.text_primary))
+            if (selected) views.tvSheetQualityCurrent.text = button.text
         }
     }
 

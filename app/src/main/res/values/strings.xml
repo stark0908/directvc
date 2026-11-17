@@ -22,6 +22,7 @@
     <string name="save_reconnect">Save &amp; reconnect</string>
     <string name="reset_pairing">Reset pairing</string>
     <string name="video_quality">Video quality</string>
+    <string name="sd">SD</string>
     <string name="hd">HD</string>
     <string name="fhd">FHD</string>
     <string name="developer_diagnostics_2">Developer diagnostics</string>

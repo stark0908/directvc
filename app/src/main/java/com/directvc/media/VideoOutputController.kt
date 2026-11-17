@@ -15,6 +15,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         private set
     private var requestedRung = QualityRung.P720_30
     private var thermalLimited = false
+    private var testCapKbps: Int? = null
     private var cameraSize = VideoConfig.CAMERA_WIDTH_720P to VideoConfig.CAMERA_HEIGHT_720P
     private var screenFormat: Format? = null
     private var ready = false
@@ -27,16 +28,17 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
     val cameraRung: QualityRung
         get() = minOf(requestedRung, heatCap ?: QualityLadder.top(mode), QualityLadder.top(mode))
 
-    fun start(startingBitrateBps: Int) {
+    fun start(startingBitrateBps: Int?) {
         ready = true
-        apply(BitrateBounds.start(mode, startingBitrateBps))
+        if (startingBitrateBps == null) apply() else apply(BitrateBounds.start(mode, startingBitrateBps))
     }
 
-    fun setCameraOutput(nextMode: VideoQualityMode, rung: QualityRung, limited: Boolean = thermalLimited) {
+    fun setCameraOutput(nextMode: VideoQualityMode, rung: QualityRung, limited: Boolean = false, capKbps: Int? = null) {
         val crossedFhd = (mode == VideoQualityMode.FHD) != (nextMode == VideoQualityMode.FHD)
         mode = nextMode
         requestedRung = rung
         thermalLimited = limited
+        testCapKbps = capKbps
         if (crossedFhd) cameraSize = sink.changeCameraFormat(mode == VideoQualityMode.FHD)
         apply()
     }
@@ -56,7 +58,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         apply()
     }
 
-    private fun apply(cameraBounds: BitrateBounds = BitrateBounds.update(mode)) {
+    private fun apply(cameraBounds: BitrateBounds = BitrateBounds.update(mode, testCapKbps)) {
         if (!ready) return
         val screen = screenFormat
         val format = screen ?: run {

@@ -43,12 +43,11 @@ internal class LadderController(
         cautiousClimb = true
     }
 
-    fun sample(uploadKbps: Int?, avgQp: Double?, connected: Boolean): LadderDecision {
+    fun sample(uploadKbps: Int?, avgQp: Double?, connected: Boolean, now: Long = nowMs()): LadderDecision {
         if (!connected || uploadKbps == null) {
             pause()
             return decision
         }
-        val now = nowMs()
         lastSampleAtMs?.let { previous ->
             if (now <= previous) return decision
             if (now - previous >= MISSING_SAMPLE_GAP_MS) pause()

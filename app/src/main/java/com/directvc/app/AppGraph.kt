@@ -75,6 +75,12 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         val owners = callOwners.begin()
         val callSubscription = owners.call.observe(::renderCallModel)
         val mediaSubscription = owners.media.changes.observe { model ->
+            val previous = mediaChanges.value
+            if (previous.attemptId != model.attemptId || previous.cameraEnabled != model.cameraEnabled || previous.sharing != model.sharing) {
+                cameraStatsGeneration++
+                callVideoQuality?.pause()
+                CallDiagnosticsCollector.resetQpBaseline()
+            }
             mediaChanges.set(model)
             (currentUiState as? UiState.InCall)?.let { setUiState(model.applyTo(it)) }
         }
@@ -118,6 +124,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     private val invitationProtocol = InvitationProtocol(storage::getPinnedPeerKey, storage::getCallAttemptId)
     private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
     private var callVideoQuality: CallVideoQuality? = null
+    private var cameraStatsGeneration = 0L
     private var statsSummaryRunnable: Runnable? = null
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
@@ -465,7 +472,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             webRtcEngine = engine
             mediaController.attachEngine(attempt.id, engine)
             applyCameraQuality(engine)
-            engine.createPeerConnection(isOfferer, networkMonitor.getRecommendedStartingBitrateBps())
+            val startingBitrate = callVideoQuality?.takeStartHint(networkMonitor::getRecommendedStartingBitrateBps)
+            engine.createPeerConnection(isOfferer, startingBitrate)
             dataChannelController.dataChannel = engine.dataChannel
             return engine
         }
@@ -587,6 +595,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         engine?.close()
         dataChannelController.close()
         callVideoQuality?.pause()
+        CallDiagnosticsCollector.reset()
     }
 
     // CallStateListener implementation
@@ -1362,24 +1371,41 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun startStatsLogging() {
         stopStatsLogging()
         var secondsCount = 0
+        var completedSample = 0
         mediaWatchdog.reset()
         networkHealthEvaluator.reset()
         CallDiagnosticsCollector.reset()
         val runnable = object : Runnable {
             override fun run() {
-                if (callStateMachine.currentState == CallState.CONNECTED) {
-                    secondsCount++
-                    val token = engineCallbackToken ?: return
-                    webRtcEngine?.pollStatsReport { report -> callCallbacks.post(token) {
-                        val snapshot = CallDiagnosticsCollector.processStatsReport(report, applicationContext, mediaWatchdog, secondsCount)
-                        advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
-                    } }
-
-                    // 1-second weak Wi-Fi check for cellular standby backup
-                    networkMonitor.checkCurrentWifiSignal()
-
-                    mainHandler.postDelayed(this, 1000L)
+                if (statsSummaryRunnable !== this || callStateMachine.currentState != CallState.CONNECTED) return
+                val sample = ++secondsCount
+                val sampleTime = android.os.SystemClock.elapsedRealtime()
+                val cameraGeneration = cameraStatsGeneration
+                if (BuildConfig.DEBUG) {
+                    callVideoQuality?.let { quality ->
+                        val controls = CameraQualityTestControls.read(filesDir)
+                        if (controls != quality.testControls) {
+                            quality.setTestControls(controls)
+                            applyCameraQuality()
+                        }
+                    }
                 }
+                val token = engineCallbackToken
+                if (token != null) webRtcEngine?.pollStatsReport { report -> callCallbacks.post(token) {
+                    if (statsSummaryRunnable !== this || sample != secondsCount || sample <= completedSample) return@post
+                    completedSample = sample
+                    val snapshot = CallDiagnosticsCollector.processStatsReport(report, applicationContext, mediaWatchdog, sample, sampleTime)
+                    if (statsSummaryRunnable !== this) return@post
+                    advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
+                    val cameraActive = cameraGeneration == cameraStatsGeneration && mediaController.state.cameraEnabled &&
+                        !mediaController.state.sharing
+                    if (!cameraActive) CallDiagnosticsCollector.resetQpBaseline()
+                    callVideoQuality?.sample(snapshot.availableOutgoingKbps, snapshot.avgQp.takeIf { it >= 0.0 }, cameraActive, sampleTime)
+                    applyCameraQuality()
+                    if (BuildConfig.DEBUG) com.directvc.log.DeviceLog.logCallQuality(CallDiagnosticsCollector.latestSnapshot)
+                } }
+                networkMonitor.checkCurrentWifiSignal()
+                if (statsSummaryRunnable === this) mainHandler.postDelayed(this, 1_000L)
             }
         }
         statsSummaryRunnable = runnable
@@ -1389,6 +1415,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun stopStatsLogging() {
         statsSummaryRunnable?.let { mainHandler.removeCallbacks(it) }
         statsSummaryRunnable = null
+        callVideoQuality?.pause()
     }
 
     override fun onThermalLimitChanged(limited: Boolean) {
@@ -1407,6 +1434,16 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     private fun applyCameraQuality(engine: IWebRtcEngine? = webRtcEngine) {
         val quality = callVideoQuality ?: return
-        engine?.setCameraOutput(quality.effectiveMode, quality.decision.rung, quality.thermalLimited)
+        val controls = quality.testControls
+        engine?.setCameraOutput(quality.effectiveMode, quality.outputRung, quality.thermalLimited, controls.capKbps)
+        val decision = quality.decision
+        val reason = when {
+            controls.forcedRung != null -> "debug"
+            decision.reason == QualityReason.NETWORK -> "net"
+            else -> decision.reason.name.lowercase(java.util.Locale.ROOT)
+        }
+        CallDiagnosticsCollector.publishCameraQuality(CallDiagnosticsCollector.CameraQuality(
+            quality.effectiveMode, quality.outputRung, reason, decision.climbWaitSeconds, controls.capKbps
+        ))
     }
 }

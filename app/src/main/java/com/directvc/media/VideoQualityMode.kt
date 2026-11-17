@@ -34,8 +34,11 @@ internal data class BitrateBounds private constructor(
                 mode.maxBitrateBps
             )
 
-        fun update(mode: VideoQualityMode): BitrateBounds =
-            BitrateBounds(VideoConfig.CONGESTION_MIN_BITRATE_BPS, null, mode.maxBitrateBps)
+        fun update(mode: VideoQualityMode, capKbps: Int? = null): BitrateBounds {
+            val maxKbps = mode.maxBitrateBps / 1_000
+            val maxBps = (capKbps?.coerceIn(1, maxKbps) ?: maxKbps) * 1_000
+            return BitrateBounds(VideoConfig.CONGESTION_MIN_BITRATE_BPS, null, maxBps)
+        }
 
         fun screenShare(): BitrateBounds =
             BitrateBounds(VideoConfig.CONGESTION_MIN_BITRATE_BPS, null, ScreenShareConfig.BITRATE_MAX_BPS)

@@ -2,6 +2,8 @@ package com.directvc.ui
 
 import com.directvc.call.MediaWatchdog
 import com.directvc.call.MediaWatchdogListener
+import com.directvc.media.QualityRung
+import com.directvc.media.VideoQualityMode
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -96,5 +98,33 @@ class CallDiagnosticsCollectorTest {
         assertEquals(8.0, snapshot.txVideoMbps, 0.001)
         assertEquals(200, snapshot.bweKbps)
         assertTrue("Pause video using estimated capacity, not bytes queued for sending", bandwidthPaused)
+    }
+
+    @Test fun missingBandwidthAndReportedZeroAreDifferentLadderInputs() {
+        val transport = stat("transport", "transport", "selectedCandidatePairId" to "pair")
+        assertNull(sample(1_000, transport, stat("candidate-pair", "pair")).availableOutgoingKbps)
+        assertEquals(0, sample(2_000, transport,
+            stat("candidate-pair", "pair", "availableOutgoingBitrate" to 0.0)).availableOutgoingKbps)
+    }
+
+    @Test fun qpRequiresTwoAdjacentReportsFromTheSameStream() {
+        fun outbound(id: String, frames: Long, qpSum: Long) =
+            stat("outbound-rtp", id, "kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum)
+        assertEquals(-1.0, sample(1_000, outbound("a", 30, 1_200)).avgQp, 0.0)
+        assertEquals(36.0, sample(2_000, outbound("a", 60, 2_280)).avgQp, 0.0)
+        assertEquals(-1.0, sample(3_000).avgQp, 0.0)
+        assertEquals(-1.0, sample(4_000, outbound("a", 90, 3_360)).avgQp, 0.0)
+        assertEquals(-1.0, sample(5_000, outbound("b", 100, 4_000)).avgQp, 0.0)
+        assertEquals(-1.0, sample(7_000, outbound("b", 130, 5_080)).avgQp, 0.0)
+    }
+
+    @Test fun diagnosticsShowTheRequestedRungBesideActualOutput() {
+        sample(1_000, stat("outbound-rtp", "out", "kind" to "video", "frameWidth" to 1280, "frameHeight" to 720))
+        CallDiagnosticsCollector.publishCameraQuality(CallDiagnosticsCollector.CameraQuality(
+            VideoQualityMode.HD, QualityRung.P360_30, "net", 6
+        ))
+        val text = CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot)
+        assertTrue(text.contains("Outgoing: 1280x720"))
+        assertTrue(text.contains("Camera target: HD · 360p30 · net · climb 6 s"))
     }
 }

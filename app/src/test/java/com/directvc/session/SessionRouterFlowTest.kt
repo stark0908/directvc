@@ -48,7 +48,7 @@ class TestWebRtcEngine : IWebRtcEngine {
     var audioTransmissionEnabled = true
     var videoTransmissionEnabled = true
 
-    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {}
+    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int?) {}
     override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
         createOfferCount++
         lastOfferWasIceRestart = isIceRestart
