@@ -1395,6 +1395,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 val token = engineCallbackToken
                 if (token != null) webRtcEngine?.pollStatsReport { report -> callCallbacks.post(token) {
                     if (statsSummaryRunnable !== this || sample != secondsCount || sample <= completedSample) return@post
+                    if (sample - completedSample > 1) {
+                        callVideoQuality?.pause()
+                        CallDiagnosticsCollector.resetQpBaseline()
+                    }
                     completedSample = sample
                     val snapshot = CallDiagnosticsCollector.processStatsReport(report, applicationContext, mediaWatchdog, sample, sampleTime)
                     if (statsSummaryRunnable !== this) return@post

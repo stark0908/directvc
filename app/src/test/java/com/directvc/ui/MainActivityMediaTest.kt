@@ -32,7 +32,10 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
+import java.time.Duration
 import org.webrtc.DataChannel
+import org.webrtc.RTCStats
+import org.webrtc.RTCStatsReport
 import org.webrtc.VideoSink
 
 /** Only the hardware keystore is substituted; lifecycle callbacks and media/status code are real. */
@@ -62,6 +65,67 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
+    @Test fun liveStatsNeedThreeFreshSamplesAndIgnoreLateOrDuplicateCallbacks() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        val graph = app.graph
+        graph.storage.setVideoQualityMode(VideoQualityMode.HD)
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
+        val attempt = graph.callCallbacks.begin("call")
+        val token = graph.callCallbacks.newEngine(attempt)
+        graph.javaClass.getDeclaredField("engineCallbackToken").apply { isAccessible = true }.set(graph, token)
+        val pending = ArrayDeque<(RTCStatsReport) -> Unit>()
+        val rungs = mutableListOf<QualityRung>()
+        val engine = object : IWebRtcEngine by TestWebRtcEngine() {
+            override val isCipherVerified = true
+            override fun pollStatsReport(callback: (RTCStatsReport) -> Unit) { pending.addLast(callback) }
+            override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
+                rungs += rung
+            }
+        }
+        graph.webRtcEngine = engine
+        graph.mediaController.attachEngine("call", engine)
+        graph.mediaController.focus("call", true)
+        graph.callStateMachine.listener = null
+        graph.callStateMachine.transitionTo(CallState.CONNECTED)
+        graph.startStatsLogging()
+        val looper = shadowOf(Looper.getMainLooper())
+        val report = RTCStatsReport(0, mapOf(
+            "transport" to RTCStats(0, "transport", "transport", mapOf("selectedCandidatePairId" to "pair")),
+            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 500_000))
+        ))
+
+        fun nextCallback(): (RTCStatsReport) -> Unit {
+            looper.idleFor(Duration.ofSeconds(1))
+            return pending.removeFirst()
+        }
+
+        try {
+            val first = nextCallback()
+            first(report)
+            first(report)
+            assertEquals(listOf(QualityRung.P720_30), rungs)
+            val missed = nextCallback()
+            val next = nextCallback()
+            missed(report)
+            assertEquals(1, rungs.size)
+            next(report)
+            nextCallback()(report)
+            assertEquals(QualityRung.P720_30, rungs.last())
+            nextCallback()(report)
+            assertEquals(QualityRung.P270_30, rungs.last())
+
+            val afterReplacement = nextCallback()
+            graph.callCallbacks.newEngine(attempt)
+            val count = rungs.size
+            afterReplacement(report)
+            assertEquals(count, rungs.size)
+        } finally {
+            graph.stopStatsLogging()
+        }
+    }
+
     @Test fun settingsOffersAllThreeModesAndAReceivedPreferenceReachesTheEngine() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
