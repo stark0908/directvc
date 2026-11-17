@@ -3,6 +3,7 @@ package com.directvc.pairing
 import android.content.Context
 import android.content.SharedPreferences
 import com.directvc.crypto.CryptoUtils
+import com.directvc.media.VideoQualityMode
 
 interface AppStorage {
     val pairingWriteSession: PairingWriteSession
@@ -21,8 +22,8 @@ interface AppStorage {
     fun setPendingApprovalCode(code: String?)
     fun getServerUrl(): String
     fun setServerUrl(url: String)
-    fun isHdVideoEnabled(): Boolean
-    fun setHdVideoEnabled(enabled: Boolean)
+    fun getVideoQualityMode(): VideoQualityMode
+    fun setVideoQualityMode(mode: VideoQualityMode)
     fun getCallAttemptId(): String?
     fun setCallAttemptId(callId: String?)
     fun clearPinnedPeer()
@@ -46,6 +47,7 @@ class SharedPreferencesAppStorage internal constructor(
         private const val KEY_PENDING_APPROVAL_CODE = "pending_approval_code"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_HD_VIDEO_ENABLED = "hd_video_enabled"
+        private const val KEY_VIDEO_QUALITY_MODE = "video_quality_mode"
         private const val KEY_CALL_ATTEMPT_ID = "call_attempt_id"
         private const val DEFAULT_SERVER_URL = ""
     }
@@ -127,12 +129,14 @@ class SharedPreferencesAppStorage internal constructor(
         prefs.edit().putString(KEY_SERVER_URL, url).apply()
     }
 
-    override fun isHdVideoEnabled(): Boolean {
-        return prefs.getBoolean(KEY_HD_VIDEO_ENABLED, false)
+    override fun getVideoQualityMode(): VideoQualityMode {
+        val saved = prefs.getString(KEY_VIDEO_QUALITY_MODE, null)
+        if (saved != null) return VideoQualityMode.values().firstOrNull { it.name == saved } ?: VideoQualityMode.SD
+        return if (prefs.getBoolean(KEY_HD_VIDEO_ENABLED, false)) VideoQualityMode.FHD else VideoQualityMode.SD
     }
 
-    override fun setHdVideoEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_HD_VIDEO_ENABLED, enabled).apply()
+    override fun setVideoQualityMode(mode: VideoQualityMode) {
+        prefs.edit().putString(KEY_VIDEO_QUALITY_MODE, mode.name).remove(KEY_HD_VIDEO_ENABLED).apply()
     }
 
     override fun getCallAttemptId(): String? = prefs.getString(KEY_CALL_ATTEMPT_ID, null)
@@ -167,7 +171,7 @@ class InMemoryAppStorage(
     private var locked: Boolean = false
     private var approved: Boolean = false
     private var pendingCode: String? = null
-    private var hdVideoEnabled: Boolean = false
+    private var videoQualityMode = VideoQualityMode.SD
     private var callAttemptId: String? = null
 
     override fun writePairingRecord(record: PairingRecord): Boolean {
@@ -193,8 +197,8 @@ class InMemoryAppStorage(
     override fun setPendingApprovalCode(code: String?) { this.pendingCode = code }
     override fun getServerUrl(): String = serverUrl
     override fun setServerUrl(url: String) { serverUrl = url }
-    override fun isHdVideoEnabled(): Boolean = hdVideoEnabled
-    override fun setHdVideoEnabled(enabled: Boolean) { hdVideoEnabled = enabled }
+    override fun getVideoQualityMode(): VideoQualityMode = videoQualityMode
+    override fun setVideoQualityMode(mode: VideoQualityMode) { videoQualityMode = mode }
     override fun getCallAttemptId(): String? = callAttemptId
     override fun setCallAttemptId(callId: String?) { callAttemptId = callId }
     override fun clearPinnedPeer() {
@@ -210,7 +214,7 @@ class InMemoryAppStorage(
         approved = false
         pendingCode = null
         serverUrl = ""
-        hdVideoEnabled = false
+        videoQualityMode = VideoQualityMode.SD
         callAttemptId = null
         return true
     }

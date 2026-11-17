@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     private val audioRouter get() = graph.audioRouter
     private val networkMonitor get() = graph.networkMonitor
     private val networkHealthEvaluator get() = graph.networkHealthEvaluator
-    private val dataChannelController get() = graph.dataChannelController
     private val signalingClient get() = graph.signalingClient
     private val webRtcEngine get() = graph.webRtcEngine
     private val isScreenSharing get() = mediaController.state.sharing
@@ -92,7 +91,6 @@ class MainActivity : AppCompatActivity() {
     private fun stopScreenSharing() = graph.stopScreenSharing()
     private fun sendEffectiveVideoState() = graph.sendEffectiveVideoState()
     private fun standbyState(isPeerOnline: Boolean) = graph.standbyState(isPeerOnline)
-    private fun evaluateVideoQualityMode() = graph.evaluateVideoQualityMode()
     private fun screenModel() = appPresenter.screen(currentUiState, callController.state)
 
     private fun dispatchUiAction(action: UiAction) {
@@ -204,11 +202,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         views.btnBoxQualityHd.setOnClickListener {
-            setVideoQualityFromSheet(false)
+            setVideoQualityFromSheet(VideoQualityMode.HD)
         }
 
         views.btnBoxQualityFhd.setOnClickListener {
-            setVideoQualityFromSheet(true)
+            setVideoQualityFromSheet(VideoQualityMode.FHD)
         }
 
         views.settingsModalBackdrop.setOnClickListener { hideSettingsBottomSheet() }
@@ -584,17 +582,13 @@ class MainActivity : AppCompatActivity() {
         updateSheetVideoQualityUI()
     }
 
-    private fun setVideoQualityFromSheet(is1080p: Boolean) {
-        storage.setHdVideoEnabled(is1080p)
+    private fun setVideoQualityFromSheet(mode: VideoQualityMode) {
+        graph.setLocalVideoQualityMode(mode)
         updateSheetVideoQualityUI()
-        if (dataChannelController.isDataChannelOpen()) {
-            dataChannelController.sendQualityPreference(is1080p)
-        }
-        evaluateVideoQualityMode()
     }
 
     private fun updateSheetVideoQualityUI() {
-        val is1080p = storage.isHdVideoEnabled()
+        val is1080p = storage.getVideoQualityMode() == VideoQualityMode.FHD
         views.tvSheetQualityCurrent.text = if (is1080p) getString(R.string.fhd) else getString(R.string.hd)
 
         if (is1080p) {

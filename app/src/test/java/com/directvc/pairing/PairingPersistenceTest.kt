@@ -2,6 +2,7 @@ package com.directvc.pairing
 
 import android.content.SharedPreferences
 import com.directvc.crypto.SoftwareIdentitySigner
+import com.directvc.media.VideoQualityMode
 import com.directvc.ui.UiState
 import org.junit.Assert.*
 import org.junit.Test
@@ -92,8 +93,22 @@ class PairingPersistenceTest {
         assertTrue(phone.storage.isServerApproved())
         assertNull(phone.storage.getPendingApprovalCode())
         assertEquals("wss://example.test/ws", phone.storage.getServerUrl())
-        assertTrue(phone.storage.isHdVideoEnabled())
+        assertEquals(VideoQualityMode.FHD, phone.storage.getVideoQualityMode())
         assertEquals(phone.preferences.memory, phone.preferences.disk)
+    }
+
+    @Test fun qualityPreferenceReadsLegacyValuesAndPersistsTheNewChoice() {
+        assertEquals(VideoQualityMode.SD, Phone().storage.getVideoQualityMode())
+        assertEquals(VideoQualityMode.SD, Phone(Preferences(mapOf("hd_video_enabled" to false))).storage.getVideoQualityMode())
+
+        val preferences = Preferences(mapOf("hd_video_enabled" to true))
+        val storage = Phone(preferences).storage
+        assertEquals(VideoQualityMode.FHD, storage.getVideoQualityMode())
+        for (mode in VideoQualityMode.values()) {
+            storage.setVideoQualityMode(mode)
+            assertEquals(mode, Phone(Preferences(preferences.disk)).storage.getVideoQualityMode())
+        }
+        assertFalse(preferences.disk.containsKey("hd_video_enabled"))
     }
 
     @Test fun failedCompletionBlocksApprovalAndRetryReusesVerifiedDataAfterCancellation() {

@@ -117,7 +117,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     private var pendingCallCleanup: CallCleanup? = null
     private val invitationProtocol = InvitationProtocol(storage::getPinnedPeerKey, storage::getCallAttemptId)
     private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
-    private var remoteHdEnabled = false
+    private var remoteQualityMode: VideoQualityMode? = null
     private var currentEffective1080p = false
     private var statsSummaryRunnable: Runnable? = null
     private var approvalCheckRunnable: Runnable? = null
@@ -583,7 +583,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         webRtcEngine = null
         engine?.close()
         dataChannelController.close()
-        remoteHdEnabled = false
+        remoteQualityMode = null
         currentEffective1080p = false
     }
 
@@ -1201,15 +1201,15 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         webRtcEngine?.requestKeyframe()
     }
 
-    override fun onQualityPreferenceReceived(is1080p: Boolean) {
-        remoteHdEnabled = is1080p
+    override fun onQualityPreferenceReceived(mode: VideoQualityMode) {
         runOnUiThread {
+            remoteQualityMode = mode
             evaluateVideoQualityMode()
         }
     }
 
     override fun onDataChannelOpen() {
-        dataChannelController.sendQualityPreference(storage.isHdVideoEnabled())
+        dataChannelController.sendQualityPreference(storage.getVideoQualityMode())
         dataChannelController.sendMuteState(isMicMuted)
         dataChannelController.sendCameraState(!isCameraOff)
     }
@@ -1350,7 +1350,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         pendingCallCleanup?.run()
         pendingCallCleanup = null
         networkHealthEvaluator.reset()
-        remoteHdEnabled = false
+        remoteQualityMode = null
         currentEffective1080p = false
         if (!rejoining) {
             stopCallTimer()
@@ -1398,9 +1398,14 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         webRtcEngine?.applyThermalMitigation(false, VideoConfig.CAMERA_FPS_TARGET)
     }
 
-    fun evaluateVideoQualityMode() {
-        val localHd = storage.isHdVideoEnabled()
-        val effective1080p = localHd && remoteHdEnabled
+    fun setLocalVideoQualityMode(mode: VideoQualityMode) {
+        storage.setVideoQualityMode(mode)
+        evaluateVideoQualityMode()
+        dataChannelController.sendQualityPreference(mode)
+    }
+
+    private fun evaluateVideoQualityMode() {
+        val effective1080p = VideoQualityMode.negotiate(storage.getVideoQualityMode(), remoteQualityMode) == VideoQualityMode.FHD
         if (effective1080p != currentEffective1080p) {
             currentEffective1080p = effective1080p
             webRtcEngine?.setVideoQualityMode(effective1080p)
