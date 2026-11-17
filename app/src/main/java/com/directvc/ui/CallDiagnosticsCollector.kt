@@ -37,6 +37,18 @@ object CallDiagnosticsCollector {
         val memoryPssMb: Int = 0,
         val iceRestartCount: Int = 0,
         val watchdogTriggerCount: Int = 0,
+        // Call quality plan §9: encoder/sender diagnostics
+        val qualityLimitation: String = "unknown", // bandwidth / cpu / none / other
+        val resolutionChanges: Int = 0,            // qualityLimitationResolutionChanges (cumulative)
+        val avgQp: Double = -1.0,                  // ΔqpSum / ΔframesEncoded; -1 when not reported
+        val videoTxKbps: Int = 0,                  // video-only send bitrate
+        val videoTargetKbps: Int = 0,              // encoder target bitrate
+        val sentVideoLossPct: Double = -1.0,       // loss reported back by the receiver; -1 when unknown
+        val nackCount: Long = 0,
+        val pliCount: Long = 0,
+        val localNetworkType: String = "unknown",  // wifi / cellular / ethernet / vpn / unknown
+        val localCandidateType: String = "unknown",
+        val remoteCandidateType: String = "unknown",
         val timestampMs: Long = System.currentTimeMillis()
     )
 
@@ -52,6 +64,9 @@ object CallDiagnosticsCollector {
     private var lastVideoPacketsRecv: Long = 0
     private var lastAudioPacketsLost: Long = 0
     private var lastAudioPacketsRecv: Long = 0
+    private var lastVideoBytesSent: Long = 0
+    private var lastQpSum: Long = 0
+    private var lastQpFrames: Long = 0
     private var lastSampleTimeMs: Long? = null
 
     fun reset() {
@@ -63,6 +78,9 @@ object CallDiagnosticsCollector {
         lastVideoPacketsRecv = 0
         lastAudioPacketsLost = 0
         lastAudioPacketsRecv = 0
+        lastVideoBytesSent = 0
+        lastQpSum = 0
+        lastQpFrames = 0
         lastSampleTimeMs = null
         latestSnapshot = Snapshot()
     }
@@ -94,6 +112,9 @@ object CallDiagnosticsCollector {
         var transportState = "UNKNOWN"
         var dtlsCipher = "unknown"
         var srtpCipher = "unknown"
+        var localNetworkType = "unknown"
+        var localCandidateType = "unknown"
+        var remoteCandidateType = "unknown"
 
         for (stat in report.statsMap.values) {
             if (stat.type == "transport") {
@@ -112,6 +133,9 @@ object CallDiagnosticsCollector {
                 val remoteId = pairStat.members["remoteCandidateId"] as? String
                 val localType = if (localId != null) report.statsMap[localId]?.members?.get("candidateType") as? String else null
                 val remoteType = if (remoteId != null) report.statsMap[remoteId]?.members?.get("candidateType") as? String else null
+                localCandidateType = localType ?: "unknown"
+                remoteCandidateType = remoteType ?: "unknown"
+                localNetworkType = (if (localId != null) report.statsMap[localId]?.members?.get("networkType") as? String else null) ?: "unknown"
 
                 selectedPath = if (localType == "relay" || remoteType == "relay") {
                     "TURN RELAY"
@@ -150,6 +174,14 @@ object CallDiagnosticsCollector {
         var rxW = 0
         var rxH = 0
         var detectedCodec = "unknown"
+        var videoBytesSent = 0L
+        var qpSum = -1L
+        var qualityLimitation = "unknown"
+        var resolutionChanges = 0
+        var videoTargetBps = 0.0
+        var nackCount = 0L
+        var pliCount = 0L
+        var sentVideoLossFraction = -1.0
 
         for (stat in report.statsMap.values) {
             when (stat.type) {
@@ -193,9 +225,20 @@ object CallDiagnosticsCollector {
                         (stat.members["frameWidth"] as? Number)?.let { txW = it.toInt() }
                         (stat.members["frameHeight"] as? Number)?.let { txH = it.toInt() }
                         (stat.members["framesEncoded"] as? Number)?.let { framesEncoded = it.toLong() }
-                        (stat.members["bytesSent"] as? Number)?.let { bytesSent += it.toLong() }
+                        (stat.members["bytesSent"] as? Number)?.let { bytesSent += it.toLong(); videoBytesSent += it.toLong() }
+                        (stat.members["qpSum"] as? Number)?.let { qpSum = it.toLong() }
+                        (stat.members["qualityLimitationReason"] as? String)?.let { qualityLimitation = it }
+                        (stat.members["qualityLimitationResolutionChanges"] as? Number)?.let { resolutionChanges = it.toInt() }
+                        (stat.members["targetBitrate"] as? Number)?.let { videoTargetBps = it.toDouble() }
+                        (stat.members["nackCount"] as? Number)?.let { nackCount = it.toLong() }
+                        (stat.members["pliCount"] as? Number)?.let { pliCount = it.toLong() }
                     } else if (kind == "audio") {
                         (stat.members["bytesSent"] as? Number)?.let { bytesSent += it.toLong() }
+                    }
+                }
+                "remote-inbound-rtp" -> {
+                    if ((stat.members["kind"] as? String) == "video") {
+                        (stat.members["fractionLost"] as? Number)?.let { sentVideoLossFraction = it.toDouble() }
                     }
                 }
                 "inbound-rtp" -> {
@@ -229,6 +272,13 @@ object CallDiagnosticsCollector {
 
         // 3. Delta rate calculations (Mbps & FPS)
         val deltaBytesSent = if (hasPreviousSample && bytesSent >= lastBytesSent) bytesSent - lastBytesSent else 0L
+        val deltaVideoBytesSent = if (hasPreviousSample && videoBytesSent >= lastVideoBytesSent) videoBytesSent - lastVideoBytesSent else 0L
+        // Average QP over the last interval. qpSum is absent when the encoder's QP cannot be parsed.
+        val avgQp = if (qpSum >= 0 && hasPreviousSample && qpSum >= lastQpSum && framesEncoded > lastQpFrames) {
+            (qpSum - lastQpSum).toDouble() / (framesEncoded - lastQpFrames).toDouble()
+        } else -1.0
+        if (qpSum >= 0) { lastQpSum = qpSum; lastQpFrames = framesEncoded }
+        lastVideoBytesSent = videoBytesSent
         val deltaBytesRecv = if (hasPreviousSample && bytesRecv >= lastBytesRecv) bytesRecv - lastBytesRecv else 0L
         val deltaFramesEnc = if (hasPreviousSample && framesEncoded >= lastFramesEncoded) framesEncoded - lastFramesEncoded else 0L
         val deltaFramesDec = if (hasPreviousSample && framesDecoded >= lastFramesDecoded) framesDecoded - lastFramesDecoded else 0L
@@ -329,6 +379,17 @@ object CallDiagnosticsCollector {
             freezeCount = freezeCount,
             thermalStatus = thermalStatus,
             memoryPssMb = memoryPssMb,
+            qualityLimitation = qualityLimitation,
+            resolutionChanges = resolutionChanges,
+            avgQp = avgQp,
+            videoTxKbps = ((deltaVideoBytesSent * 8.0) / (1000.0 * dtSec)).toInt(),
+            videoTargetKbps = (videoTargetBps / 1000.0).toInt(),
+            sentVideoLossPct = if (sentVideoLossFraction >= 0) sentVideoLossFraction * 100.0 else -1.0,
+            nackCount = nackCount,
+            pliCount = pliCount,
+            localNetworkType = localNetworkType,
+            localCandidateType = localCandidateType,
+            remoteCandidateType = remoteCandidateType,
             timestampMs = System.currentTimeMillis()
         )
 
@@ -352,6 +413,7 @@ object CallDiagnosticsCollector {
             append("   Codec: ").append(snapshot.videoCodec).append(" (").append(snapshot.encoderImpl).append(") [HW: ").append(if (snapshot.isHardwareEnc) "YES" else "NO").append("]\n")
             append(String.format(Locale.US, "   Outgoing: %s @ %.1f fps\n", snapshot.txResolution, snapshot.txFps))
             append(String.format(Locale.US, "   Incoming: %s @ %.1f fps\n", snapshot.rxResolution, snapshot.rxFps))
+            append("   Limit: ").append(qualityLine(snapshot)).append("\n")
             append("   Receive: ").append(when {
                 snapshot.receivedVideoPackets == 0L -> "No video packets received"
                 snapshot.decodedVideoFrames == 0L -> "Packets arriving; no decoded frames"
@@ -371,6 +433,13 @@ object CallDiagnosticsCollector {
             append("   Signaling Security: Ephemeral X25519 + AES-256-GCM\n")
             append("======================================================")
         }
+    }
+
+    /** One-line encoder summary (plan §9), e.g. `bandwidth · QP 31 · video 1.12/1.20 Mbps · wifi/host`. */
+    fun qualityLine(s: Snapshot): String {
+        val qp = if (s.avgQp >= 0) String.format(Locale.US, "QP %.0f", s.avgQp) else "QP n/a"
+        val video = String.format(Locale.US, "video %.2f/%.2f Mbps", s.videoTxKbps / 1000.0, s.videoTargetKbps / 1000.0)
+        return "${s.qualityLimitation} · $qp · $video · ${s.localNetworkType}/${s.localCandidateType}"
     }
 
     /** Colours for [formatStyled]; [column] is where values start (px). */
@@ -427,6 +496,7 @@ object CallDiagnosticsCollector {
         row("Codec", "${s.videoCodec} · ${if (s.isHardwareEnc) "hardware" else "software"}")
         row("Sending", "${s.txResolution} · ${fps(s.txFps)}", grade(s.txFps >= 24, s.txFps >= 12))
         row("Receiving", "${s.rxResolution} · ${fps(s.rxFps)}", grade(s.rxFps >= 24, s.rxFps >= 12))
+        row("Limit", qualityLine(s), when (s.qualityLimitation) { "none" -> p.good; "bandwidth", "cpu" -> p.warn; else -> p.value })
         row("Encoder", s.encoderImpl)
         row("Decoder", s.decoderImpl)
         row("Health", "${s.framesDropped} dropped · ${s.freezeCount} freezes", grade(s.freezeCount == 0, s.freezeCount < 3))
