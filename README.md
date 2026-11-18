@@ -2,7 +2,7 @@
 
 DirectVC is a native Android app for encrypted, peer-to-peer calls between two paired devices. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
-Current release: **2.1.0** (Android version code **16**).
+Current release: **2.1.1** (Android version code **17**).
 
 The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
 
@@ -96,7 +96,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk   # release
 adb install -r app/build/outputs/apk/debug/app-debug.apk       # debug
 ```
 
-Users compare the APK's SHA-256 (from `SHA256SUMS` in the GitHub release) on a call before the first install.
+From 2.1.1, GitHub releases name the signed release APK `Reminder.apk` (the build output is still `app-release.apk`); the debug APK stays `app-debug.apk`. Users compare the APK's SHA-256 (from `SHA256SUMS` in the GitHub release) on a call before the first install.
 
 ## Build and update the Azure server
 
@@ -187,7 +187,7 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The call feedback changes passed 327 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
+The latest recorded verification on 2026-11-19 (v2.1.1) passed 332 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
 
 Device acceptance procedures:
 
