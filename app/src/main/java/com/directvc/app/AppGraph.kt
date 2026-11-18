@@ -1080,6 +1080,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         dataChannelController.dataChannel = dc
     }
 
+    override fun onCameraFacingChanged(isFrontCamera: Boolean) {
+        activeCallAttemptId?.let { mediaController.cameraFacing(it, isFrontCamera) }
+    }
+
     /** Another app took the camera (or it failed): show camera off and tell the other phone, as the camera button does. */
     override fun onCameraLost() {
         if (activeCallAttemptId != null && !isCameraOff) toggleCamera()

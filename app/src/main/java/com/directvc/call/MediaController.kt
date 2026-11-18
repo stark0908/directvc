@@ -14,6 +14,7 @@ data class MediaModel(
     val peer: PeerMediaFacts = PeerMediaFacts(),
     val share: ShareRequest? = null,
     val sharePhase: SharePhase = SharePhase.IDLE,
+    val isFrontCamera: Boolean = false,
     val route: UiState.AudioDevice? = null,
     val availableRoutes: Set<UiState.AudioDevice> = emptySet(),
     val error: String? = null,
@@ -67,7 +68,7 @@ class MediaController(
         state.attemptId?.let(::end)
         changes.set(if (newCall) MediaModel(attemptId = id) else state.copy(
             attemptId = id, policy = state.policy.copy(engineAvailable = false, bandwidthPaused = false),
-            share = null, sharePhase = SharePhase.IDLE, error = null
+            share = null, sharePhase = SharePhase.IDLE, isFrontCamera = false, error = null
         ))
     }
 
@@ -75,7 +76,7 @@ class MediaController(
         if (state.attemptId != id) return
         stopShare(id)
         this.engine = engine
-        update(state.copy(policy = state.policy.copy(
+        update(state.copy(isFrontCamera = false, policy = state.policy.copy(
             engineAvailable = engine?.let { !it.isClosed && it.isCipherVerified } == true,
             videoAvailable = engine?.isVideoSupported != false
         )))
@@ -86,6 +87,9 @@ class MediaController(
     }
     fun mute(id: String, muted: Boolean) = change(id) { copy(policy = policy.copy(isMicMuted = muted)) }
     fun camera(id: String, off: Boolean) = change(id) { copy(policy = policy.copy(isCameraOff = off)) }
+    fun cameraFacing(id: String, isFrontCamera: Boolean) {
+        if (state.attemptId == id) changes.set(state.copy(isFrontCamera = isFrontCamera))
+    }
     fun focus(id: String, granted: Boolean) = change(id) { copy(policy = policy.copy(hasAudioFocus = granted)) }
     fun foreground(id: String, allowed: Boolean) = change(id) { copy(policy = policy.copy(cameraForegroundAllowed = allowed)) }
     fun bandwidth(id: String, paused: Boolean) = change(id) { copy(policy = policy.copy(bandwidthPaused = paused)) }

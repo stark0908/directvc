@@ -113,11 +113,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun attachCurrentVideoSinks() {
         if (stopObservingGraph == null) return
+        updateVideoMirroring(mediaController.state)
         val old = detachVideo
         detachVideo = graph.video.attach(if (local.isLocalVideoExpanded)
             com.directvc.app.VideoSinks(views.remoteVideoView, views.localVideoView)
         else com.directvc.app.VideoSinks(views.localVideoView, views.remoteVideoView))
         old?.invoke()
+    }
+
+    private fun updateVideoMirroring(media: MediaModel) {
+        val mirror = media.isFrontCamera && media.sharePhase != SharePhase.STARTING && !media.sharing
+        views.localVideoView.setMirror(mirror && !local.isLocalVideoExpanded)
+        views.remoteVideoView.setMirror(mirror && local.isLocalVideoExpanded)
     }
 
     private fun refreshMediaPermissions() = graph.refreshMediaPermissions()
@@ -763,6 +770,7 @@ class MainActivity : AppCompatActivity() {
                 graph.presence.observe { updatePresenceDots(it.first, it.second) },
                 graph.advisory.observe { updateNetworkAdvisoryUI(it) },
                 graph.mediaChanges.observe {
+                    updateVideoMirroring(it)
                     clampDisplayRefreshRate(if (it.sharing) 60f else 30f)
                     updateSheetAudioRoutingUI()
                     syncProximitySensor()
