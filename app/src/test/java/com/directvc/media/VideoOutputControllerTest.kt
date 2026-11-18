@@ -7,7 +7,9 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VideoOutputControllerTest {
-    private class Sink : VideoOutputSink {
+    private class Sink(
+        private val screenFormat: (Int, Int) -> Triple<Int, Int, Int> = { width, height -> Triple(width, height, 30) }
+    ) : VideoOutputSink {
         val formats = mutableListOf<Triple<Int, Int, Int>>()
         val cameraFloors = mutableListOf<Boolean>()
         val restarts = mutableListOf<Boolean>()
@@ -32,6 +34,7 @@ class VideoOutputControllerTest {
             restarts += preferFhd
             return if (preferFhd) 1920 to 1080 else 1280 to 720
         }
+        override fun selectScreenFormat(targetWidth: Int, targetHeight: Int) = screenFormat(targetWidth, targetHeight)
     }
 
     @Test fun rejectedStartupBitrateRetriesOnlyTheLimits() {
@@ -65,11 +68,28 @@ class VideoOutputControllerTest {
         val output = VideoOutputController(sink)
         output.start(1_000_000)
         output.setCameraOutput(HD, P144_30)
-        output.showScreen(256, 144, 30)
+        output.showScreen(256, 144)
         output.showCamera()
         output.setCameraOutput(HD, P144_15)
         output.setCameraOutput(HD, P180_30)
         assertEquals(listOf(false, true, false, true, true, false), sink.cameraFloors)
+    }
+
+    @Test fun screenShareStartAndRotationBothUseTheEncoderSafeSize() {
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val sink = Sink { width, height ->
+            requests += width to height
+            if (width >= height) Triple(1280, 590, 30) else Triple(590, 1280, 30)
+        }
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+
+        val start = output.showScreen(1920, 886)
+        val rotated = output.showScreen(886, 1920)
+        assertEquals(listOf(1920 to 886, 886 to 1920), requests)
+        assertEquals(Triple(1280, 590, 30), start)
+        assertEquals(Triple(590, 1280, 30), rotated)
+        assertEquals(listOf(start, rotated), sink.formats.takeLast(2))
     }
 
     @Test fun modeHeatAndLadderSelectTheLowestCeiling() {
@@ -116,7 +136,7 @@ class VideoOutputControllerTest {
         val sink = Sink()
         val output = VideoOutputController(sink)
         output.start(1_000_000)
-        output.showScreen(1920, 886, 30)
+        output.showScreen(1920, 886)
         output.setCameraOutput(SD, P540_30, limited = true)
         assertEquals(Triple(1920, 886, 30), sink.formats.last())
         output.showCamera()

@@ -161,6 +161,13 @@ class WebRtcEngine(
             }
             return width to height
         }
+
+        override fun selectScreenFormat(targetWidth: Int, targetHeight: Int): Triple<Int, Int, Int> {
+            val activeEncoder = encoderFactory.supportedHardware.let {
+                if (it.hasH265) it.h265EncoderName else it.h264EncoderName
+            }
+            return CodecUtils.selectScreenShareResolution(activeEncoder, targetWidth, targetHeight)
+        }
     })
 
     private var localSink: VideoSink? = null
@@ -570,16 +577,7 @@ class WebRtcEngine(
             screenTextureHelper = SurfaceTextureHelper.create("DirectVCScreenShareThread", eglBase.eglBaseContext)
                 ?: throw IllegalStateException("Failed to create screen capture helper")
             sc.initialize(screenTextureHelper, context, videoSource?.capturerObserver)
-            val activeEncoder = encoderFactory.supportedHardware.let {
-                if (it.hasH265) it.h265EncoderName else it.h264EncoderName
-            }
-            val (finalW, finalH, finalFps) = CodecUtils.selectScreenShareResolution(
-                activeEncoder,
-                targetWidth,
-                targetHeight
-            )
-
-            videoOutput.showScreen(finalW, finalH, finalFps)
+            val (finalW, finalH, finalFps) = videoOutput.showScreen(targetWidth, targetHeight)
             sc.startCapture(finalW, finalH, finalFps)
             screenCapturer = sc
             isScreenSharing = true
@@ -598,8 +596,8 @@ class WebRtcEngine(
     override fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {
         if (!isScreenSharing) return
         try {
-            videoOutput.showScreen(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
-            screenCapturer?.changeCaptureFormat(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
+            val (width, height, fps) = videoOutput.showScreen(targetWidth, targetHeight)
+            screenCapturer?.changeCaptureFormat(width, height, fps)
         } catch (_: Throwable) {}
     }
 

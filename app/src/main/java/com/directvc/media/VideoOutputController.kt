@@ -5,6 +5,7 @@ internal interface VideoOutputSink {
     fun updateBitrate(bounds: BitrateBounds): Boolean
     fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean): Boolean
     fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int>
+    fun selectScreenFormat(targetWidth: Int, targetHeight: Int): Triple<Int, Int, Int>
 }
 
 /** Owns the format and sender profile of the source shared by the camera and screen capturers. */
@@ -51,9 +52,12 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         apply()
     }
 
-    fun showScreen(width: Int, height: Int, fps: Int) {
+    fun showScreen(targetWidth: Int, targetHeight: Int): Triple<Int, Int, Int> {
+        val selected = sink.selectScreenFormat(targetWidth, targetHeight)
+        val (width, height, fps) = selected
         screenFormat = Format(width, height, fps)
         apply()
+        return selected
     }
 
     fun showCamera() {
