@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         views.remoteVideoView.init(base.eglBaseContext, null)
         // The local preview is the small top-right tile in the normal layout.
         views.localVideoView.setZOrderMediaOverlay(true)
-        views.localVideoView.setEnableHardwareScaler(true)
+        views.localVideoView.setEnableHardwareScaler(false)
         views.remoteVideoView.setEnableHardwareScaler(true)
     }
 
