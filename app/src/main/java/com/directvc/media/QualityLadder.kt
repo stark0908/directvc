@@ -1,15 +1,17 @@
 package com.directvc.media
 
+import com.directvc.media.QualityRung.*
 import kotlin.math.roundToInt
 
 /** Ordered from the floor to the highest output quality. */
-enum class QualityRung(val height: Int, val fps: Int, internal val floorKbps: Int, internal val climbKbps: Int) {
-    // Upload floors and climb thresholds are provisional until phone calibration.
-    P144_15(144, 15, 0, 0),
-    P270_30(270, 30, 200, 300),
-    P540_30(540, 30, 450, 600),
-    P720_30(720, 30, 450, 1_000),
-    P1080_30(1080, 30, 1_800, 2_500);
+enum class QualityRung(val height: Int, val fps: Int, internal val dropKbps: Int) {
+    // Provisional upload floors until phone calibration.
+    P144_15(144, 15, 0),
+    P270_30(270, 30, 150),
+    P360_30(360, 30, 250),
+    P540_30(540, 30, 400),
+    P720_30(720, 30, 700),
+    P1080_30(1080, 30, 1_500);
 
     fun outputSize(captureWidth: Int, captureHeight: Int): Pair<Int, Int> {
         val shortEdge = minOf(captureWidth, captureHeight)
@@ -23,23 +25,30 @@ enum class QualityRung(val height: Int, val fps: Int, internal val floorKbps: In
 }
 
 object QualityLadder {
-    fun top(mode: VideoQualityMode): QualityRung = QualityRung.entries.last { it.height <= mode.topHeight }
+    internal class Path(
+        val descending: List<QualityRung>,
+        val topClimbKbps: Int,
+        val floorExitKbps: Int
+    ) {
+        val top: QualityRung get() = descending.first()
+        val bad: QualityRung get() = descending[1]
 
-    internal fun heatCeiling(mode: VideoQualityMode): QualityRung = QualityRung.entries[top(mode).ordinal - 1]
-
-    internal val emergencyKbps get() = QualityRung.P270_30.floorKbps
-
-    internal fun dropTarget(rung: QualityRung, averageKbps: Int): QualityRung = when (rung) {
-        QualityRung.P1080_30 -> QualityRung.P540_30
-        QualityRung.P720_30, QualityRung.P540_30 ->
-            if (averageKbps >= emergencyKbps) QualityRung.P270_30 else QualityRung.P144_15
-        QualityRung.P270_30, QualityRung.P144_15 -> QualityRung.P144_15
+        fun ceiling(thermalLimited: Boolean): QualityRung = if (thermalLimited) bad else top
+        fun fit(rung: QualityRung, ceiling: QualityRung): QualityRung =
+            descending.first { it <= rung && it <= ceiling }
+        fun dropFrom(rung: QualityRung): QualityRung = descending[descending.indexOf(rung) + 1]
     }
 
-    fun rungFor(uploadKbps: Int, mode: VideoQualityMode): QualityRung = rungFor(uploadKbps, top(mode))
+    // Paths and provisional climb levels in kbps. A rung can have different roles across modes.
+    private val paths = mapOf(
+        VideoQualityMode.FHD to Path(listOf(P1080_30, P540_30, P270_30, P144_15), 3_000, 1_000),
+        VideoQualityMode.HD to Path(listOf(P720_30, P360_30, P144_15), 1_500, 600),
+        VideoQualityMode.SD to Path(listOf(P540_30, P270_30, P144_15), 900, 400)
+    )
 
-    internal fun rungFor(uploadKbps: Int, ceiling: QualityRung): QualityRung {
-        val budget = uploadKbps.coerceAtLeast(0)
-        return QualityRung.entries.last { it.climbKbps <= budget && it <= ceiling }
-    }
+    internal const val EMERGENCY_KBPS = 120
+
+    internal fun pathFor(mode: VideoQualityMode): Path = paths.getValue(mode)
+    fun top(mode: VideoQualityMode): QualityRung = pathFor(mode).top
+    internal fun heatCeiling(mode: VideoQualityMode): QualityRung = pathFor(mode).bad
 }

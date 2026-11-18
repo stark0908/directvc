@@ -65,7 +65,7 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
-    @Test fun liveStatsNeedTenFreshLowSamplesAndIgnoreLateOrDuplicateCallbacks() {
+    @Test fun liveStatsNeedTenSecondsOfFreshEstimatesAndIgnoreLateOrDuplicateCallbacks() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
         graph.storage.setVideoQualityMode(VideoQualityMode.HD)
@@ -132,16 +132,16 @@ class MainActivityMediaTest {
             flushStats()
             assertEquals(30.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
             assertEquals(QualityRung.P720_30, rungs.last())
-            repeat(7) { index ->
+            repeat(8) { index ->
                 val frames = 150L + index * 30L
                 nextCallback()(report(frames, 3_600L + (frames - 120L) * 40L))
                 flushStats()
                 assertEquals(QualityRung.P720_30, rungs.last())
             }
             assertEquals(40.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
-            nextCallback()(report(360, 13_200))
+            nextCallback()(report(390, 14_400))
             flushStats()
-            assertEquals(QualityRung.P270_30, rungs.last())
+            assertEquals(QualityRung.P360_30, rungs.last())
 
             val afterReplacement = nextCallback()
             engineToken.set(graph, graph.callCallbacks.newEngine(attempt))
@@ -199,6 +199,9 @@ class MainActivityMediaTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(VideoQualityMode.SD to QualityRung.P540_30, outputs.last())
         assertEquals(VideoQualityMode.FHD, graph.storage.getVideoQualityMode())
+        channel.deliver(JSONObject().put("t", "quality_pref").put("pref", "1080p").put("call_id", "call"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(VideoQualityMode.FHD to QualityRung.P1080_30, outputs.last())
         chrome.detach()
     }
 

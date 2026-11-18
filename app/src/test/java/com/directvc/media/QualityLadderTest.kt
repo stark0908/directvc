@@ -1,29 +1,35 @@
 package com.directvc.media
 
 import com.directvc.media.QualityRung.*
+import com.directvc.media.VideoQualityMode.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QualityLadderTest {
-    @Test fun thresholdsAreInclusiveAndZeroUsesTheFloor() {
-        val edges = listOf(
-            Triple(300, P144_15, P270_30),
-            Triple(600, P270_30, P540_30),
-            Triple(1_000, P540_30, P720_30),
-            Triple(2_500, P720_30, P1080_30)
+    @Test fun eachModeUsesItsExpectedRungsAndOutputSizes() {
+        val sizes = mapOf(
+            FHD to mapOf(P1080_30 to 1920, P540_30 to 960, P270_30 to 480, P144_15 to 256),
+            HD to mapOf(P720_30 to 1280, P360_30 to 640, P144_15 to 256),
+            SD to mapOf(P540_30 to 960, P270_30 to 480, P144_15 to 256)
         )
-        assertEquals(P144_15, QualityLadder.rungFor(0, VideoQualityMode.FHD))
-        for ((threshold, below, at) in edges) {
-            assertEquals(below, QualityLadder.rungFor(threshold - 1, VideoQualityMode.FHD))
-            assertEquals(at, QualityLadder.rungFor(threshold, VideoQualityMode.FHD))
+        for ((mode, expectedWidths) in sizes) {
+            val capture = if (mode == FHD) 1920 to 1080 else 1280 to 720
+            val path = QualityLadder.pathFor(mode)
+            assertEquals(expectedWidths.keys.toList(), path.descending)
+            for ((rung, width) in expectedWidths) {
+                assertEquals(width to rung.height, rung.outputSize(capture.first, capture.second))
+                assertEquals(rung.height to width, rung.outputSize(capture.second, capture.first))
+            }
         }
     }
 
-    @Test fun bandwidthCannotRaiseTheRungAboveTheMode() {
-        assertEquals(P540_30, QualityLadder.rungFor(10_000, VideoQualityMode.SD))
-        assertEquals(P720_30, QualityLadder.rungFor(10_000, VideoQualityMode.HD))
-        assertEquals(P1080_30, QualityLadder.rungFor(10_000, VideoQualityMode.FHD))
+    @Test fun dropThresholdsAreTheAgreedStartingLevels() {
+        assertEquals(120, QualityLadder.EMERGENCY_KBPS)
+        assertEquals(
+            listOf(0, 150, 250, 400, 700, 1_500),
+            QualityRung.entries.map { it.dropKbps }
+        )
     }
 
     @Test fun sizesKeepOrientationAndFitBothCaptureFormats() {

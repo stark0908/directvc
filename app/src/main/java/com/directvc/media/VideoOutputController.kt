@@ -30,7 +30,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         get() = if (thermalLimited) QualityLadder.heatCeiling(mode) else null
 
     val cameraRung: QualityRung
-        get() = minOf(requestedRung, heatCap ?: QualityLadder.top(mode), QualityLadder.top(mode))
+        get() = QualityLadder.pathFor(mode).fit(requestedRung, heatCap ?: QualityLadder.top(mode))
 
     fun start(startingBitrateBps: Int?) {
         ready = true
