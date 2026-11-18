@@ -51,6 +51,8 @@ Issues 3 and 4 happen at the same moment, so they feel like one glitch, but they
 
 ## Decisions (final)
 
+> **Round 2 (2026-11-19):** D2's drop/climb rules are **replaced by D6** below. D1, D3, D4, D5 still apply.
+
 - **D1:** SD, HD and FHD all hold their top rung and drop only on real network trouble.
 - **D2:** Rungs are **1080p30, 720p30, 540p30, 270p30, 144p15** (remove 180p30, 360p30, 144p30).
   - From 1080p: network trouble drops straight to 540p, then the 540p rules apply.
@@ -131,6 +133,90 @@ Issues 3 and 4 happen at the same moment, so they feel like one glitch, but they
 - [ ] ⛔ Release 2.1.1 only when the user asks (same signing key `~/.directvc-keys/`, process as v2.1.0).
 - [ ] Report to the user briefly: commits per step, test/lint results, what was phone-checked, anything skipped.
 
+## Round 2 (2026-11-19): review fixes and the ladder redesign
+
+Round 1 (Steps 1–8 above) is implemented on `call-feedback` (`84a2738` … `ffaa926`; 328 unit tests pass, lint 0 errors). Its phone checks are still open. Round 2 changes that work. Same rules as above: commit each step separately, ask before anything on a phone, push or release.
+
+Goal from the user: **as few resolution switches as possible, while holding the best quality the network can sustain for long stretches.** A blockier picture (QP around 36) is preferred over a switch.
+
+### Decision D6: the new ladder (replaces D2)
+
+Rungs: **1080p30, 720p30, 540p30, 360p30 (re-added), 270p30, 144p15.** Each mode uses only its own path:
+
+| Mode | Top | "Bad" step | "Still bad" step | Floor |
+|---|---|---|---|---|
+| FHD | 1080p30 | 540p30 | 270p30 | 144p15 |
+| HD | 720p30 | 360p30 | — (goes to floor) | 144p15 |
+| SD | 540p30 | 270p30 | — (goes to floor) | 144p15 |
+
+- **Drop** (one step along the mode's path) when the **average estimate over the last 10 s of real time** is below the current step's drop level. Use a time-based rolling window (timestamps), not "N samples in a row"; one good sample must not reset it. The window restarts after any switch, pause or stats gap.
+- **Emergency:** average below **120 kbps over 5 s** → straight to 144p15 from any step.
+- **Climb straight back to the mode's top** when the average over **5 s** is at least the top's climb level. No intermediate steps on the way up, except one:
+- **Floor exit (Q2):** from 144p15 only, climb to the mode's "bad" step (FHD 540p, HD 360p, SD 270p) when the average over **10 s** is at least that step's climb level. Without this, a call can stay at 144p for a long time on a medium network.
+- **Anti-bounce:** keep it. A drop within 60 s of a climb doubles the climb wait (5 → 10 → 20 s, max 20 s); 60 s without a drop resets it.
+- **Start and mode changes (review point 4):** start at the mode's top. When the ceiling **rises because of a mode change** (e.g. the peer confirms FHD after the HD fallback), move straight to the new top; the normal drop rule protects it. When the heat limit lifts, use the normal climb rule instead.
+- **Heat (Q3):** at thermal SEVERE the ceiling is the mode's "bad" step: FHD → 540p30, HD → 360p30, SD → 270p30. Released below SEVERE via the normal climb rule.
+- **No QP guard** (D3 stays).
+- **Not now (user):** no WebRTC probing field trial and no "try the top again" safety net. Known risk, record it in `DESIGN.md`: because WebRTC's estimate only grows to about 1.5× what is sent (R5), a call that dropped may not reach the top's climb level again. Watch for it in the phone test.
+
+Starting levels (provisional, Q4; one table in `QualityLadder`):
+
+| Step | Drop below (10 s average) | Climb to it at (average) |
+|---|---|---|
+| 1080p30 | 1.5 Mbps | 3.0 Mbps (5 s) |
+| 720p30 | 700 kbps | 1.5 Mbps (5 s) |
+| 540p30 | 400 kbps | 900 kbps as SD top (5 s); 1.0 Mbps as FHD floor exit (10 s) |
+| 360p30 | 250 kbps | 600 kbps as HD floor exit (10 s) |
+| 270p30 | 150 kbps | 400 kbps as SD floor exit (10 s) |
+| 144p15 | — | — |
+
+Camera sizes: in HD (720p capture) 360p is an exact 1/2 scale. In FHD (1080p capture) the path uses 1080 / 540 / 270 / 144 only (all exact or via `CameraFloorProcessor`), so 720p and 360p never occur in FHD. Keep the existing `outputSize`; add a unit test that every rung on each mode's path gives the expected size from that mode's capture size.
+
+Q1–Q4 confirmed by the user (2026-11-19): HD still bad at 360p → 144p15; one floor-exit climb allowed; heat ceiling = the mode's "bad" step; the levels above as starting values (calibrate in the phone test).
+
+### Step 9: New ladder (D6) — review points 3 and 4
+
+- [ ] `QualityRung`: add `P360_30` back; keep 1080/720/540/270/144p15.
+- [ ] `QualityLadder`: per-mode path (top, bad step, still-bad step for FHD, floor), drop levels, climb levels, floor-exit levels, heat ceiling = bad step. All values in one place, marked provisional.
+- [ ] `LadderController`: time-based rolling average windows (10 s drop, 5 s emergency, 5 s top climb, 10 s floor exit); drop one step along the mode path; emergency to floor; climb only to the top or (from the floor) to the bad step; anti-bounce 5 → 10 → 20 s; pause/gap handling unchanged.
+- [ ] `CallVideoQuality` / `LadderController.setCeiling`: a ceiling raised by `QualityReason.MODE` moves the rung to the new top; raised by `HEAT` release does not.
+- [ ] `VideoOutputController` heat cap uses the new heat ceiling.
+- [ ] Tests (rewrite where needed):
+  - a 9-of-10 pattern (350 kbps ×9, 451 kbps ×1, repeated) at 720p **does** drop (review point 3);
+  - dips shorter than 10 s with a high average don't switch;
+  - FHD: 1080p → 540p → 270p → 144p; HD: 720p → 360p → 144p; SD: 540p → 270p → 144p;
+  - emergency: < 120 kbps for 5 s → 144p15 from 1080p in one switch;
+  - climb from any step straight to the top at the top's level; no intermediate climbs except the floor exit;
+  - floor exit goes to the bad step only, after 10 s;
+  - FHD confirmed after the HD fallback → 1080p at once (review point 4); heat release climbs normally;
+  - heat ceilings FHD 540p / HD 360p / SD 270p;
+  - anti-bounce 5 → 10 → 20 s and the 60 s reset;
+  - rung sizes per mode capture size.
+- [ ] Debug test controls: `rung=360p30` must parse.
+- [ ] `CALL_QUALITY` log and diagnostics "Camera target" still show mode, rung, reason, climb wait.
+
+### Step 10: Back when Picture-in-Picture is refused — review point 2
+
+- [ ] `MainActivity.enterCallPictureInPicture()` returns whether PiP was entered (`enterPictureInPictureMode(params)` returns a Boolean; also false on exception or API < 26).
+- [ ] Back during a call: if PiP was not entered, call `moveTaskToBack(true)`. Applies to every call, sharing or not. Home (`onUserLeaveHint`) needs no fallback; the app is already leaving.
+- [ ] Unit test if the back logic is testable on the host; otherwise note it for the phone check (turn PiP off for the app in Android settings, press Back in a call → app goes to background, call continues).
+
+### Step 11: Camera loss while the self-view is expanded — review point 5
+
+- [ ] Move the "swap back first" rule from `MainActivity.toggleCamera` so it applies to every camera-off path, including `AppGraph.onCameraLost`: when the camera turns off while `isLocalVideoExpanded`, reset the swap and reattach sinks so the peer is back in the full-screen view. Simplest: when rendering `InCall` with `isCameraOff` and `isLocalVideoExpanded`, clear the expansion and reattach (one place, covers all paths).
+- [ ] Test: camera lost while expanded → full-screen view shows the peer, preview hidden.
+
+### Step 12: Docs and verification
+
+- [ ] `DESIGN.md` §4.3 (new ladder table and rules, known climb risk), §6.2 heat ceilings, §10.6 Back fallback, §8 test targets (count switches per hour and time at each step).
+- [ ] `README.md` call-behaviour lines.
+- [ ] `JAVA_HOME=/path/to/jdk ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon`: green, lint 0 errors.
+- [ ] Report briefly: commits, test/lint results, anything skipped.
+- [ ] ⛔ Then ask the user for the phone check (Round 1 checks plus: number of switches in a 20-minute call, time at each step, whether it climbs back after a dip, PiP-refused Back, camera loss while expanded).
+
+Not in this round: review point 1 (screen capture reporting success without a display) is unproven; leave it unless the phone test shows the first-share failure again.
+
 ## Order
 
-Step 1 (user priority) → Step 2 → Step 3 → Step 4 → Step 5 → Step 6 → Step 7 → Step 8.
+Round 1: Step 1 → Step 8 (done, phone checks open).
+Round 2: Step 9 → Step 10 → Step 11 → Step 12.
