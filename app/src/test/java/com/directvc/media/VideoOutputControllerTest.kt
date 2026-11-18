@@ -11,19 +11,53 @@ class VideoOutputControllerTest {
         val formats = mutableListOf<Triple<Int, Int, Int>>()
         val cameraFloors = mutableListOf<Boolean>()
         val restarts = mutableListOf<Boolean>()
+        val bitrateUpdates = mutableListOf<BitrateBounds>()
         val senders = mutableListOf<Triple<BitrateBounds, Int, Boolean>>()
+        var acceptBitrate = true
+        var acceptSender = true
 
         override fun adaptOutput(width: Int, height: Int, fps: Int, cameraFloor: Boolean) {
             formats += Triple(width, height, fps)
             cameraFloors += cameraFloor
         }
-        override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean) {
+        override fun updateBitrate(bounds: BitrateBounds): Boolean {
+            bitrateUpdates += bounds
+            return acceptBitrate
+        }
+        override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean): Boolean {
             senders += Triple(bounds, fps, sharing)
+            return acceptSender
         }
         override fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int> {
             restarts += preferFhd
             return if (preferFhd) 1920 to 1080 else 1280 to 720
         }
+    }
+
+    @Test fun rejectedStartupBitrateRetriesOnlyTheLimits() {
+        val sink = Sink().apply { acceptBitrate = false }
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+
+        sink.acceptBitrate = true
+        repeat(2) { output.setCameraOutput(HD, P720_30) }
+        assertEquals(listOf(1_000_000, null), sink.bitrateUpdates.map { it.startBps })
+        assertEquals(1, sink.senders.size)
+        assertEquals(1, sink.formats.size)
+    }
+
+    @Test fun rejectedSenderParametersRetryWithoutRepeatingSuccessfulBitrateOrSizeChanges() {
+        val sink = Sink()
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+
+        sink.acceptSender = false
+        output.setCameraOutput(SD, P540_30)
+        sink.acceptSender = true
+        repeat(2) { output.setCameraOutput(SD, P540_30) }
+        assertEquals(listOf(2_500_000, 1_500_000), sink.bitrateUpdates.map { it.maxBps })
+        assertEquals(listOf(2_500_000, 1_500_000, 1_500_000), sink.senders.map { it.first.maxBps })
+        assertEquals(listOf(Triple(1280, 720, 30), Triple(960, 540, 30)), sink.formats)
     }
 
     @Test fun onlyThe144pCameraRungsRequestAnExactFloor() {

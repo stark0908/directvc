@@ -2,14 +2,16 @@ package com.directvc.media
 
 internal interface VideoOutputSink {
     fun adaptOutput(width: Int, height: Int, fps: Int, cameraFloor: Boolean)
-    fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean)
+    fun updateBitrate(bounds: BitrateBounds): Boolean
+    fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean): Boolean
     fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int>
 }
 
 /** Owns the format and sender profile of the source shared by the camera and screen capturers. */
 internal class VideoOutputController(private val sink: VideoOutputSink) {
     private data class Format(val width: Int, val height: Int, val fps: Int, val cameraFloor: Boolean = false)
-    private data class SenderProfile(val minBps: Int, val maxBps: Int, val fps: Int, val sharing: Boolean)
+    private data class BitrateLimits(val minBps: Int, val maxBps: Int)
+    private data class SenderProfile(val limits: BitrateLimits, val fps: Int, val sharing: Boolean)
 
     var mode = VideoQualityMode.HD
         private set
@@ -20,6 +22,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
     private var screenFormat: Format? = null
     private var ready = false
     private var appliedFormat: Format? = null
+    private var appliedBitrateLimits: BitrateLimits? = null
     private var appliedSender: SenderProfile? = null
 
     val heatCap: QualityRung?
@@ -67,9 +70,12 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
             Format(width, height, rung.fps, cameraFloor = rung.height == QualityRung.P144_15.height)
         }
         val bounds = if (screen != null) BitrateBounds.screenShare() else cameraBounds
-        val profile = SenderProfile(bounds.minBps, bounds.maxBps, format.fps, screen != null)
-        if (profile != appliedSender || bounds.startBps != null) {
-            sink.updateSender(bounds, format.fps, screen != null)
+        val limits = BitrateLimits(bounds.minBps, bounds.maxBps)
+        val profile = SenderProfile(limits, format.fps, screen != null)
+        if ((limits != appliedBitrateLimits || bounds.startBps != null) && sink.updateBitrate(bounds)) {
+            appliedBitrateLimits = limits
+        }
+        if (profile != appliedSender && sink.updateSender(bounds, format.fps, screen != null)) {
             appliedSender = profile
         }
         if (format != appliedFormat) {

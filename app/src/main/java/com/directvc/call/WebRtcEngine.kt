@@ -143,9 +143,13 @@ class WebRtcEngine(
             if (!cameraFloor) source.setVideoProcessor(null)
         }
 
-        override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean) {
+        override fun updateBitrate(bounds: BitrateBounds): Boolean =
+            peerConnection?.setBitrate(bounds.minBps, bounds.startBps, bounds.maxBps) == true
+
+        override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean): Boolean {
+            val pc = peerConnection ?: return false
             val preference = if (sharing) ScreenShareConfig.DEGRADATION_PREFERENCE else VideoConfig.CAMERA_DEGRADATION_PREFERENCE
-            peerConnection?.let { applyVideoSenderParameters(it, bounds, preference, fps) }
+            return applyVideoSenderParameters(pc, bounds, preference, fps)
         }
 
         override fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int> {
@@ -441,12 +445,13 @@ class WebRtcEngine(
         bounds: BitrateBounds,
         degradationPreference: RtpParameters.DegradationPreference,
         maxFramerate: Int
-    ) {
-        pc.setBitrate(bounds.minBps, bounds.startBps, bounds.maxBps)
-
+    ): Boolean {
+        var foundVideo = false
+        var applied = true
         for (sender in pc.senders) {
             val track = sender.track()
             if (track is VideoTrack) {
+                foundVideo = true
                 val params = sender.parameters
                 params.degradationPreference = degradationPreference
                 for (encoding in params.encodings) {
@@ -454,9 +459,10 @@ class WebRtcEngine(
                     encoding.maxBitrateBps = bounds.maxBps
                     encoding.maxFramerate = maxFramerate
                 }
-                sender.parameters = params
+                if (!sender.setParameters(params)) applied = false
             }
         }
+        return foundVideo && applied
     }
 
     private fun selectCameraResolution(preferFhd: Boolean): Triple<Int, Int, Int> {
