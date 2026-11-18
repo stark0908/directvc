@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import android.os.PowerManager
 import com.directvc.call.MediaWatchdog
 import com.directvc.call.MediaWatchdogListener
 import com.directvc.media.QualityRung
@@ -12,13 +13,15 @@ import org.webrtc.RTCStatsReport
 
 class CallDiagnosticsCollectorTest {
     private var bandwidthPaused = false
+    private var audioLost = 0
     private lateinit var watchdog: MediaWatchdog
 
     @Before
     fun setUp() {
-        CallDiagnosticsCollector.reset()
+        CallDiagnosticsCollector.resetCounters()
+        CallDiagnosticsCollector.clearSnapshot()
         watchdog = MediaWatchdog(object : MediaWatchdogListener {
-            override fun onAudioLostTriggerReconnect() {}
+            override fun onAudioLostTriggerReconnect() { audioLost++ }
             override fun onRequestKeyframe() {}
             override fun onDecoderStallReinit() {}
             override fun onBandwidthLowPauseVideo() { bandwidthPaused = true }
@@ -30,9 +33,8 @@ class CallDiagnosticsCollectorTest {
         RTCStats(0, type, id, members.toMap())
 
     private fun sample(now: Long, vararg stats: RTCStats): CallDiagnosticsCollector.Snapshot =
-        CallDiagnosticsCollector.processStatsReport(
-            RTCStatsReport(0, stats.associateBy { it.id }), null, watchdog, 1, now
-        )
+        CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }), null, now)
+            .also { CallDiagnosticsCollector.applySample(it, watchdog, 1) }
 
     @Test
     fun missingStatsDoNotInventResolutionTransportOrCiphers() {
@@ -126,5 +128,55 @@ class CallDiagnosticsCollectorTest {
         val text = CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot)
         assertTrue(text.contains("Outgoing: 1280x720"))
         assertTrue(text.contains("Camera target: HD · 360p30 · net · climb 6 s"))
+    }
+
+    @Test fun resettingTheQpBaselineInvalidatesOnlyTheNextDelta() {
+        fun outbound(frames: Long, qpSum: Long) =
+            stat("outbound-rtp", "a", "kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum)
+        sample(1_000, outbound(30, 900))
+        assertEquals(30.0, sample(2_000, outbound(60, 1_800)).avgQp, 0.0)
+        CallDiagnosticsCollector.resetQpBaseline()
+        assertEquals(-1.0, sample(3_000, outbound(90, 3_000)).avgQp, 0.0)
+        assertEquals(32.0, sample(4_000, outbound(120, 3_960)).avgQp, 0.0)
+    }
+
+    private fun callStats() = arrayOf(
+        stat("inbound-rtp", "video", "kind" to "video", "packetsReceived" to 300L, "framesDecoded" to 30L,
+            "frameWidth" to 1280, "frameHeight" to 720, "bytesReceived" to 500000L),
+        stat("inbound-rtp", "audio", "kind" to "audio", "packetsReceived" to 50L, "bytesReceived" to 4000L),
+        stat("transport", "transport", "selectedCandidatePairId" to "pair", "dtlsState" to "connected"),
+        stat("candidate-pair", "pair", "availableOutgoingBitrate" to 2_000_000.0, "currentRoundTripTime" to 0.05))
+
+    @Test
+    fun splitParseMatchesTheCombinedPath() {
+        val stats = callStats()
+        val combined = sample(1000, *stats)
+        CallDiagnosticsCollector.resetCounters()
+        val published = CallDiagnosticsCollector.latestSnapshot
+        val split = CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }), null, 1000)
+        assertSame(published, CallDiagnosticsCollector.latestSnapshot)
+        assertEquals(combined.copy(timestampMs = 0), split.copy(timestampMs = 0))
+        assertEquals(50L, split.receivedAudioPackets)
+        CallDiagnosticsCollector.applySample(split, watchdog, 1)
+        assertEquals(split, CallDiagnosticsCollector.latestSnapshot)
+    }
+
+    @Test
+    fun onlyApplySampleFeedsTheWatchdog() {
+        val snapshot = CallDiagnosticsCollector.parse(RTCStatsReport(0, callStats().associateBy { it.id }), null, 1000)
+        repeat(10) { CallDiagnosticsCollector.parse(RTCStatsReport(0, callStats().associateBy { it.id }), null, 2000L + it) }
+        assertEquals("Reading a report must not drive the watchdog", 0, audioLost)
+        CallDiagnosticsCollector.applySample(snapshot, watchdog, 1) // first audio seen
+        repeat(3) { CallDiagnosticsCollector.applySample(snapshot, watchdog, 2 + it) } // 3 s without new audio
+        assertEquals("Audio loss must still trigger a reconnect", 1, audioLost)
+    }
+
+    @Test
+    fun thermalStatusComesFromTheMonitor() {
+        assertEquals("NORMAL", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()), null, 1000).thermalStatus)
+        assertEquals("SEVERE (3)", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()),
+            PowerManager.THERMAL_STATUS_SEVERE, 2000).thermalStatus)
+        assertEquals("NORMAL (0)", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()),
+            PowerManager.THERMAL_STATUS_NONE, 3000).thermalStatus)
     }
 }

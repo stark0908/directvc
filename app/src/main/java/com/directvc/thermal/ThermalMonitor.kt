@@ -26,13 +26,20 @@ class ThermalMonitor(context: Context, private val listener: ThermalListener, pr
     private val powerManager = context.getSystemService(PowerManager::class.java)
     private var platformListener: PowerManager.OnThermalStatusChangedListener? = null
 
+    /** Latest thermal status seen, for the diagnostics screen; null while stopped. */
+    @Volatile var lastStatus: Int? = null
+        private set
+
     fun start() {
         val manager = powerManager ?: return
         if (platformListener != null) return
         val limit = ThermalLimit()
         lateinit var observer: PowerManager.OnThermalStatusChangedListener
         observer = PowerManager.OnThermalStatusChangedListener { status ->
-            if (platformListener === observer) limit.update(status)?.let(listener::onThermalLimitChanged)
+            if (platformListener === observer) {
+                lastStatus = status
+                limit.update(status)?.let(listener::onThermalLimitChanged)
+            }
         }
         platformListener = observer
         try {
@@ -50,6 +57,7 @@ class ThermalMonitor(context: Context, private val listener: ThermalListener, pr
     }
 
     fun stop() {
+        lastStatus = null
         val observer = platformListener ?: return
         platformListener = null
         try {

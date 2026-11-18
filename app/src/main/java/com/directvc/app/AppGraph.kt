@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -79,7 +80,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             if (previous.attemptId != model.attemptId || previous.cameraEnabled != model.cameraEnabled || previous.sharing != model.sharing) {
                 cameraStatsGeneration++
                 callVideoQuality?.pause()
-                CallDiagnosticsCollector.resetQpBaseline()
+                if (statsSummaryRunnable != null) statsHandler.post { CallDiagnosticsCollector.resetQpBaseline() }
             }
             mediaChanges.set(model)
             (currentUiState as? UiState.InCall)?.let { setUiState(model.applyTo(it)) }
@@ -118,14 +119,18 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     val eglBase: EglBase by lazy { EglBase.create() }
     var sessionRouter: SessionRouter? = null
     private var recoveryCoordinator: RecoveryCoordinator? = null
-    private var engineCallbackToken: CallCallbackScope.Engine? = null
+    @Volatile private var engineCallbackToken: CallCallbackScope.Engine? = null
     private var resourceAttemptId: String? = null
     private var pendingCallCleanup: CallCleanup? = null
     private val invitationProtocol = InvitationProtocol(storage::getPinnedPeerKey, storage::getCallAttemptId)
     private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
     private var callVideoQuality: CallVideoQuality? = null
-    private var cameraStatsGeneration = 0L
+    @Volatile private var cameraStatsGeneration = 0L
     private var statsSummaryRunnable: Runnable? = null
+    /** Reads stats reports off the UI thread. One thread for the app, so readings never overlap. */
+    private val statsHandler: Handler by lazy { Handler(HandlerThread("directvc-stats").apply { start() }.looper) }
+    /** Changes on every stats start/stop, so readings from an earlier run are dropped. */
+    @Volatile private var statsGeneration = 0
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
     private var isPeerOnline = false
@@ -595,7 +600,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         engine?.close()
         dataChannelController.close()
         callVideoQuality?.pause()
-        CallDiagnosticsCollector.reset()
+        CallDiagnosticsCollector.clearSnapshot()
+        if (statsSummaryRunnable != null) statsHandler.post { CallDiagnosticsCollector.resetCounters() }
     }
 
     // CallStateListener implementation
@@ -1339,6 +1345,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             val connection = signalingClient
             callCallbacks.invalidate()
             engineCallbackToken = null
+            stopStatsLogging()
+            CallDiagnosticsCollector.clearSnapshot()
             resourceAttemptId = null
             callVideoQuality = null
             sessionRouter = null
@@ -1371,18 +1379,29 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     fun startStatsLogging() {
         stopStatsLogging()
-        var secondsCount = 0
-        var completedSample = 0
-        var lastHandoverPath: IceDiagnostics.HandoverPath? = null
+        val generation = statsGeneration
         mediaWatchdog.reset()
         networkHealthEvaluator.reset()
-        CallDiagnosticsCollector.reset()
+        CallDiagnosticsCollector.clearSnapshot()
+        statsHandler.post { CallDiagnosticsCollector.resetCounters() }
+
         val runnable = object : Runnable {
+            @Volatile private var requestedSample = 0
+            private var completedSample = 0 // UI thread
+            private var lastHandoverPath: IceDiagnostics.HandoverPath? = null
+            private var lastParsedSample = 0 // Stats thread
+            private var lastParsedEngine: CallCallbackScope.Engine? = null
+
             override fun run() {
                 if (statsSummaryRunnable !== this || callStateMachine.currentState != CallState.CONNECTED) return
-                val sample = ++secondsCount
+                val sample = ++requestedSample
+                val previousAccepted = completedSample
                 val sampleTime = android.os.SystemClock.elapsedRealtime()
                 val cameraGeneration = cameraStatsGeneration
+                val media = mediaController.state
+                val cameraAtRequest = media.cameraEnabled && !media.sharing
+                val thermal = thermalMonitor.lastStatus
+
                 if (BuildConfig.DEBUG) {
                     callVideoQuality?.let { quality ->
                         val controls = CameraQualityTestControls.read(filesDir)
@@ -1392,38 +1411,54 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                         }
                     }
                 }
+
                 val token = engineCallbackToken
-                if (token != null) webRtcEngine?.pollStatsReport { report -> callCallbacks.post(token) {
-                    if (statsSummaryRunnable !== this || sample != secondsCount || sample <= completedSample) return@post
-                    if (sample - completedSample > 1) {
-                        callVideoQuality?.pause()
-                        CallDiagnosticsCollector.resetQpBaseline()
+                if (token != null) webRtcEngine?.pollStatsReport { report ->
+                    statsHandler.post worker@{
+                        if (generation != statsGeneration || token !== engineCallbackToken ||
+                            sample != requestedSample || sample <= lastParsedSample) return@worker
+
+                        // A report can finish parsing just as its request expires. Its counters
+                        // cannot become the baseline for the next sample unless the UI accepted it.
+                        if (lastParsedEngine !== token || lastParsedSample != previousAccepted) {
+                            CallDiagnosticsCollector.resetCounters()
+                        }
+                        val cameraCurrent = cameraAtRequest && cameraGeneration == cameraStatsGeneration
+                        if (sample - previousAccepted > 1 || !cameraCurrent) CallDiagnosticsCollector.resetQpBaseline()
+                        val snapshot = CallDiagnosticsCollector.parse(report, thermal, sampleTime)
+                        if (!cameraCurrent) CallDiagnosticsCollector.resetQpBaseline()
+                        lastParsedEngine = token
+                        lastParsedSample = sample
+                        val path = if (BuildConfig.DEBUG) IceDiagnostics.handoverPath(report) else null
+
+                        callCallbacks.post(token) ui@{
+                            if (statsSummaryRunnable !== this || sample != requestedSample || sample <= completedSample) return@ui
+                            if (sample - completedSample > 1) callVideoQuality?.pause()
+                            completedSample = sample
+                            CallDiagnosticsCollector.applySample(snapshot, mediaWatchdog, sample)
+                            if (statsSummaryRunnable !== this || token !== engineCallbackToken) return@ui
+                            advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
+                            val cameraActive = cameraCurrent && cameraGeneration == cameraStatsGeneration
+                            callVideoQuality?.sample(snapshot.availableOutgoingKbps, snapshot.avgQp.takeIf { it >= 0.0 }, cameraActive, sampleTime)
+                            applyCameraQuality()
+                            if (path != null) {
+                                com.directvc.log.DeviceLog.logCallQuality(CallDiagnosticsCollector.latestSnapshot)
+                                if (path != lastHandoverPath) com.directvc.log.DeviceLog.logHandoverPath(path)
+                                lastHandoverPath = path
+                            }
+                        }
                     }
-                    completedSample = sample
-                    val snapshot = CallDiagnosticsCollector.processStatsReport(report, applicationContext, mediaWatchdog, sample, sampleTime)
-                    if (statsSummaryRunnable !== this) return@post
-                    advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
-                    val cameraActive = cameraGeneration == cameraStatsGeneration && mediaController.state.cameraEnabled &&
-                        !mediaController.state.sharing
-                    if (!cameraActive) CallDiagnosticsCollector.resetQpBaseline()
-                    callVideoQuality?.sample(snapshot.availableOutgoingKbps, snapshot.avgQp.takeIf { it >= 0.0 }, cameraActive, sampleTime)
-                    applyCameraQuality()
-                    if (BuildConfig.DEBUG) {
-                        com.directvc.log.DeviceLog.logCallQuality(CallDiagnosticsCollector.latestSnapshot)
-                        val path = IceDiagnostics.handoverPath(report)
-                        if (path != lastHandoverPath) com.directvc.log.DeviceLog.logHandoverPath(path)
-                        lastHandoverPath = path
-                    }
-                } }
+                }
                 networkMonitor.checkCurrentWifiSignal()
                 if (statsSummaryRunnable === this) mainHandler.postDelayed(this, 1_000L)
             }
         }
         statsSummaryRunnable = runnable
-        mainHandler.postDelayed(runnable, 1000L)
+        mainHandler.postDelayed(runnable, 1_000L)
     }
 
     fun stopStatsLogging() {
+        statsGeneration++
         statsSummaryRunnable?.let { mainHandler.removeCallbacks(it) }
         statsSummaryRunnable = null
         callVideoQuality?.pause()

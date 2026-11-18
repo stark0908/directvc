@@ -74,7 +74,11 @@ class MainActivityMediaTest {
         graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
         val attempt = graph.callCallbacks.begin("call")
         val token = graph.callCallbacks.newEngine(attempt)
-        graph.javaClass.getDeclaredField("engineCallbackToken").apply { isAccessible = true }.set(graph, token)
+        val engineToken = graph.javaClass.getDeclaredField("engineCallbackToken").apply { isAccessible = true }
+        engineToken.set(graph, token)
+        val statsHandler = graph.javaClass.getDeclaredMethod("getStatsHandler").apply { isAccessible = true }.invoke(graph) as Handler
+        val worker = shadowOf(statsHandler.looper)
+        worker.pause()
         val pending = ArrayDeque<(RTCStatsReport) -> Unit>()
         val rungs = mutableListOf<QualityRung>()
         val engine = object : IWebRtcEngine by TestWebRtcEngine() {
@@ -91,9 +95,10 @@ class MainActivityMediaTest {
         graph.callStateMachine.transitionTo(CallState.CONNECTED)
         graph.startStatsLogging()
         val looper = shadowOf(Looper.getMainLooper())
-        val report = RTCStatsReport(0, mapOf(
+        fun report(frames: Long, qpSum: Long = frames * 30) = RTCStatsReport(0, mapOf(
             "transport" to RTCStats(0, "transport", "transport", mapOf("selectedCandidatePairId" to "pair")),
-            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 500_000))
+            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 500_000)),
+            "video" to RTCStats(0, "outbound-rtp", "video", mapOf("kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum))
         ))
 
         fun nextCallback(): (RTCStatsReport) -> Unit {
@@ -101,26 +106,41 @@ class MainActivityMediaTest {
             return pending.removeFirst()
         }
 
+        fun flushStats() {
+            worker.idle()
+            looper.idle()
+        }
+
         try {
             val first = nextCallback()
-            first(report)
-            first(report)
+            first(report(30))
+            first(report(30, 3_000))
+            flushStats()
             assertEquals(listOf(QualityRung.P720_30), rungs)
             val missed = nextCallback()
             val next = nextCallback()
-            missed(report)
+            missed(report(60, 2_600))
+            flushStats()
             assertEquals(1, rungs.size)
-            next(report)
-            nextCallback()(report)
+            next(report(90))
+            flushStats()
+            assertEquals(-1.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
+            nextCallback()(report(120))
+            flushStats()
+            assertEquals(30.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
             assertEquals(QualityRung.P720_30, rungs.last())
-            nextCallback()(report)
+            nextCallback()(report(150))
+            flushStats()
             assertEquals(QualityRung.P270_30, rungs.last())
 
             val afterReplacement = nextCallback()
-            graph.callCallbacks.newEngine(attempt)
+            engineToken.set(graph, graph.callCallbacks.newEngine(attempt))
             val count = rungs.size
-            afterReplacement(report)
+            val published = CallDiagnosticsCollector.latestSnapshot
+            afterReplacement(report(180))
+            flushStats()
             assertEquals(count, rungs.size)
+            assertSame(published, CallDiagnosticsCollector.latestSnapshot)
         } finally {
             graph.stopStatsLogging()
         }
