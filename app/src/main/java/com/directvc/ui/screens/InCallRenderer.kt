@@ -9,6 +9,7 @@ import com.directvc.app.UiLocalState
 internal class InCallRenderer(private val views: ScreenViews, private val dispatch: (UiAction) -> Unit, private val local: UiLocalState, private val chrome: CallChromeRenderer) {
     fun render(model: ScreenModel) {
         val state = model.state as UiState.InCall
+        if (state.isCameraOff) local.isLocalVideoExpanded = false
         val attemptId = model.callAttemptId
         views.btnEndCall.setOnClickListener { attemptId?.let { dispatch(UiAction.CancelCall(it)) } }
         views.waitingLayout.visibility = View.GONE

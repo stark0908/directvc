@@ -244,7 +244,7 @@ class MainActivityMediaTest {
         chrome.detach()
     }
 
-    @Test fun cameraOffAfterExpandingLocalVideoRestoresPeerToVisibleSurface() {
+    @Test fun cameraToggleAndCameraLossRestorePeerToVisibleSurface() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
@@ -277,17 +277,23 @@ class MainActivityMediaTest {
         invoke("bindViews")
         val render = MainActivity::class.java.getDeclaredMethod("setUiState", UiState::class.java).apply { isAccessible = true }
         val detach = graph.screen.observe { render.invoke(activity, it) }
-        views.localPreview.performClick()
-        assertTrue(local.isLocalVideoExpanded)
-        assertSame(views.remoteVideoView, localSink)
-        assertSame(views.localVideoView, peerSink)
+        fun assertPeerRestoredAfter(turnCameraOff: () -> Unit) {
+            views.localPreview.performClick()
+            assertTrue(local.isLocalVideoExpanded)
+            assertSame(views.remoteVideoView, localSink)
+            assertSame(views.localVideoView, peerSink)
+            turnCameraOff()
+            assertTrue(graph.mediaController.state.cameraOff)
+            assertFalse("Camera off must restore remote focus", local.isLocalVideoExpanded)
+            assertSame(views.remoteVideoView, peerSink)
+            assertSame(views.localVideoView, localSink)
+            assertEquals(View.VISIBLE, views.remoteVideoView.visibility)
+            assertEquals(View.GONE, views.localPreview.visibility)
+        }
+        assertPeerRestoredAfter { views.btnCameraToggle.performClick() }
         views.btnCameraToggle.performClick()
-        assertTrue(graph.mediaController.state.cameraOff)
-        assertFalse("Camera off must restore remote focus", local.isLocalVideoExpanded)
-        assertSame(views.remoteVideoView, peerSink)
-        assertSame(views.localVideoView, localSink)
-        assertEquals(View.VISIBLE, views.remoteVideoView.visibility)
-        assertEquals(View.GONE, views.localPreview.visibility)
+        assertFalse(graph.mediaController.state.cameraOff)
+        assertPeerRestoredAfter(graph::onCameraLost)
         detach()
         chrome.detach()
     }
