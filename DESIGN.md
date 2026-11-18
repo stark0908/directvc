@@ -140,7 +140,7 @@ sequenceDiagram
   * **Zero WebRTC Glare:** Because offer initiation is strictly asymmetric, offer collisions cannot occur at the WebRTC signaling layer, completely bypassing the need for native `ROLLBACK`.
 * **Fixed-Epoch Retransmission:** Retransmissions send the **identical SDP and generation number**. The generation number increments only when an epoch terminates (on valid answer), eliminating generation-chasing loops. Offers are mapped by generation so late answers reconcile without throwing exceptions.
 * **Recovery Window:** The phones keep trying for 60 seconds, then the attempt ends with the Recovery Failed outcome ("Call disconnected" with Rejoin). The phone closes the peer connection and resets session state; a new call needs Rejoin or Start Call.
-* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog, network advisory, and quality ladder receive no new samples during Reconnecting. The ladder pauses and restarts its cautious climb afterwards.
+* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog, network advisory, and quality ladder receive no new samples during Reconnecting. The ladder clears its estimate windows and starts them again when fresh samples arrive.
 
 ### 2.3 Media Resilience
 * **Quality Ladder:** WebRTC's congestion control sets the bitrate; the app picks the camera resolution and frame rate from WebRTC's estimate (`availableOutgoingBitrate`) using the ladder in section 4.3. The sender uses `MAINTAIN_RESOLUTION`, so WebRTC does not change the resolution itself.
@@ -328,21 +328,27 @@ During congestion the minimum video bitrate is always `CONGESTION_MIN_BITRATE_BP
 
 **Camera Ladder** (`QualityLadder.kt`). The camera starts at the mode's top rung and holds it through short dips. WebRTC adjusts bitrate within the current rung. Upload thresholds are provisional until calibrated on the target phones.
 
-| Rung | 144p15 | 270p30 | 540p30 | 720p30 | 1080p30 |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| **Floor (kbps)** | 0 | 200 | 450 | 450 | 1800 |
-| **Climb threshold (kbps)** | 0 | 300 | 600 | 1000 | 2500 |
+| Mode | Descending path | Top climb (kbps) | 144p exit (kbps) |
+| :--- | :--- | ---: | ---: |
+| FHD | 1080p30 → 540p30 → 270p30 → 144p15 | 3000 | 1000 → 540p30 |
+| HD | 720p30 → 360p30 → 144p15 | 1500 | 600 → 360p30 |
+| SD | 540p30 → 270p30 → 144p15 | 900 | 400 → 270p30 |
+
+| Rung | 1080p30 | 720p30 | 540p30 | 360p30 | 270p30 | 144p15 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Drop below (kbps)** | 1500 | 700 | 400 | 250 | 150 | — |
 
 * **Mode Negotiation ($\min(A, B)$):**
   * The setting is stored locally (`video_quality_mode`) and defaults to SD. The old boolean setting migrates as `hd = true` → FHD and `hd = false` → SD.
   * Preferences are exchanged over the data channel (`quality_pref`). The effective mode is the lower of the two; until the peer's choice arrives, the remote side counts as HD. An unknown wire value is read as HD.
-  * Changing the mode updates the ceiling immediately and is sent to the peer. A higher ceiling allows recovery through the climb rule.
-* **Ladder Rules** (`LadderController`, one sample per second from the stats loop):
-  * **Drop:** Wait for 10 consecutive samples below the current floor, or five consecutive samples below 200 kbps. From 1080p30, drop to 540p30 and start a fresh window. From 720p30 or 540p30, a low-window average of at least 200 kbps selects 270p30, and a lower average selects 144p15. From 270p30, drop to 144p15.
-  * **Climb:** After three consecutive good samples, jump directly to the highest rung supported throughout the window, within the mode and thermal ceilings.
-  * **Anti-bounce:** A drop within 60 active seconds of a climb doubles the climb wait (3 → 6 → 12 s). After 60 active seconds without a drop, the wait returns to three seconds.
+  * A mode change that raises the ceiling selects the new ceiling immediately. For example, when both peers confirm FHD, the caller moves directly from the HD fallback to 1080p30. Removing the thermal limit uses the normal climb rule.
+* **Ladder Rules** (`LadderController` uses timestamped estimates from the one-second stats loop)
+  * **Drop.** Move down one step on the mode's path when the average over the last ten seconds falls below the current step's drop level. If the last five seconds average below 120 kbps, drop directly to 144p15.
+  * **Climb.** Jump to the mode's top when the average over the last five seconds reaches its climb level and heat permits it.
+  * **Exit from 144p.** The average over the last ten seconds can also qualify for the mode's second rung. This is the only intermediate recovery step.
+  * **Anti-bounce.** A drop within 60 active seconds of a climb doubles the top climb window from 5 to 10 to 20 seconds. The 144p exit uses its ten-second average and waits at least the current backoff from the start of the window. After 60 active seconds without a drop, the wait returns to five seconds.
   * **QP:** Encoder QP is collected for diagnostics only.
-  * **Pause:** Disconnecting, deactivating the camera, or a stats gap of at least two seconds clears the drop and climb windows.
+  * **Window reset.** A rung switch starts a fresh window. Disconnecting, deactivating the camera, or a stats gap of at least two seconds also clears the history.
 * **Applying a Rung** (`VideoOutputController`, the only owner of output format and sender settings):
   * The camera keeps capturing at 720p (1080p in FHD), chosen from the encoder's capabilities (`CodecUtils.selectCameraResolution`). The rung is applied with `VideoSource.adaptOutputFormat`, so most changes need no camera restart. The camera restarts only when the mode crosses to or from FHD.
   * The 144p15 rung uses `CameraFloorProcessor`, which crops and scales to exactly 256 × 144 in landscape or 144 × 256 in portrait.
@@ -350,8 +356,8 @@ During congestion the minimum video bitrate is always `CONGESTION_MIN_BITRATE_BP
   * The encoder wrapper forces a keyframe on the first frame of each new size.
   * No SDP renegotiation is needed for any change.
 * **Network Advisory:** Network health drives only the advisory dot (section 10.8). It never changes the mode or rung.
-* **Debug Test Controls:** Debug builds read `quality_test.conf` from the app's files directory every second (`cap_kbps=`, `rung=<height>p<fps>`, `thermal=on|off`) to cap the estimate, force a rung, or simulate heat. Release builds ignore it.
-* **Recovery Calibration:** Prior S24 testing observed that WebRTC's upload estimate could plateau at roughly 1.5× the send bitrate. Verify that all recovery thresholds are reachable on cellular with the revised ladder.
+* **Debug Test Controls.** Debug builds read `quality_test.conf` from the app's files directory every second (`cap_kbps=`, `rung=<height>p<fps>`, `thermal=on|off`). A forced rung is fitted to the current mode's path and thermal ceiling. Release builds ignore these controls.
+* **Recovery Calibration.** Prior S24 tests observed that WebRTC's upload estimate could plateau at roughly 1.5× the send bitrate. After a drop, the lower send rate may keep the estimate below the top's climb threshold even when the link can sustain more. Check recovery on cellular.
 * **Encoder Scaling Settings:** The encoder wrapper reports `ScalingSettings(QP 24, 36)`; with `MAINTAIN_RESOLUTION` WebRTC does not use them to change resolution.
 * **Screen Share Dimensions:**
   * OnePlus 12R (19.8:9): Rendered at **1920 × 874**
@@ -402,7 +408,7 @@ These are unmeasured estimates and must be confirmed on both phones.
 1. **Thermal Limit Through the Ladder:**
    * `ThermalMonitor` registers an `OnThermalStatusChangedListener` during a call (no polling, no headroom query).
    * The limit starts at `THERMAL_STATUS_SEVERE` and ends when the status falls below `SEVERE` (`ThermalLimit`).
-   * While limited, the ladder's ceiling is one rung below the mode's top (SD → 270p30, HD → 540p30, FHD → 720p30), still at 30 FPS. It is applied like any rung change, without a camera restart.
+   * While limited, the ceiling is the second rung on the mode's path (SD → 270p30, HD → 360p30, FHD → 540p30), still at 30 FPS. Cooling restores the normal ceiling and the ladder climbs using fresh bandwidth estimates.
    * The latest status is also shown in diagnostics.
 2. **Display Refresh Rate Clamping:**
    * Modern LTPO displays on the 12R and S24 default to 120 Hz.
@@ -623,14 +629,16 @@ Before production sign-off, verify these empirical metrics on both devices acros
 | **Zero Idle Drain** | 0.00% background | Verify zero background services, broadcast receivers, or wake locks when closed |
 | **Reconnection on Network Switch** | < 3.0 seconds | Wi-Fi toggle during active call with laptop awake |
 | **Short Signal Loss** | Recovers automatically | 10-second airplane mode test during a call |
-| **Weak Network** | Camera holds through brief dips, drops on sustained low bandwidth, and recovers directly to the supported rung | Apply and lift bandwidth limits during a debug call. Count rung changes in `CALL_QUALITY` over at least 20 minutes on Wi-Fi and cellular. |
+| **Weak Network** | Camera holds through brief dips, drops on sustained low bandwidth, and recovers when the estimate meets the climb criteria | During a debug call of at least 20 minutes on Wi-Fi and cellular, use `CALL_QUALITY` to record switches per hour and time at each rung. Apply and lift bandwidth limits and record whether the call returns to its top rung. |
 | **Backgrounding** | Call survives 5 minutes | App minimized and screen locked during a call |
 | **Crash Rejoin** | Rejoins without pairing | App force-stopped and reopened during a call |
 | **End Call** | Never reconnects automatically | End Call with both apps left open on the other phone |
 | **Low Rung** | Audio continues without a false Reconnecting indication | Limit bandwidth until the camera settles at 144p15. |
-| **Resolution Changes** | Stable rounded preview and no black flash at the receiver | Force 144p15, 270p30, and 540p30 via `rung=` in `quality_test.conf`. Check the preview, pause overlay, drag and swap, front-camera mirroring, and receiver playback. |
+| **Resolution Changes** | Stable rounded preview and no black flash at the receiver | In SD, force 144p15, 270p30, and 540p30 via `rung=` in `quality_test.conf`. Check the preview, pause overlay, drag and swap, front-camera mirroring, and receiver playback. |
 | **Screen Share and PiP** | Share starts on the first attempt and the floating window shows the peer | On five fresh app launches, start sharing and press Home immediately. Stop sharing from the app and from Android's projection controls. Check screenshots and recordings during a call. |
-| **Heat Limit** | Ceiling drops one rung | `thermal=on` in the debug `quality_test.conf`, or a real `SEVERE` status |
+| **PiP Refused** | Back moves the activity to the background and the call continues | Disable PiP for the app in Android settings and press Back during a call, including while sharing. |
+| **Camera Loss** | The peer's video returns to full screen | Expand the self-view and interrupt the camera. Check that the preview hides and the peer moves to the full-screen view. |
+| **Heat Limit** | Ceiling drops to the mode's second rung | `thermal=on` in the debug `quality_test.conf`, or a real `SEVERE` status |
 
 ---
 
@@ -710,7 +718,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 ### 10.6 7-Level Back-Gesture Hierarchy
 * Priority 1: Close Developer Diagnostics Overlay.
 * Priority 2: Dismiss Settings Bottom Sheet.
-* Priority 3: Active Call $\rightarrow$ Enter Picture-in-Picture (PiP), including while screen sharing starts or is active. Pressing Home during a call also enters PiP.
+* Priority 3: Active Call $\rightarrow$ Try Picture-in-Picture (PiP), including while screen sharing starts or is active. If Android refuses PiP, Back moves the call to the background. Home also requests PiP during a call.
 * Priority 4: Outgoing Call Ringing $\rightarrow$ Cancel Call.
 * Priority 5: Incoming Call Ringing $\rightarrow$ Decline Call.
 * Priority 6: Pairing Steps in Progress $\rightarrow$ Return to Step 1.
@@ -720,7 +728,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 Full UI rules live in `docs/ui/ui.md`; the implemented behaviour is:
 * **Full Screen:** Edge-to-edge (`setDecorFitsSystemWindows(false)`, cutout mode short edges). During a call the status bar is hidden (swipe to reveal it briefly) and the remote video bleeds under the system bars.
 * **Self Preview:** A `TextureView` renders the 100 × 178 dp preview using WebRTC's `EglRenderer`. The view's outline clips it to a 16 dp radius regardless of video resolution. It can be dragged and snaps to the nearer long edge or to a corner when close to the top or bottom.
-* **Rendering and Focus:** The full-screen `SurfaceView` has hardware scaling disabled so camera rung changes keep the same surface size. The `TextureView` uses aspect-fill. Swapping the views redirects the tracks and mirrors whichever renderer shows the local front camera. The back camera, screen share, and transmitted video keep their original orientation.
+* **Rendering and Focus:** The full-screen `SurfaceView` has hardware scaling disabled so camera rung changes keep the same surface size. The `TextureView` uses aspect-fill. Swapping the views redirects the tracks and mirrors whichever renderer shows the local front camera. The back camera, screen share, and transmitted video keep their original orientation. Turning the camera off or losing it returns the peer's video to full screen.
 * **Picture-in-Picture:** The full-screen renderer shows the peer. The preview and controls are hidden. Opening the app restores the call UI with any active screen share still running.
 * **Controls Dock:** Button size scales with screen width (`(shortSide − 80 dp) / 5`, at least the touch target), icons scale with it, and the dock fades with an alpha animator.
 * **Top Chrome:** Timer pill sized to its content and scaled by screen width; when controls are hidden and the peer is muted, only a bare mute icon remains.

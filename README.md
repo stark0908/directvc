@@ -12,12 +12,12 @@ The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requir
 - One user taps **Start Call**; the other accepts or declines in the app. Opening the app alone does not start a call.
 - During calls the authenticated signaling socket stays connected for encrypted hangup and recovery messages. Hangup is sent over both signaling and the data channel; audio and video remain direct P2P.
 - Video quality has three modes in settings: **SD** (up to 540p, default), **HD** (up to 720p), and **FHD** (up to 1080p). The lower choice of the two phones applies.
-- The camera holds its resolution through short dips. It steps down after 10 seconds below its upload floor or five seconds below 200 kbps. Recovery jumps directly to the highest supported resolution after three good seconds, with a longer wait if the connection repeatedly drops after a climb. The floor is 144p at 15 fps.
-- At severe thermal status, the ceilings are 270p in SD, 540p in HD, and 720p in FHD.
-- The front-camera preview is mirrored locally, including when expanded. The floating preview keeps its rounded corners at each resolution.
+- The camera steps down along the mode's ladder when the last ten seconds average below the current rung's threshold. An average below 120 kbps for five seconds drops directly to 144p at 15 fps. Recovery goes straight to the mode's top after a five-second window, with longer waits after quick repeat drops. A separate ten-second window can bring a call off 144p on a medium connection.
+- At severe thermal status, the ceilings are 270p in SD, 360p in HD, and 540p in FHD.
+- The front-camera preview is mirrored locally, including when expanded. The floating preview keeps its rounded corners at each resolution. Turning the camera off or losing it returns the peer's video to full screen.
 - The call notification shows a running call timer.
 - Hardware HEVC is preferred, with hardware H.264 fallback. The engine supports audio-only operation when suitable video hardware is unavailable.
-- Screen sharing uses Android's capture consent flow and adapts resolution to the display and codec capabilities. Home or Back opens Picture-in-Picture with the peer's video while sharing continues.
+- Screen sharing uses Android's capture consent flow and adapts resolution to the display and codec capabilities. Home or Back can open Picture-in-Picture with the peer's video while sharing continues. If Android refuses PiP, Back moves the call to the background.
 - Android can capture the call in screenshots and screen recordings and show it in the recent-apps preview.
 
 There are no push notifications or background incoming-call delivery. A foreground service supports an active call. Networks that cannot establish a direct path will fail to connect because there is no relay fallback.
@@ -187,7 +187,7 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The call feedback changes passed 324 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
+The call feedback changes passed 327 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
 
 Device acceptance procedures:
 
