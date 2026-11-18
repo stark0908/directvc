@@ -10,6 +10,7 @@ import android.os.SystemClock
 import com.directvc.BuildConfig
 import com.directvc.media.AudioConfig
 import com.directvc.media.BitrateBounds
+import com.directvc.media.CameraFloorProcessor
 import com.directvc.media.CodecErrorHandler
 import com.directvc.media.CodecUtils
 import com.directvc.media.CustomHardwareVideoDecoderFactory
@@ -135,8 +136,11 @@ class WebRtcEngine(
     private var screenTextureHelper: SurfaceTextureHelper? = null
     private var audioDeviceModule: JavaAudioDeviceModule? = null
     private val videoOutput = VideoOutputController(object : VideoOutputSink {
-        override fun adaptOutput(width: Int, height: Int, fps: Int) {
-            videoSource?.adaptOutputFormat(width, height, fps)
+        override fun adaptOutput(width: Int, height: Int, fps: Int, cameraFloor: Boolean) {
+            val source = videoSource ?: return
+            if (cameraFloor) source.setVideoProcessor(CameraFloorProcessor(width, height))
+            source.adaptOutputFormat(width, height, fps)
+            if (!cameraFloor) source.setVideoProcessor(null)
         }
 
         override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean) {

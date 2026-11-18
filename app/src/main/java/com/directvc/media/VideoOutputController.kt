@@ -1,14 +1,14 @@
 package com.directvc.media
 
 internal interface VideoOutputSink {
-    fun adaptOutput(width: Int, height: Int, fps: Int)
+    fun adaptOutput(width: Int, height: Int, fps: Int, cameraFloor: Boolean)
     fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean)
     fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int>
 }
 
 /** Owns the format and sender profile of the source shared by the camera and screen capturers. */
 internal class VideoOutputController(private val sink: VideoOutputSink) {
-    private data class Format(val width: Int, val height: Int, val fps: Int)
+    private data class Format(val width: Int, val height: Int, val fps: Int, val cameraFloor: Boolean = false)
     private data class SenderProfile(val minBps: Int, val maxBps: Int, val fps: Int, val sharing: Boolean)
 
     var mode = VideoQualityMode.HD
@@ -64,7 +64,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         val format = screen ?: run {
             val rung = cameraRung
             val (width, height) = rung.outputSize(cameraSize.first, cameraSize.second)
-            Format(width, height, rung.fps)
+            Format(width, height, rung.fps, cameraFloor = rung.height == QualityRung.P144_15.height)
         }
         val bounds = if (screen != null) BitrateBounds.screenShare() else cameraBounds
         val profile = SenderProfile(bounds.minBps, bounds.maxBps, format.fps, screen != null)
@@ -73,7 +73,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
             appliedSender = profile
         }
         if (format != appliedFormat) {
-            sink.adaptOutput(format.width, format.height, format.fps)
+            sink.adaptOutput(format.width, format.height, format.fps, format.cameraFloor)
             appliedFormat = format
         }
     }

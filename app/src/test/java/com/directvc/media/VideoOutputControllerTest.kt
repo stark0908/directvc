@@ -9,10 +9,14 @@ import org.junit.Test
 class VideoOutputControllerTest {
     private class Sink : VideoOutputSink {
         val formats = mutableListOf<Triple<Int, Int, Int>>()
+        val cameraFloors = mutableListOf<Boolean>()
         val restarts = mutableListOf<Boolean>()
         val senders = mutableListOf<Triple<BitrateBounds, Int, Boolean>>()
 
-        override fun adaptOutput(width: Int, height: Int, fps: Int) { formats += Triple(width, height, fps) }
+        override fun adaptOutput(width: Int, height: Int, fps: Int, cameraFloor: Boolean) {
+            formats += Triple(width, height, fps)
+            cameraFloors += cameraFloor
+        }
         override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean) {
             senders += Triple(bounds, fps, sharing)
         }
@@ -20,6 +24,18 @@ class VideoOutputControllerTest {
             restarts += preferFhd
             return if (preferFhd) 1920 to 1080 else 1280 to 720
         }
+    }
+
+    @Test fun onlyThe144pCameraRungsRequestAnExactFloor() {
+        val sink = Sink()
+        val output = VideoOutputController(sink)
+        output.start(1_000_000)
+        output.setCameraOutput(HD, P144_30)
+        output.showScreen(256, 144, 30)
+        output.showCamera()
+        output.setCameraOutput(HD, P144_15)
+        output.setCameraOutput(HD, P180_30)
+        assertEquals(listOf(false, true, false, true, true, false), sink.cameraFloors)
     }
 
     @Test fun modeHeatAndLadderSelectTheLowestCeiling() {
