@@ -408,7 +408,7 @@ class MainActivity : AppCompatActivity() {
 
                 // Priority 3: Active Call -> Enter Picture-in-Picture
                 if (currentUiState is UiState.InCall) {
-                    enterCallPictureInPicture()
+                    if (!enterCallPictureInPicture()) moveTaskToBack(true)
                     return
                 }
 
@@ -443,18 +443,18 @@ class MainActivity : AppCompatActivity() {
         if (currentUiState is UiState.InCall) enterCallPictureInPicture()
     }
 
-    private fun enterCallPictureInPicture() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(aspectRatio)
-                    .build()
-                enterPictureInPictureMode(params)
-            } catch (t: Throwable) {
-                com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
-            }
+    private fun enterCallPictureInPicture(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(aspectRatio)
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
+            false
         }
     }
 

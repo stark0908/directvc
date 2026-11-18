@@ -1,11 +1,14 @@
 package com.directvc.ui
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import com.directvc.MainActivity
 import com.directvc.R
 import com.directvc.app.DirectVcApplication
@@ -30,6 +33,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.time.Duration
@@ -53,11 +57,22 @@ class ShadowIdentitySigner {
 @Implements(MainActivity::class, isInAndroidSdk = false)
 class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
     @RealObject private lateinit var activity: MainActivity
+    var pipAllowed = true
+    var movedToBack = false
+
     @Implementation fun onCreate(bundle: Bundle?) {
         MethodHandles.privateLookupIn(MainActivity::class.java, MethodHandles.lookup())
             .findSpecial(AppCompatActivity::class.java, "onCreate",
                 MethodType.methodType(Void.TYPE, Bundle::class.java), MainActivity::class.java)
             .invokeWithArguments(activity, bundle)
+    }
+
+    @Implementation override fun enterPictureInPictureMode(params: PictureInPictureParams): Boolean =
+        pipAllowed && super.enterPictureInPictureMode(params)
+
+    @Implementation override fun moveTaskToBack(nonRoot: Boolean): Boolean {
+        movedToBack = true
+        return super.moveTaskToBack(nonRoot)
     }
 }
 
@@ -65,6 +80,30 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
+    @Test fun backDuringACallMovesTheTaskOnlyWhenPipIsRefused() {
+        for (sharing in listOf(false, true)) {
+            val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+            val shadow = Shadow.extract<ShadowMediaActivity>(activity)
+            MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
+                .set(activity, UiState.InCall(isScreenSharing = sharing))
+            MainActivity::class.java.getDeclaredMethod("setupBackPressAndPip").apply { isAccessible = true }.invoke(activity)
+            (activity.lifecycle as LifecycleRegistry).handleLifecycleEvent(Lifecycle.Event.ON_START)
+
+            shadow.pipAllowed = false
+            MainActivity::class.java.getDeclaredMethod("onUserLeaveHint").apply { isAccessible = true }.invoke(activity)
+            assertFalse(shadow.movedToBack)
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertTrue(shadow.movedToBack)
+            assertFalse(activity.isInPictureInPictureMode)
+
+            shadow.movedToBack = false
+            shadow.pipAllowed = true
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertTrue(activity.isInPictureInPictureMode)
+            assertFalse(shadow.movedToBack)
+        }
+    }
+
     @Test fun liveStatsNeedTenSecondsOfFreshEstimatesAndIgnoreLateOrDuplicateCallbacks() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
