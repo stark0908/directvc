@@ -645,16 +645,7 @@ class WebRtcEngine(
         isScreenSharing = false
         releaseScreenCapture()
         videoOutput.showCamera()
-
-        // Restore camera capture only if video is desired and cipher is verified
-        val videoActive = !isClosed && isCipherVerified && isVideoDesired
-        localVideoTrack?.setEnabled(videoActive)
-        if (videoActive) {
-            startCameraCapture()
-        } else {
-            stopCameraCapture()
-        }
-
+        // MediaController reapplies the current camera policy after stopping capture.
     }
 
     override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
@@ -753,11 +744,12 @@ class WebRtcEngine(
 
     override fun setVideoEnabled(enabled: Boolean) {
         isVideoDesired = enabled
+        if (isScreenSharing) return
         val videoActive = !isClosed && isCipherVerified && enabled
         localVideoTrack?.setEnabled(videoActive)
-        if (videoActive && !isScreenSharing) {
+        if (videoActive) {
             startCameraCapture()
-        } else if (!videoActive) {
+        } else {
             // Section 6.2: Halt camera capture while muted or unverified to draw zero power
             stopCameraCapture()
         }

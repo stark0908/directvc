@@ -17,8 +17,9 @@ data class LocalMediaPolicy(
     val screenEnabled: Boolean get() = !bandwidthPaused && hasAudioFocus && permissionsGranted && engineAvailable && videoAvailable
 
     fun applyTo(engine: IWebRtcEngine?, screenSharing: Boolean = false) {
-        engine?.setAudioEnabled(audioEnabled)
-        engine?.setVideoEnabled(cameraEnabled)
-        if (screenSharing) engine?.setScreenShareTrackEnabled(screenEnabled)
+        if (engine == null) return
+        engine.setAudioEnabled(audioEnabled)
+        if (screenSharing) engine.setScreenShareTrackEnabled(screenEnabled)
+        else engine.setVideoEnabled(cameraEnabled)
     }
 }

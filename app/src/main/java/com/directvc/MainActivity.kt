@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateVideoMirroring(media: MediaModel) {
-        val mirror = media.isFrontCamera && media.sharePhase != SharePhase.STARTING && !media.sharing
+        val mirror = media.isFrontCamera && !media.shareInProgress
         views.localVideoView.setMirror(mirror && !local.isLocalVideoExpanded)
         views.remoteVideoView.setMirror(mirror && local.isLocalVideoExpanded)
     }
@@ -413,12 +413,7 @@ class MainActivity : AppCompatActivity() {
 
                 // Priority 3: Active Call -> Enter Picture-in-Picture
                 if (currentUiState is UiState.InCall) {
-                    val inCall = currentUiState as UiState.InCall
-                    if (!inCall.isScreenSharing) {
-                        enterCallPictureInPicture()
-                    } else {
-                        moveTaskToBack(true)
-                    }
+                    enterCallPictureInPicture()
                     return
                 }
 
@@ -450,12 +445,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (currentUiState is UiState.InCall) {
-            val inCall = currentUiState as UiState.InCall
-            if (!inCall.isScreenSharing) {
-                enterCallPictureInPicture()
-            }
-        }
+        if (currentUiState is UiState.InCall) enterCallPictureInPicture()
     }
 
     private fun enterCallPictureInPicture() {
@@ -476,8 +466,11 @@ class MainActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
+            if (local.diagnosticsOpen) toggleDiagnosticsOverlay(show = false)
+            hideSettingsBottomSheet()
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             mediaAction { activeCallAttemptId?.let { mediaController.foreground(it, pm?.isInteractive != false) } }
+            if (currentUiState is UiState.InCall) sendEffectiveVideoState()
         }
         if (currentUiState is UiState.InCall) {
             setUiState((currentUiState as UiState.InCall).copy(isInPictureInPicture = isInPictureInPictureMode))

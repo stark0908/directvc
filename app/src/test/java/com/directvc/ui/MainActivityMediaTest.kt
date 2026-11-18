@@ -292,6 +292,44 @@ class MainActivityMediaTest {
             messages.last { it.getString("t") == "video_paused" }.getBoolean("on"))
     }
 
+    @Test fun homeWhileProjectionStartsDoesNotSendCameraPausedAndActiveSharingCanEnterPip() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        val graph = app.graph
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        val media = graph.mediaController
+        media.begin("call", true)
+        media.attachEngine("call", object : IWebRtcEngine by TestWebRtcEngine() {
+            override val isCipherVerified = true
+        })
+        media.focus("call", true)
+        val request = requireNotNull(media.requestShare("call"))
+        assertTrue(media.consent(request, true))
+        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
+        graph.dataChannelController.channelWrapper = channel
+
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        val currentState = MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
+        fun lifecycle(name: String) {
+            MainActivity::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(activity)
+        }
+        currentState.set(activity, media.state.applyTo(UiState.InCall()))
+        // Android can pause the Activity before dispatching the PiP mode change.
+        lifecycle("onPause")
+        assertFalse(channel.sentJsons.any { it.getString("t") == "video_paused" && it.getBoolean("on") })
+        assertTrue((currentState.get(activity) as UiState.InCall).isScreenSharing)
+        graph.toggleCamera()
+        assertTrue(media.state.cameraOff)
+        media.serviceResult(request, true) {}
+        assertTrue(channel.sentJsons.last { it.getString("t") == "camera" }.getBoolean("on"))
+        currentState.set(activity, media.state.applyTo(UiState.InCall()))
+        lifecycle("onUserLeaveHint")
+        assertTrue(activity.isInPictureInPictureMode)
+        assertTrue(media.state.sharing)
+        media.projectionStopped(request)
+        assertFalse(channel.sentJsons.last { it.getString("t") == "camera" }.getBoolean("on"))
+    }
+
     @Test fun proximitySensorHeldOnlyWhileEveryVideoIsOff() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)

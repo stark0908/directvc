@@ -189,9 +189,10 @@ class ScreenRendererTest {
             views.ivRemoteMuteIndicator, views.tvMediaRestrictions, views.tvScreenShareIndicator).forEach {
             assertEquals(View.GONE, it.visibility)
         }
-        render(UiState.InCall())
+        render(UiState.InCall(isScreenSharing = true))
         assertEquals(View.VISIBLE, views.controlsLayout.visibility)
         assertEquals(View.VISIBLE, views.tvCallTimer.visibility)
+        assertEquals(View.VISIBLE, views.tvScreenShareIndicator.visibility)
         assertEquals(View.GONE, views.remoteVideoPausedOverlay.visibility)
     }
 

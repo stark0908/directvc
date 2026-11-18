@@ -28,24 +28,25 @@ data class MediaModel(
     val permissionsGranted: Boolean get() = policy.permissionsGranted
     val engineReady: Boolean get() = policy.engineAvailable
     val sharing: Boolean get() = sharePhase == SharePhase.ACTIVE
+    val shareInProgress: Boolean get() = sharePhase == SharePhase.STARTING || sharing
     val audioEnabled: Boolean get() = policy.audioEnabled
     val cameraEnabled: Boolean get() = policy.cameraEnabled
     val screenEnabled: Boolean get() = policy.screenEnabled
 
     val restrictions: List<String> get() = buildList {
         if (!hasFocus && !micMuted) add("Mic paused – audio focus unavailable")
-        if (!hasFocus && (sharing || !cameraOff)) add("Video paused – audio focus unavailable")
-        if (!foreground && !sharing && !cameraOff) add("Camera paused – app in background")
-        if (bandwidthPaused && (sharing || !cameraOff)) add("Video paused – weak network")
+        if (!hasFocus && (shareInProgress || !cameraOff)) add("Video paused – audio focus unavailable")
+        if (!foreground && !shareInProgress && !cameraOff) add("Camera paused – app in background")
+        if (bandwidthPaused && (shareInProgress || !cameraOff)) add("Video paused – weak network")
         if (!permissionsGranted) add("Permission removed")
         if (!engineReady && attemptId != null) add("Media unavailable – connecting")
-        if (!policy.videoAvailable && (sharing || !cameraOff)) add("Video unavailable – encoder failure")
+        if (!policy.videoAvailable && (shareInProgress || !cameraOff)) add("Video unavailable – encoder failure")
         error?.let(::add)
         routeError?.let(::add)
     }
 
     fun applyTo(screen: UiState.InCall): UiState.InCall = peer.applyTo(screen).copy(
-        isMicMuted = micMuted, isCameraOff = cameraOff, isScreenSharing = sharing,
+        isMicMuted = micMuted, isCameraOff = cameraOff, isScreenSharing = shareInProgress,
         audioDevice = route, isBluetoothAvailable = UiState.AudioDevice.BLUETOOTH in availableRoutes,
         mediaRestrictions = restrictions
     )
@@ -146,7 +147,10 @@ class MediaController(
         try {
             startCapture(target)
             if (current(request, SharePhase.STARTING)) update(state.copy(sharePhase = SharePhase.ACTIVE))
-            else target.stopScreenShare()
+            else {
+                target.stopScreenShare()
+                if (engine === target) apply()
+            }
         } catch (e: Exception) {
             com.directvc.log.DeviceLog.logError("MediaShare", e.javaClass.simpleName)
             if (state.share == request) {

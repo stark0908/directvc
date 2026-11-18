@@ -77,11 +77,13 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         val callSubscription = owners.call.observe(::renderCallModel)
         val mediaSubscription = owners.media.changes.observe { model ->
             val previous = mediaChanges.value
-            if (previous.attemptId != model.attemptId || previous.cameraEnabled != model.cameraEnabled || previous.sharing != model.sharing) {
+            if (previous.attemptId != model.attemptId || previous.cameraEnabled != model.cameraEnabled ||
+                previous.shareInProgress != model.shareInProgress) {
                 cameraStatsGeneration++
                 callVideoQuality?.pause()
                 if (statsSummaryRunnable != null) statsHandler.post { CallDiagnosticsCollector.resetQpBaseline() }
             }
+            if (previous.sharing != model.sharing) dataChannelController.sendCameraState(model.sharing || !model.cameraOff)
             mediaChanges.set(model)
             (currentUiState as? UiState.InCall)?.let { setUiState(model.applyTo(it)) }
         }
@@ -1233,7 +1235,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     override fun onDataChannelOpen() {
         dataChannelController.sendQualityPreference(storage.getVideoQualityMode())
         dataChannelController.sendMuteState(isMicMuted)
-        dataChannelController.sendCameraState(!isCameraOff)
+        dataChannelController.sendCameraState(mediaController.state.sharing || !isCameraOff)
     }
 
     // MediaWatchdogListener implementation
@@ -1285,7 +1287,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     fun sendEffectiveVideoState() {
         val media = mediaController.state
-        dataChannelController.sendVideoPausedState(!(if (media.sharing) media.screenEnabled else media.cameraEnabled))
+        val enabled = if (media.shareInProgress) media.screenEnabled else media.cameraEnabled
+        dataChannelController.sendVideoPausedState(!enabled)
     }
 
     fun toggleMic() {
@@ -1295,7 +1298,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     fun toggleCamera() {
         mediaAction { activeCallAttemptId?.let { mediaController.camera(it, !isCameraOff) } }
-        dataChannelController.sendCameraState(!isCameraOff)
+        dataChannelController.sendCameraState(mediaController.state.sharing || !isCameraOff)
         sendEffectiveVideoState()
     }
 
@@ -1314,7 +1317,12 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         if (!mediaController.consent(request, true)) return
         val callback = object : MediaProjection.Callback() {
             override fun onStop() {
-                mainHandler.post { mediaAction(request.attemptId) { mediaController.projectionStopped(request) } }
+                mainHandler.post {
+                    if (mediaController.state.share == request) mediaAction(request.attemptId) {
+                        mediaController.projectionStopped(request)
+                        sendEffectiveVideoState()
+                    }
+                }
             }
         }
         sharingRequests.register(request) { ready ->
@@ -1324,7 +1332,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             }
         }
         try { updateSharingService(request, true) }
-        catch (e: Exception) { mediaController.serviceResult(request, false) {} }
+        catch (e: Exception) {
+            mediaController.serviceResult(request, false) {}
+            sendEffectiveVideoState()
+        }
     }
 
     fun stopScreenSharing() {
@@ -1403,7 +1414,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 val sampleTime = android.os.SystemClock.elapsedRealtime()
                 val cameraGeneration = cameraStatsGeneration
                 val media = mediaController.state
-                val cameraAtRequest = media.cameraEnabled && !media.sharing
+                val cameraAtRequest = media.cameraEnabled && !media.shareInProgress
                 val thermal = thermalMonitor.lastStatus
 
                 if (BuildConfig.DEBUG) {
