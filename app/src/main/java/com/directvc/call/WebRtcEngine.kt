@@ -59,6 +59,7 @@ interface WebRtcEventListener {
     fun onCipherNegotiationRejected(reason: String)
     fun onRemoteVideoTrack(track: VideoTrack) {}
     fun onDataChannel(dc: DataChannel) {}
+    fun onCameraFacingChanged(isFrontCamera: Boolean) {}
     /** The camera was taken by another app or failed; capture has stopped. */
     fun onCameraLost() {}
 }
@@ -484,11 +485,11 @@ class WebRtcEngine(
             if (videoCapturer == null) {
                 val enumerator = Camera2Enumerator(context)
                 val deviceNames = enumerator.deviceNames
-                val frontCamera = deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
+                val cameraName = deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
                     ?: deviceNames.firstOrNull()
 
-                if (frontCamera != null) {
-                    videoCapturer = enumerator.createCapturer(frontCamera, object : CameraVideoCapturer.CameraEventsHandler {
+                if (cameraName != null) {
+                    videoCapturer = enumerator.createCapturer(cameraName, object : CameraVideoCapturer.CameraEventsHandler {
                         override fun onCameraError(errorDescription: String?) = listener.onCameraLost()
                         override fun onCameraDisconnected() = listener.onCameraLost()
                         override fun onCameraFreezed(errorDescription: String?) {}
@@ -503,7 +504,7 @@ class WebRtcEngine(
 
                     val (camW, camH, camFps) = selectCameraResolution(videoOutput.mode == VideoQualityMode.FHD)
                     videoOutput.setCameraCaptureSize(camW, camH)
-                    val formats = enumerator.getSupportedFormats(frontCamera)
+                    val formats = enumerator.getSupportedFormats(cameraName)
                     val ranges = formats?.map { com.directvc.media.FpsRange(it.framerate.min, it.framerate.max) }
                     val bestRange = com.directvc.media.CameraConfigUtils.selectBestFpsRange(ranges)
                     val targetFps = if (bestRange != null) {
@@ -511,7 +512,10 @@ class WebRtcEngine(
                     } else {
                         camFps
                     }
-                    videoCapturer?.startCapture(camW, camH, targetFps)
+                    videoCapturer?.let {
+                        listener.onCameraFacingChanged(enumerator.isFrontFacing(cameraName))
+                        it.startCapture(camW, camH, targetFps)
+                    }
                 }
             }
         } catch (t: Throwable) {
@@ -526,8 +530,20 @@ class WebRtcEngine(
     }
 
     override fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler?) {
+        val capturer = videoCapturer ?: return
         try {
-            videoCapturer?.switchCamera(handler)
+            capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+                override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                    this@WebRtcEngine.handler.post {
+                        if (videoCapturer === capturer) listener.onCameraFacingChanged(isFrontCamera)
+                    }
+                    handler?.onCameraSwitchDone(isFrontCamera)
+                }
+
+                override fun onCameraSwitchError(errorDescription: String?) {
+                    handler?.onCameraSwitchError(errorDescription)
+                }
+            })
         } catch (_: Throwable) {}
     }
 
@@ -629,16 +645,7 @@ class WebRtcEngine(
         isScreenSharing = false
         releaseScreenCapture()
         videoOutput.showCamera()
-
-        // Restore camera capture only if video is desired and cipher is verified
-        val videoActive = !isClosed && isCipherVerified && isVideoDesired
-        localVideoTrack?.setEnabled(videoActive)
-        if (videoActive) {
-            startCameraCapture()
-        } else {
-            stopCameraCapture()
-        }
-
+        // MediaController reapplies the current camera policy after stopping capture.
     }
 
     override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
@@ -737,11 +744,12 @@ class WebRtcEngine(
 
     override fun setVideoEnabled(enabled: Boolean) {
         isVideoDesired = enabled
+        if (isScreenSharing) return
         val videoActive = !isClosed && isCipherVerified && enabled
         localVideoTrack?.setEnabled(videoActive)
-        if (videoActive && !isScreenSharing) {
+        if (videoActive) {
             startCameraCapture()
-        } else if (!videoActive) {
+        } else {
             // Section 6.2: Halt camera capture while muted or unverified to draw zero power
             stopCameraCapture()
         }

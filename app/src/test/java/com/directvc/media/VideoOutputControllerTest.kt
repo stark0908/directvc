@@ -63,16 +63,15 @@ class VideoOutputControllerTest {
         assertEquals(listOf(Triple(1280, 720, 30), Triple(960, 540, 30)), sink.formats)
     }
 
-    @Test fun onlyThe144pCameraRungsRequestAnExactFloor() {
+    @Test fun onlyThe144pCameraRungRequestsAnExactFloor() {
         val sink = Sink()
         val output = VideoOutputController(sink)
         output.start(1_000_000)
-        output.setCameraOutput(HD, P144_30)
+        output.setCameraOutput(HD, P144_15)
         output.showScreen(256, 144)
         output.showCamera()
-        output.setCameraOutput(HD, P144_15)
-        output.setCameraOutput(HD, P180_30)
-        assertEquals(listOf(false, true, false, true, true, false), sink.cameraFloors)
+        output.setCameraOutput(HD, P360_30)
+        assertEquals(listOf(false, true, false, true, false), sink.cameraFloors)
     }
 
     @Test fun screenShareStartAndRotationBothUseTheEncoderSafeSize() {
@@ -92,15 +91,19 @@ class VideoOutputControllerTest {
         assertEquals(listOf(start, rotated), sink.formats.takeLast(2))
     }
 
-    @Test fun modeHeatAndLadderSelectTheLowestCeiling() {
+    @Test fun modeAndHeatFitTheRequestedRungToTheCurrentPath() {
         val output = VideoOutputController(Sink())
-        val thermalCaps = mapOf(SD to P360_30, HD to P540_30, FHD to P720_30)
-        val modeCaps = mapOf(SD to P540_30, HD to P720_30, FHD to P1080_30)
-        for (mode in VideoQualityMode.entries) {
+        val paths = mapOf(
+            SD to listOf(P540_30, P270_30, P144_15),
+            HD to listOf(P720_30, P360_30, P144_15),
+            FHD to listOf(P1080_30, P540_30, P270_30, P144_15)
+        )
+        for ((mode, path) in paths) {
             for (hot in listOf(false, true)) {
+                val allowed = if (hot) path.drop(1) else path
                 for (rung in QualityRung.entries) {
                     output.setCameraOutput(mode, rung, limited = hot)
-                    assertEquals(minOf(rung, (if (hot) thermalCaps else modeCaps).getValue(mode)), output.cameraRung)
+                    assertEquals(allowed.first { it <= rung }, output.cameraRung)
                 }
             }
         }
@@ -110,10 +113,10 @@ class VideoOutputControllerTest {
         val sink = Sink()
         val output = VideoOutputController(sink)
         output.start(1_000_000)
-        output.setCameraOutput(HD, P144_30)
-        output.setCameraOutput(HD, P144_30)
+        output.setCameraOutput(HD, P360_30)
+        output.setCameraOutput(HD, P360_30)
         output.setCameraOutput(HD, P144_15)
-        assertEquals(listOf(Triple(1280, 720, 30), Triple(256, 144, 30), Triple(256, 144, 15)), sink.formats)
+        assertEquals(listOf(Triple(1280, 720, 30), Triple(640, 360, 30), Triple(256, 144, 15)), sink.formats)
         assertEquals(listOf(30, 15), sink.senders.map { it.second })
         assertNull(sink.senders.last().first.startBps)
     }
@@ -124,8 +127,8 @@ class VideoOutputControllerTest {
         output.start(1_000_000)
         output.setCameraOutput(SD, P540_30)
         output.setCameraOutput(HD, P720_30)
-        output.setCameraOutput(FHD, P720_30)
-        output.setCameraOutput(FHD, P720_30, limited = true)
+        output.setCameraOutput(FHD, P1080_30)
+        output.setCameraOutput(FHD, P540_30, limited = true)
         output.setCameraOutput(FHD, P270_30, limited = true)
         output.setCameraOutput(FHD, P270_30, limited = false)
         output.setCameraOutput(SD, P540_30)
@@ -142,7 +145,7 @@ class VideoOutputControllerTest {
         output.showCamera()
         output.setCameraOutput(SD, P540_30, limited = false)
         output.setCameraOutput(SD, P540_30, limited = true)
-        assertEquals(listOf(Triple(640, 360, 30), Triple(960, 540, 30), Triple(640, 360, 30)), sink.formats.takeLast(3))
+        assertEquals(listOf(Triple(480, 270, 30), Triple(960, 540, 30), Triple(480, 270, 30)), sink.formats.takeLast(3))
         assertEquals(listOf(false, true, false), sink.senders.map { it.third })
         assertNull(sink.senders.last().first.startBps)
     }

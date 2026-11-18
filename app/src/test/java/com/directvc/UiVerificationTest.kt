@@ -103,13 +103,14 @@ class UiVerificationTest {
     }
 
     @Test
-    fun testVideoFocusSwapsTracksWithoutResizingSurfaceViews() {
+    fun testVideoFocusSwapsTracksWithoutResizingViews() {
         val layout = File("src/main/res/layout/environment_call.xml").readText()
         val mainActivity = File("src/main/java/com/directvc/MainActivity.kt").readText().replace("views.", "").replace("local.", "")
         val remoteRenderer = layout.substringAfter("@+id/remote_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
-        val localRenderer = layout.substringAfter("@+id/local_video_view").substringBefore("</org.webrtc.SurfaceViewRenderer>")
+        val preview = layout.substringAfter("@+id/local_preview").substringBefore("</FrameLayout>")
         assertTrue(remoteRenderer.contains("android:layout_width=\"match_parent\""))
-        assertTrue(localRenderer.contains("android:layout_width=\"@dimen/preview_width\""))
+        assertTrue(preview.contains("android:layout_width=\"@dimen/preview_width\""))
+        assertTrue(preview.contains("<com.directvc.ui.screens.TextureVideoRenderer"))
         assertTrue(mainActivity.contains("VideoSinks(remoteVideoView, localVideoView)"))
         assertTrue(mainActivity.contains("VideoSinks(localVideoView, remoteVideoView)"))
         assertFalse(mainActivity.contains("remoteVideoView.setZOrderMediaOverlay(isLocalVideoExpanded)"))
@@ -163,7 +164,7 @@ class UiVerificationTest {
         assertTrue(touchBlock.contains("snapLocalPreview()"))
         assertTrue(touchBlock.contains("restoreLocalPreview()"))
         assertTrue(touchBlock.contains("view.performClick()"))
-        assertTrue(File("src/main/java/com/directvc/MainActivity.kt").readText().contains("views.localVideoView.setOnClickListener { toggleVideoFocus() }"))
+        assertTrue(File("src/main/java/com/directvc/MainActivity.kt").readText().contains("views.localPreview.setOnClickListener { toggleVideoFocus() }"))
         assertTrue(snapBlock.contains("previewStashedSide = -1"))
         assertTrue(snapBlock.contains("previewStashedSide = 1"))
         assertTrue(snapBlock.contains("cornerZone = (maxY - topY) / 10"))

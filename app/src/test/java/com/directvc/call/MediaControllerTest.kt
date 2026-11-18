@@ -12,6 +12,11 @@ class MediaControllerTest {
         var stops = 0
         var stopFailures = 0
         var screenEnabled = false
+        val cameraTrackWrites = mutableListOf<Boolean>()
+        override fun setVideoEnabled(enabled: Boolean) {
+            cameraTrackWrites += enabled
+            tracks.setVideoEnabled(enabled)
+        }
         override fun stopScreenShare() {
             stops++
             if (stopFailures-- > 0) throw IllegalStateException("stop failed")
@@ -227,6 +232,20 @@ class MediaControllerTest {
         rig.media.bandwidth("a", false)
         rig.media.focus("a", false)
         assertFalse(rig.engine.screenEnabled)
+    }
+
+    @Test fun cameraPolicyNeverWritesToTheSharedTrackAndResumesAfterStopping() {
+        val rig = Rig()
+        val request = rig.consent()
+        rig.media.foreground("a", false)
+        rig.engine.cameraTrackWrites.clear()
+        rig.media.serviceResult(request, true) {}
+        rig.media.camera("a", true)
+        rig.media.foreground("a", true)
+        assertTrue(rig.engine.screenEnabled)
+        assertTrue(rig.engine.cameraTrackWrites.isEmpty())
+        rig.media.projectionStopped(request)
+        assertEquals(listOf(false), rig.engine.cameraTrackWrites)
     }
 
     @Test fun closedOrUnverifiedEngineCannotCreateShareAndTrackAvailabilityIsVisible() {

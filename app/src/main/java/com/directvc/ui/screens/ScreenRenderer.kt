@@ -41,7 +41,7 @@ class ScreenRenderer(
             (model.state as? UiState.InCall)?.isInPictureInPicture != true &&
             (previousState as? UiState.InCall)?.isInPictureInPicture != true) {
             val transition = TransitionSet().addTransition(Fade().setDuration(180L)).addTransition(ChangeBounds().setDuration(220L))
-            listOf(views.remoteVideoView, views.localVideoView, views.remoteVideoPausedOverlay,
+            listOf(views.remoteVideoView, views.localPreview, views.remoteVideoPausedOverlay,
                 views.controlsLayout, views.peerAvatarContainer, views.llStatusIndicators, views.btnServerSettings).forEach { transition.excludeTarget(it, true) }
             TransitionManager.beginDelayedTransition(views.rootContainer, transition)
         }
@@ -74,8 +74,8 @@ class ScreenRenderer(
     private fun resetSharedViews(state: UiState) = with(views) {
         // Cancel callbacks that could overwrite a newer screen after its render.
         ++local.controlsAnimationGeneration
-        localVideoView.animate().cancel()
-        localVideoView.translationY = 0f
+        localPreview.animate().cancel()
+        localPreview.translationY = 0f
         settingsModalSheet.animate().cancel()
         settingsModalSheet.translationY = 0f
         controlsLayout.animate().cancel()
@@ -85,9 +85,9 @@ class ScreenRenderer(
         btnServerSettings.alpha = 1f
         val inCall = state as? UiState.InCall
         if (inCall == null) {
-            // Video SurfaceViews are hidden only off the call screen: toggling them recreates the surface (visible blink).
+            // Hiding the full-screen SurfaceView recreates its surface.
             remoteVideoView.visibility = View.GONE
-            localVideoView.visibility = View.GONE
+            localPreview.visibility = View.GONE
             chrome.detach(cancelTransition = false)
             local.areInCallControlsVisible = true
             local.isLocalVideoExpanded = false

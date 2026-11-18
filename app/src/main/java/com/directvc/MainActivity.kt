@@ -21,7 +21,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
 import android.view.Surface
-import android.graphics.PixelFormat
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
@@ -83,10 +82,7 @@ class MainActivity : AppCompatActivity() {
     private fun finishIdentityReset() = graph.finishIdentityReset()
     private fun startCallFlow() = graph.startCallFlow()
     private fun toggleMic() = graph.toggleMic()
-    private fun toggleCamera() {
-        if (!mediaController.state.cameraOff && local.isLocalVideoExpanded) toggleVideoFocus()
-        graph.toggleCamera()
-    }
+    private fun toggleCamera() = graph.toggleCamera()
     private fun switchCamera() = graph.switchCamera()
     private fun stopScreenSharing() = graph.stopScreenSharing()
     private fun sendEffectiveVideoState() = graph.sendEffectiveVideoState()
@@ -114,11 +110,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun attachCurrentVideoSinks() {
         if (stopObservingGraph == null) return
+        updateVideoMirroring(mediaController.state)
         val old = detachVideo
         detachVideo = graph.video.attach(if (local.isLocalVideoExpanded)
             com.directvc.app.VideoSinks(views.remoteVideoView, views.localVideoView)
         else com.directvc.app.VideoSinks(views.localVideoView, views.remoteVideoView))
         old?.invoke()
+    }
+
+    private fun updateVideoMirroring(media: MediaModel) {
+        val mirror = media.isFrontCamera && !media.shareInProgress
+        views.localVideoView.setMirror(mirror && !local.isLocalVideoExpanded)
+        views.remoteVideoView.setMirror(mirror && local.isLocalVideoExpanded)
     }
 
     private fun refreshMediaPermissions() = graph.refreshMediaPermissions()
@@ -164,11 +167,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Section 3.4: FLAG_SECURE
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
         // Section 2.4: Keep screen on
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_VOICE_CALL
@@ -191,8 +189,8 @@ class MainActivity : AppCompatActivity() {
         views.remoteVideoView.setOnClickListener {
             if (local.isLocalVideoExpanded) toggleVideoFocus() else chrome.toggleInCallControls()
         }
-        views.localVideoView.setOnClickListener { toggleVideoFocus() }
-        views.localVideoView.setOnTouchListener { view, event -> chrome.handleLocalPreviewTouch(view, event) }
+        views.localPreview.setOnClickListener { toggleVideoFocus() }
+        views.localPreview.setOnTouchListener { view, event -> chrome.handleLocalPreviewTouch(view, event) }
 
         views.btnServerSettings.setOnClickListener { showServerSettingsDialog() }
 
@@ -316,15 +314,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun initVideoRenderers() {
         val base = graph.eglBase
-        // Rounded preview: transparent corners drawn by the shader, composited over the remote video.
-        views.localVideoView.holder.setFormat(PixelFormat.TRANSLUCENT)
-        views.localVideoView.init(base.eglBaseContext, null, EglBase.CONFIG_RGBA,
-            org.webrtc.roundedVideoDrawer(16 * resources.displayMetrics.density))
+        views.localPreview.outlineProvider = previewOutline
+        views.localPreview.clipToOutline = true
+        views.localVideoView.init(base.eglBaseContext)
         views.remoteVideoView.init(base.eglBaseContext, null)
-        // The local preview is the small top-right tile in the normal layout.
-        views.localVideoView.setZOrderMediaOverlay(true)
-        views.localVideoView.setEnableHardwareScaler(true)
-        views.remoteVideoView.setEnableHardwareScaler(true)
+        views.remoteVideoView.setEnableHardwareScaler(false)
     }
 
     private fun checkPermissionsAndStart() {
@@ -411,12 +405,7 @@ class MainActivity : AppCompatActivity() {
 
                 // Priority 3: Active Call -> Enter Picture-in-Picture
                 if (currentUiState is UiState.InCall) {
-                    val inCall = currentUiState as UiState.InCall
-                    if (!inCall.isScreenSharing) {
-                        enterCallPictureInPicture()
-                    } else {
-                        moveTaskToBack(true)
-                    }
+                    if (!enterCallPictureInPicture()) moveTaskToBack(true)
                     return
                 }
 
@@ -448,34 +437,32 @@ class MainActivity : AppCompatActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (currentUiState is UiState.InCall) {
-            val inCall = currentUiState as UiState.InCall
-            if (!inCall.isScreenSharing) {
-                enterCallPictureInPicture()
-            }
-        }
+        if (currentUiState is UiState.InCall) enterCallPictureInPicture()
     }
 
-    private fun enterCallPictureInPicture() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(aspectRatio)
-                    .build()
-                enterPictureInPictureMode(params)
-            } catch (t: Throwable) {
-                com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
-            }
+    private fun enterCallPictureInPicture(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val aspectRatio = if (isLandscape) Rational(16, 9) else Rational(9, 16)
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(aspectRatio)
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (t: Throwable) {
+            com.directvc.log.DeviceLog.logError("PiP", t.javaClass.simpleName)
+            false
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
+            if (local.diagnosticsOpen) toggleDiagnosticsOverlay(show = false)
+            hideSettingsBottomSheet()
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             mediaAction { activeCallAttemptId?.let { mediaController.foreground(it, pm?.isInteractive != false) } }
+            if (currentUiState is UiState.InCall) sendEffectiveVideoState()
         }
         if (currentUiState is UiState.InCall) {
             setUiState((currentUiState as UiState.InCall).copy(isInPictureInPicture = isInPictureInPictureMode))
@@ -768,6 +755,7 @@ class MainActivity : AppCompatActivity() {
                 graph.presence.observe { updatePresenceDots(it.first, it.second) },
                 graph.advisory.observe { updateNetworkAdvisoryUI(it) },
                 graph.mediaChanges.observe {
+                    updateVideoMirroring(it)
                     clampDisplayRefreshRate(if (it.sharing) 60f else 30f)
                     updateSheetAudioRoutingUI()
                     syncProximitySensor()
@@ -881,11 +869,6 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 views.remoteVideoView.holder.surface?.let { surface ->
-                    if (surface.isValid) {
-                        surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-                    }
-                }
-                views.localVideoView.holder.surface?.let { surface ->
                     if (surface.isValid) {
                         surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
                     }

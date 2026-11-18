@@ -14,6 +14,7 @@ data class MediaModel(
     val peer: PeerMediaFacts = PeerMediaFacts(),
     val share: ShareRequest? = null,
     val sharePhase: SharePhase = SharePhase.IDLE,
+    val isFrontCamera: Boolean = false,
     val route: UiState.AudioDevice? = null,
     val availableRoutes: Set<UiState.AudioDevice> = emptySet(),
     val error: String? = null,
@@ -27,24 +28,25 @@ data class MediaModel(
     val permissionsGranted: Boolean get() = policy.permissionsGranted
     val engineReady: Boolean get() = policy.engineAvailable
     val sharing: Boolean get() = sharePhase == SharePhase.ACTIVE
+    val shareInProgress: Boolean get() = sharePhase == SharePhase.STARTING || sharing
     val audioEnabled: Boolean get() = policy.audioEnabled
     val cameraEnabled: Boolean get() = policy.cameraEnabled
     val screenEnabled: Boolean get() = policy.screenEnabled
 
     val restrictions: List<String> get() = buildList {
         if (!hasFocus && !micMuted) add("Mic paused – audio focus unavailable")
-        if (!hasFocus && (sharing || !cameraOff)) add("Video paused – audio focus unavailable")
-        if (!foreground && !sharing && !cameraOff) add("Camera paused – app in background")
-        if (bandwidthPaused && (sharing || !cameraOff)) add("Video paused – weak network")
+        if (!hasFocus && (shareInProgress || !cameraOff)) add("Video paused – audio focus unavailable")
+        if (!foreground && !shareInProgress && !cameraOff) add("Camera paused – app in background")
+        if (bandwidthPaused && (shareInProgress || !cameraOff)) add("Video paused – weak network")
         if (!permissionsGranted) add("Permission removed")
         if (!engineReady && attemptId != null) add("Media unavailable – connecting")
-        if (!policy.videoAvailable && (sharing || !cameraOff)) add("Video unavailable – encoder failure")
+        if (!policy.videoAvailable && (shareInProgress || !cameraOff)) add("Video unavailable – encoder failure")
         error?.let(::add)
         routeError?.let(::add)
     }
 
     fun applyTo(screen: UiState.InCall): UiState.InCall = peer.applyTo(screen).copy(
-        isMicMuted = micMuted, isCameraOff = cameraOff, isScreenSharing = sharing,
+        isMicMuted = micMuted, isCameraOff = cameraOff, isScreenSharing = shareInProgress,
         audioDevice = route, isBluetoothAvailable = UiState.AudioDevice.BLUETOOTH in availableRoutes,
         mediaRestrictions = restrictions
     )
@@ -67,7 +69,7 @@ class MediaController(
         state.attemptId?.let(::end)
         changes.set(if (newCall) MediaModel(attemptId = id) else state.copy(
             attemptId = id, policy = state.policy.copy(engineAvailable = false, bandwidthPaused = false),
-            share = null, sharePhase = SharePhase.IDLE, error = null
+            share = null, sharePhase = SharePhase.IDLE, isFrontCamera = false, error = null
         ))
     }
 
@@ -75,7 +77,7 @@ class MediaController(
         if (state.attemptId != id) return
         stopShare(id)
         this.engine = engine
-        update(state.copy(policy = state.policy.copy(
+        update(state.copy(isFrontCamera = false, policy = state.policy.copy(
             engineAvailable = engine?.let { !it.isClosed && it.isCipherVerified } == true,
             videoAvailable = engine?.isVideoSupported != false
         )))
@@ -86,6 +88,9 @@ class MediaController(
     }
     fun mute(id: String, muted: Boolean) = change(id) { copy(policy = policy.copy(isMicMuted = muted)) }
     fun camera(id: String, off: Boolean) = change(id) { copy(policy = policy.copy(isCameraOff = off)) }
+    fun cameraFacing(id: String, isFrontCamera: Boolean) {
+        if (state.attemptId == id) changes.set(state.copy(isFrontCamera = isFrontCamera))
+    }
     fun focus(id: String, granted: Boolean) = change(id) { copy(policy = policy.copy(hasAudioFocus = granted)) }
     fun foreground(id: String, allowed: Boolean) = change(id) { copy(policy = policy.copy(cameraForegroundAllowed = allowed)) }
     fun bandwidth(id: String, paused: Boolean) = change(id) { copy(policy = policy.copy(bandwidthPaused = paused)) }
@@ -142,7 +147,10 @@ class MediaController(
         try {
             startCapture(target)
             if (current(request, SharePhase.STARTING)) update(state.copy(sharePhase = SharePhase.ACTIVE))
-            else target.stopScreenShare()
+            else {
+                target.stopScreenShare()
+                if (engine === target) apply()
+            }
         } catch (e: Exception) {
             com.directvc.log.DeviceLog.logError("MediaShare", e.javaClass.simpleName)
             if (state.share == request) {

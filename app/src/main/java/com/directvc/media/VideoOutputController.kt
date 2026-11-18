@@ -30,7 +30,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         get() = if (thermalLimited) QualityLadder.heatCeiling(mode) else null
 
     val cameraRung: QualityRung
-        get() = minOf(requestedRung, heatCap ?: QualityLadder.top(mode), QualityLadder.top(mode))
+        get() = QualityLadder.pathFor(mode).fit(requestedRung, heatCap ?: QualityLadder.top(mode))
 
     fun start(startingBitrateBps: Int?) {
         ready = true
@@ -71,7 +71,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         val format = screen ?: run {
             val rung = cameraRung
             val (width, height) = rung.outputSize(cameraSize.first, cameraSize.second)
-            Format(width, height, rung.fps, cameraFloor = rung.height == QualityRung.P144_15.height)
+            Format(width, height, rung.fps, cameraFloor = rung == QualityRung.P144_15)
         }
         val bounds = if (screen != null) BitrateBounds.screenShare() else cameraBounds
         val limits = BitrateLimits(bounds.minBps, bounds.maxBps)

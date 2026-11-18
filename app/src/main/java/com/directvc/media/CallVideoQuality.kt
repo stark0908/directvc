@@ -4,7 +4,7 @@ package com.directvc.media
 internal class CallVideoQuality(initialMode: VideoQualityMode, private val nowMs: () -> Long) {
     private var local = initialMode
     private var remote: VideoQualityMode? = null
-    private val ladder = LadderController(QualityLadder.top(effectiveMode), nowMs)
+    private val ladder = LadderController(effectiveMode, nowMs)
     private var platformThermalLimited = false
     private var startHintUsed = false
 
@@ -13,10 +13,10 @@ internal class CallVideoQuality(initialMode: VideoQualityMode, private val nowMs
 
     val effectiveMode: VideoQualityMode get() = VideoQualityMode.negotiate(local, remote)
     val thermalLimited: Boolean get() = testControls.thermalLimited ?: platformThermalLimited
-    private val ceiling: QualityRung
-        get() = if (thermalLimited) QualityLadder.heatCeiling(effectiveMode) else QualityLadder.top(effectiveMode)
     val decision: LadderDecision get() = ladder.decision
-    val outputRung: QualityRung get() = minOf(testControls.forcedRung ?: decision.rung, ceiling)
+    val outputRung: QualityRung get() = QualityLadder.pathFor(effectiveMode).let { path ->
+        path.fit(testControls.forcedRung ?: decision.rung, path.ceiling(thermalLimited))
+    }
 
     fun takeStartHint(hint: () -> Int): Int? {
         if (startHintUsed) return null
@@ -46,15 +46,14 @@ internal class CallVideoQuality(initialMode: VideoQualityMode, private val nowMs
         updateCeiling(QualityReason.HEAT)
     }
 
-    fun sample(kbps: Int?, avgQp: Double?, connected: Boolean, sampledAtMs: Long = nowMs()): LadderDecision {
+    fun sample(kbps: Int?, connected: Boolean, sampledAtMs: Long = nowMs()): LadderDecision {
         val budget = kbps?.let { minOf(it, testControls.capKbps ?: it) }
-        val cameraQp = avgQp.takeIf { testControls.forcedRung == null }
-        return ladder.sample(budget, cameraQp, connected, sampledAtMs)
+        return ladder.sample(budget, connected, sampledAtMs)
     }
 
     fun pause() = ladder.pause()
 
     private fun updateCeiling(reason: QualityReason) {
-        ladder.setCeiling(ceiling, reason)
+        ladder.setCeiling(effectiveMode, thermalLimited, reason)
     }
 }

@@ -13,37 +13,63 @@ class CallVideoQualityTest {
         assertNull(quality.takeStartHint { error("A replacement engine must not request another hint") })
     }
 
-    @Test fun debugControlsUseTheLadderAndRespectModeAndHeatCeilings() {
+    @Test fun debugCapsApplyToTheLadderAndForcedRungsRespectThePathAndHeatCeiling() {
         val quality = CallVideoQuality(HD) { 0L }
-        val controls = CameraQualityTestControls.parse("cap_kbps=500\nrung=1080p30\nthermal=on")
+        val controls = CameraQualityTestControls.parse("cap_kbps=200\nrung=1080p30\nthermal=on")
         quality.setTestControls(controls)
-        assertEquals(P540_30, quality.outputRung)
-        repeat(3) { quality.sample(6_000, 40.0, true, (it + 1) * 1_000L) }
-        assertEquals(P270_30, quality.decision.rung)
-        assertEquals(P540_30, quality.outputRung)
+        assertEquals(P360_30, quality.outputRung)
+        repeat(11) { quality.sample(6_000, true, it * 1_000L) }
+        assertEquals(P144_15, quality.decision.rung)
+        assertEquals(P360_30, quality.outputRung)
         quality.setTestControls(CameraQualityTestControls())
+        assertEquals(P144_15, quality.outputRung)
+        val forced360p = CameraQualityTestControls.parse("rung=360p30")
+        assertEquals(P360_30, forced360p.forcedRung)
+        quality.setTestControls(forced360p)
+        assertEquals(P360_30, quality.outputRung)
+        quality.setLocalMode(FHD)
+        quality.setRemoteMode(FHD)
         assertEquals(P270_30, quality.outputRung)
         assertEquals(CameraQualityTestControls(), CameraQualityTestControls.parse("cap_kbps=-4\nrung=720p24\nthermal=other"))
+        assertEquals(P144_15, CameraQualityTestControls.parse("rung=144p15").forcedRung)
     }
 
-    @Test fun heatClampsImmediatelyThenCoolingWaitsForTheClimb() {
-        var now = 0L
-        val quality = CallVideoQuality(HD) { now }
-        assertEquals(P720_30, quality.decision.rung)
-        quality.setThermalLimited(true)
-        assertEquals(P540_30, quality.decision.rung)
-        quality.setThermalLimited(false)
-        assertEquals(P540_30, quality.decision.rung)
-        repeat(5) {
-            now += 1_000
-            assertEquals(P540_30, quality.sample(2_500, null, true).rung)
-        }
-        now += 1_000
-        assertEquals(P720_30, quality.sample(2_500, null, true).rung)
-        quality.setThermalLimited(true)
-        assertEquals(P540_30, quality.decision.rung)
+    @Test fun theFirstFhdConfirmationRaisesTheRungImmediately() {
+        val quality = CallVideoQuality(FHD) { 0L }
+        assertEquals(HD, quality.effectiveMode)
+        assertEquals(P720_30, quality.outputRung)
+        quality.sample(2_000, true)
+        quality.setRemoteMode(FHD)
+        assertEquals(FHD, quality.effectiveMode)
+        assertEquals(LadderDecision(P1080_30, QualityReason.MODE, 5), quality.decision)
+        assertEquals(P1080_30, quality.sample(2_000, true, 1_000).rung)
+    }
+
+    @Test fun aModeReductionFitsTheCurrentRungToTheNewPath() {
+        val quality = CallVideoQuality(FHD) { 0L }
+        quality.setRemoteMode(FHD)
+        repeat(11) { quality.sample(800, true, it * 1_000L) }
+        assertEquals(P540_30, quality.outputRung)
+        quality.setRemoteMode(HD)
+        assertEquals(P360_30, quality.outputRung)
         quality.setRemoteMode(SD)
-        assertEquals(SD, quality.effectiveMode)
-        assertEquals(P360_30, quality.decision.rung)
+        assertEquals(P270_30, quality.outputRung)
+    }
+
+    @Test fun heatClampsToEachModesBadStepAndRecoveryNeedsFreshStats() {
+        for ((mode, cap) in listOf(SD to P270_30, HD to P360_30, FHD to P540_30)) {
+            val quality = CallVideoQuality(mode) { 0L }
+            quality.setRemoteMode(mode)
+            assertEquals(QualityLadder.top(mode), quality.outputRung)
+            quality.setThermalLimited(true)
+            assertEquals(cap, quality.outputRung)
+            assertEquals(QualityReason.HEAT, quality.decision.reason)
+            assertEquals(30, quality.outputRung.fps)
+            quality.sample(3_000, true, 0L)
+            quality.setThermalLimited(false)
+            assertEquals(cap, quality.outputRung)
+            repeat(5) { assertEquals(cap, quality.sample(3_000, true, 1_000L + it * 1_000L).rung) }
+            assertEquals(QualityLadder.top(mode), quality.sample(3_000, true, 6_000L).rung)
+        }
     }
 }

@@ -140,7 +140,7 @@ sequenceDiagram
   * **Zero WebRTC Glare:** Because offer initiation is strictly asymmetric, offer collisions cannot occur at the WebRTC signaling layer, completely bypassing the need for native `ROLLBACK`.
 * **Fixed-Epoch Retransmission:** Retransmissions send the **identical SDP and generation number**. The generation number increments only when an epoch terminates (on valid answer), eliminating generation-chasing loops. Offers are mapped by generation so late answers reconcile without throwing exceptions.
 * **Recovery Window:** The phones keep trying for 60 seconds, then the attempt ends with the Recovery Failed outcome ("Call disconnected" with Rejoin). The phone closes the peer connection and resets session state; a new call needs Rejoin or Start Call.
-* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog, network advisory, and quality ladder receive no new samples during Reconnecting. The ladder pauses and restarts its cautious climb afterwards.
+* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog, network advisory, and quality ladder receive no new samples during Reconnecting. The ladder clears its estimate windows and starts them again when fresh samples arrive.
 
 ### 2.3 Media Resilience
 * **Quality Ladder:** WebRTC's congestion control sets the bitrate; the app picks the camera resolution and frame rate from WebRTC's estimate (`availableOutgoingBitrate`) using the ladder in section 4.3. The sender uses `MAINTAIN_RESOLUTION`, so WebRTC does not change the resolution itself.
@@ -156,14 +156,14 @@ sequenceDiagram
 
 | Situation | App Behavior |
 | :--- | :--- |
-| App minimized | On pause, the app disables video outside Picture-in-Picture or when the screen is off and signals video paused; it leaves the microphone active. Call continuity requires device testing. |
+| App minimized | Home enters Picture-in-Picture during a call. The camera pauses outside PiP or when the screen is off. Screen sharing can continue in PiP, including while projection starts. The microphone stays active. |
 | App minimized while waiting | Closes the daemon connection, then reconnects when the app returns |
 | Screen while waiting or in a call | Stays on with `FLAG_KEEP_SCREEN_ON`. The proximity sensor (screen off at the ear) is held only during a call when all video is off: own camera, screen share, and the peer's camera |
 | Call connects | Plays a short sound, so nobody is connected without noticing. The call notification then shows a running call timer (Android's chronometer, matching the in-app timer) |
 | Volume keys | Control call volume (`volumeControlStream = AudioManager.STREAM_VOICE_CALL`) |
 | Peer has a different protocol version | The handshake fails and the attempt ends with Call Setup Failed. There is no dedicated Update Needed screen. `APP_VERSION` is sent in `hello` for information only and is not checked |
 | Device rotated | Call continues, because the call engine lives in the foreground service |
-| Incoming phone call | Handled via `AudioManager.OnAudioFocusChangeListener`; `AUDIOFOCUS_LOSS_TRANSIENT` cleanly pauses audio, and `AUDIOFOCUS_GAIN` restores `MODE_IN_COMMUNICATION` and hardware AEC without dropping the session. During screen sharing, audio interruption pauses/resumes only the screen-share track (`setScreenShareTrackEnabled`), preserving the user's camera preference (`isVideoDesired`) |
+| Incoming phone call | Handled via `AudioManager.OnAudioFocusChangeListener`. `AUDIOFOCUS_LOSS_TRANSIENT` pauses audio and `AUDIOFOCUS_GAIN` restores `MODE_IN_COMMUNICATION` and hardware AEC. During screen sharing, audio interruption pauses or resumes the shared track, and the camera preference takes effect when sharing stops. |
 | Bluetooth or wired headset connects | Audio moves automatically via `AudioDeviceCallback` in priority Bluetooth → wired/USB → speaker; disconnecting headphones returns audio to the loudspeaker. The user can also pick a route (speaker, earpiece, Bluetooth, wired) in settings |
 | No headset | Audio defaults to the speaker |
 | Camera taken by another app or camera error | Treated as camera off (section 2.3) |
@@ -240,15 +240,15 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 * **Zero Frame-Level Bloat:** SFrame / Insertable Streams are excluded. DTLS-SRTP is strictly end-to-end between the two devices because the DTLS fingerprints travel inside SDP encrypted with the session keys, and those keys come from a handshake verified against the pinned identities. The certificates themselves are not signed by the identity keys.
 
 ### 3.4 OS-Level App Hardening
-* `FLAG_SECURE` set on the window to prevent OS-level screen leaks and task switcher snapshots.
+* The call window allows screenshots, screen recordings, and screen sharing. The call can appear in Android's recent-apps preview. A shared screen can include the Picture-in-Picture window with the peer's video.
 * `android:allowBackup="false"` and `android:dataExtractionRules` in manifest to prevent backup and device-to-device transfer of app data.
 * Cleartext network traffic explicitly prohibited (`android:usesCleartextTraffic="false"`).
-* Camera capture pauses when the app is minimized or the screen is off, while microphone streaming continues via the foreground service (`FOREGROUND_SERVICE_TYPE_MICROPHONE` / `PHONE_CALL`) so pocket/screen-off calls remain audible.
+* Camera capture pauses when the app is minimized outside PiP or the screen is off. Microphone streaming continues via the foreground service (`FOREGROUND_SERVICE_TYPE_MICROPHONE` / `PHONE_CALL`) so pocket and screen-off calls remain audible.
 * `AppGraph` (one per process, created lazily by `DirectVcApplication`) owns the call engine, session router, signaling client, recovery coordinator, media controller, and watchdogs. `MainActivity` only attaches and detaches the UI and video sinks, so activity recreation does not touch the call. `CallService` is the foreground service for the call and acquires a `PARTIAL_WAKE_LOCK` and a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock. Survival under OEM background restrictions requires device testing.
 * Service types are set from the permissions actually granted, because requesting `camera` or `microphone` without permission throws an error. If both are denied, no service starts and the app shows a clear message.
 * Screen sharing adds the `mediaProjection` type to that service, only by a user action during a call, and removes it when sharing ends. Android 14+ requires a new user consent for each sharing session.
 * Camera and screen sharing use separate `SurfaceTextureHelper` instances. Engine teardown stops capture and detaches renderer sinks before disposing tracks, sources, and the peer connection. The Activity owns the shared EGL context; `CallService` clears its reference without releasing that context.
-* A clear in-app indicator and the service notification show whenever the screen is being shared.
+* The in-app indicator appears once screen sharing starts up, and the service notification identifies the active projection. The app can stop sharing from the call screen and handles Android's projection stop callback.
 
 ### 3.5 Update Policy
 * WebRTC security releases are checked monthly, and the custom build is rebuilt whenever a relevant fix is available.
@@ -326,31 +326,34 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 
 During congestion the minimum video bitrate is always `CONGESTION_MIN_BITRATE_BPS = 0`. Camera and screen share use `MAINTAIN_RESOLUTION`; the camera's resolution comes from the ladder, and screen share keeps text sharp.
 
-**Camera Ladder** (`QualityLadder.kt`). The rung is chosen from WebRTC's upload estimate:
+**Camera Ladder** (`QualityLadder.kt`). The camera starts at the mode's top rung and holds it through short dips. WebRTC adjusts bitrate within the current rung. The provisional levels are tuned for SD and HD. FHD keeps its previous levels and still needs phone testing.
 
-| Rung | 144p15 | 144p30 | 180p30 | 270p30 | 360p30 | 540p30 | 720p30 | 1080p30 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Minimum upload (kbps)** | 0 | 160 | 240 | 400 | 550 | 850 | 1500 | 3000 (provisional) |
+| Mode | Descending path | Drop below in path order (kbps, 10 s avg) | Top climb (kbps, 5 s avg) | 144p exit (kbps, 10 s avg) |
+| :--- | :--- | :--- | ---: | :--- |
+| SD | 540p30 → 270p30 → 144p15 | 300 / 150 / — | 800 | 400 → 270p30 |
+| HD | 720p30 → 360p30 → 144p15 | 450 / 250 / — | 1000 | 600 → 360p30 |
+| FHD | 1080p30 → 540p30 → 270p30 → 144p15 | 1500 / 400 / 150 / — | 3000 | 1000 → 540p30 |
 
 * **Mode Negotiation ($\min(A, B)$):**
   * The setting is stored locally (`video_quality_mode`) and defaults to SD. The old boolean setting migrates as `hd = true` → FHD and `hd = false` → SD.
   * Preferences are exchanged over the data channel (`quality_pref`). The effective mode is the lower of the two; until the peer's choice arrives, the remote side counts as HD. An unknown wire value is read as HD.
-  * Changing the mode during a call applies at once and is sent to the peer.
-* **Ladder Rules** (`LadderController`, one sample per second from the stats loop):
-  * **Drop:** After 3 samples below the current rung's minimum, it drops straight to the rung their average supports.
-  * **Climb:** When the estimate supports a higher rung for the climb wait, the first climb goes to one rung below the supported one, then one rung per climb wait.
-  * **Anti-bounce:** A drop within 30 s of a climb doubles the climb wait (3 → 6 → 12 s). 60 s without a drop resets it to 3 s.
-  * **QP Guard:** An average encoder QP ≥ 36 for 5 samples drops one rung and blocks that rung for 30 s.
-  * **Pause:** No samples count while disconnected, while the camera is not the active source, or across a stats gap ≥ 2 s; afterwards the climb starts cautiously again.
+  * A mode change that raises the ceiling selects the new ceiling immediately. For example, when both peers confirm FHD, the caller moves directly from the HD fallback to 1080p30. Removing the thermal limit uses the normal climb rule.
+* **Ladder Rules** (`LadderController` uses timestamped estimates from the one-second stats loop)
+  * **Drop.** Move down one step on the mode's path when the average over the last ten seconds falls below the current step's drop level. If the last five seconds average below 120 kbps, drop directly to 144p15.
+  * **Climb.** Jump to the mode's top when the average over the last five seconds reaches its climb level and heat permits it.
+  * **Exit from 144p.** The average over the last ten seconds can also qualify for the mode's second rung. This is the only intermediate recovery step.
+  * **Anti-bounce.** A drop within 60 active seconds of a climb doubles the top climb window from 5 to 10 to 20 seconds. The 144p exit uses its ten-second average and waits at least the current backoff from the start of the window. After 60 active seconds without a drop, the wait returns to five seconds.
+  * **QP:** Encoder QP is collected for diagnostics only.
+  * **Window reset.** A rung switch starts a fresh window. Disconnecting, deactivating the camera, or a stats gap of at least two seconds also clears the history.
 * **Applying a Rung** (`VideoOutputController`, the only owner of output format and sender settings):
   * The camera keeps capturing at 720p (1080p in FHD), chosen from the encoder's capabilities (`CodecUtils.selectCameraResolution`). The rung is applied with `VideoSource.adaptOutputFormat`, so most changes need no camera restart. The camera restarts only when the mode crosses to or from FHD.
-  * The 144p rungs use `CameraFloorProcessor`, which crops and scales to exactly 256 × 144, because WebRTC's fixed scale steps cannot reach it.
+  * The 144p15 rung uses `CameraFloorProcessor`, which crops and scales to exactly 256 × 144 in landscape or 144 × 256 in portrait.
   * `setBitrate` passes a starting bitrate only at call start (from `NetworkMonitor.getRecommendedStartingBitrateBps`); later changes pass none, so WebRTC's current estimate is kept.
   * The encoder wrapper forces a keyframe on the first frame of each new size.
   * No SDP renegotiation is needed for any change.
 * **Network Advisory:** Network health drives only the advisory dot (section 10.8). It never changes the mode or rung.
-* **Debug Test Controls:** Debug builds read `quality_test.conf` from the app's files directory every second (`cap_kbps=`, `rung=<height>p<fps>`, `thermal=on|off`) to cap the estimate, force a rung, or simulate heat. Release builds ignore it.
-* **Known Limitation:** WebRTC's estimate grows only to about 1.5× what is actually sent, so climbing from a low rung on cellular can be slow (about a minute from 144p to 540p seen on the S24).
+* **Debug Test Controls.** Debug builds read `quality_test.conf` from the app's files directory every second (`cap_kbps=`, `rung=<height>p<fps>`, `thermal=on|off`). A forced rung is fitted to the current mode's path and thermal ceiling. Release builds ignore these controls.
+* **Recovery Calibration.** Prior S24 tests observed that WebRTC's upload estimate could plateau at roughly 1.5× the send bitrate. After a drop, the lower send rate may keep the estimate below the top's climb threshold even when the link can sustain more. Check recovery on cellular.
 * **Encoder Scaling Settings:** The encoder wrapper reports `ScalingSettings(QP 24, 36)`; with `MAINTAIN_RESOLUTION` WebRTC does not use them to change resolution.
 * **Screen Share Dimensions:**
   * OnePlus 12R (19.8:9): Rendered at **1920 × 874**
@@ -401,11 +404,11 @@ These are unmeasured estimates and must be confirmed on both phones.
 1. **Thermal Limit Through the Ladder:**
    * `ThermalMonitor` registers an `OnThermalStatusChangedListener` during a call (no polling, no headroom query).
    * The limit starts at `THERMAL_STATUS_SEVERE` and ends when the status falls below `SEVERE` (`ThermalLimit`).
-   * While limited, the ladder's ceiling is one rung below the mode's top (SD → 360p30, HD → 540p30, FHD → 720p30), still at 30 FPS. It is applied like any rung change, without a camera restart.
+   * While limited, the ceiling is the second rung on the mode's path (SD → 270p30, HD → 360p30, FHD → 540p30), still at 30 FPS. Cooling restores the normal ceiling and the ladder climbs using fresh bandwidth estimates.
    * The latest status is also shown in diagnostics.
 2. **Display Refresh Rate Clamping:**
    * Modern LTPO displays on the 12R and S24 default to 120 Hz.
-   * DirectVC invokes `Surface.setFrameRate()` with `Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` on the video rendering surface, using 30 for camera and 60 while screen sharing. This prevents the GPU from compositing identical frames at 120 Hz.
+   * DirectVC requests 30 Hz for camera calls and 60 Hz while sharing on the full-screen `SurfaceView` using `Surface.setFrameRate()` with `Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE`. The `TextureView` preview is composited in the window.
 3. **Camera Sensor Shutdown on Inactivity:**
    * While waiting for the peer or while the camera is muted, the `CameraCaptureSession` is halted completely. The camera ISP draws zero power during idle waiting.
    * The camera is started when a peer connection is created during the accepted-call handshake, subject to permissions and video support.
@@ -622,12 +625,16 @@ Before production sign-off, verify these empirical metrics on both devices acros
 | **Zero Idle Drain** | 0.00% background | Verify zero background services, broadcast receivers, or wake locks when closed |
 | **Reconnection on Network Switch** | < 3.0 seconds | Wi-Fi toggle during active call with laptop awake |
 | **Short Signal Loss** | Recovers automatically | 10-second airplane mode test during a call |
-| **Weak Network** | Audio continues, video steps down to 144p and climbs back | Bandwidth limited (real limit, e.g. hotspot plus `tc`); see `docs/CALL_QUALITY_PHONE_TESTS.md` |
+| **Weak Network** | Camera holds through brief dips, drops on sustained low bandwidth, and recovers when the estimate meets the climb criteria | During a debug call of at least 20 minutes on Wi-Fi and cellular, use `CALL_QUALITY` to record switches per hour and time at each rung. Apply and lift bandwidth limits and record whether the call returns to its top rung. |
 | **Backgrounding** | Call survives 5 minutes | App minimized and screen locked during a call |
 | **Crash Rejoin** | Rejoins without pairing | App force-stopped and reopened during a call |
 | **End Call** | Never reconnects automatically | End Call with both apps left open on the other phone |
-| **Low Rung** | No false Reconnecting | Bandwidth limited until video sits at 144p, with audio still flowing |
-| **Heat Limit** | Ceiling drops one rung | `thermal=on` in the debug `quality_test.conf`, or a real `SEVERE` status |
+| **Low Rung** | Audio continues without a false Reconnecting indication | Limit bandwidth until the camera settles at 144p15. |
+| **Resolution Changes** | Stable rounded preview and no black flash at the receiver | In SD, force 144p15, 270p30, and 540p30 via `rung=` in `quality_test.conf`. Check the preview, pause overlay, drag and swap, front-camera mirroring, and receiver playback. |
+| **Screen Share and PiP** | Share starts on the first attempt and the floating window shows the peer | On five fresh app launches, start sharing and press Home immediately. Stop sharing from the app and from Android's projection controls. Check screenshots and recordings during a call. |
+| **PiP Refused** | Back moves the activity to the background and the call continues | Disable PiP for the app in Android settings and press Back during a call, including while sharing. |
+| **Camera Loss** | The peer's video returns to full screen | Expand the self-view and interrupt the camera. Check that the preview hides and the peer moves to the full-screen view. |
+| **Heat Limit** | Ceiling drops to the mode's second rung | `thermal=on` in the debug `quality_test.conf`, or a real `SEVERE` status |
 
 ---
 
@@ -688,7 +695,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
   1. Path & Connection: direct vs relay from the selected candidate pair, local network type, RTT ms, transport (DTLS) state, DTLS and SRTP cipher.
   2. Network Quality: bandwidth estimate (`availableOutgoingBitrate`), Tx/Rx Mbps, video-only send bitrate, video/audio packet loss %, video/audio jitter ms.
   3. Video Pipeline: codec, encoder implementation and whether it is hardware, decoder implementation, outgoing/incoming resolution & FPS, `qualityLimitationReason` and resolution changes, average QP, received packets, decoded frames, dropped frames, freeze count.
-  4. Camera Target: mode, current rung, reason (`net`, `qp`, `heat`, `mode`, or `debug`), climb wait, and any debug cap.
+  4. Camera Target: mode, current rung, reason (`net`, `heat`, `mode`, or `debug`), climb wait, and any debug cap.
   5. Device: thermal status (last value from `ThermalMonitor`), memory PSS MB.
   6. Recovery Events: ICE restarts, watchdog triggers.
 * **Display:** Styled text with section headings and a health colour per value (green / amber / red) for RTT (<150 / <300 ms), loss (<2 / <5 %), FPS (≥24 / ≥12), freezes, and thermal status.
@@ -707,7 +714,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 ### 10.6 7-Level Back-Gesture Hierarchy
 * Priority 1: Close Developer Diagnostics Overlay.
 * Priority 2: Dismiss Settings Bottom Sheet.
-* Priority 3: Active Call $\rightarrow$ Enter Picture-in-Picture (PiP); while screen sharing, move to background instead. Pressing Home during a call (not sharing) also enters PiP.
+* Priority 3: Active Call $\rightarrow$ Try Picture-in-Picture (PiP), including while screen sharing starts or is active. If Android refuses PiP, Back moves the call to the background. Home also requests PiP during a call.
 * Priority 4: Outgoing Call Ringing $\rightarrow$ Cancel Call.
 * Priority 5: Incoming Call Ringing $\rightarrow$ Decline Call.
 * Priority 6: Pairing Steps in Progress $\rightarrow$ Return to Step 1.
@@ -716,11 +723,12 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 ### 10.7 Call Screen (v2.0.0)
 Full UI rules live in `docs/ui/ui.md`; the implemented behaviour is:
 * **Full Screen:** Edge-to-edge (`setDecorFitsSystemWindows(false)`, cutout mode short edges). During a call the status bar is hidden (swipe to reveal it briefly) and the remote video bleeds under the system bars.
-* **Self Preview:** 100 × 178 dp (9:16) floating preview with 16 dp rounded corners, drawn by a GL shader (`org.webrtc.roundedVideoDrawer`) on a translucent `SurfaceView`, because `SurfaceView` ignores outline clipping. It can be dragged and snaps to the nearer long edge, keeping its height; within 10 % of the top or bottom it snaps to the corner.
-* **No Blink:** Video surfaces are never hidden mid-call (toggling a `SurfaceView` recreates its surface); InCall → InCall updates run without a screen transition.
+* **Self Preview:** A `TextureView` renders the 100 × 178 dp preview using WebRTC's `EglRenderer`. The view's outline clips it to a 16 dp radius regardless of video resolution. It can be dragged and snaps to the nearer long edge or to a corner when close to the top or bottom.
+* **Rendering and Focus:** The full-screen `SurfaceView` has hardware scaling disabled so camera rung changes keep the same surface size. The `TextureView` uses aspect-fill. Swapping the views redirects the tracks and mirrors whichever renderer shows the local front camera. The back camera, screen share, and transmitted video keep their original orientation. Turning the camera off or losing it returns the peer's video to full screen.
+* **Picture-in-Picture:** The full-screen renderer shows the peer. The preview and controls are hidden. Opening the app restores the call UI with any active screen share still running.
 * **Controls Dock:** Button size scales with screen width (`(shortSide − 80 dp) / 5`, at least the touch target), icons scale with it, and the dock fades with an alpha animator.
 * **Top Chrome:** Timer pill sized to its content and scaled by screen width; when controls are hidden and the peer is muted, only a bare mute icon remains.
-* **Remote Video Paused / Camera Off:** Full-screen cover; when paused, the last remote frame stays visible, dimmed.
+* **Remote Video Paused / Camera Off:** The cover follows the peer video, filling the screen or clipping to the rounded preview. On pause, it dims the last frame. Swapping while paused shows a solid cover until the peer video resumes.
 * **Connecting:** Spinner drawn as a ring around the avatar.
 
 ### 10.8 Minimalist Video Quality Selector & Network Telemetry Dot

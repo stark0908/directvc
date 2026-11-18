@@ -1,11 +1,14 @@
 package com.directvc.ui
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import com.directvc.MainActivity
 import com.directvc.R
 import com.directvc.app.DirectVcApplication
@@ -30,6 +33,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.time.Duration
@@ -53,11 +57,22 @@ class ShadowIdentitySigner {
 @Implements(MainActivity::class, isInAndroidSdk = false)
 class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
     @RealObject private lateinit var activity: MainActivity
+    var pipAllowed = true
+    var movedToBack = false
+
     @Implementation fun onCreate(bundle: Bundle?) {
         MethodHandles.privateLookupIn(MainActivity::class.java, MethodHandles.lookup())
             .findSpecial(AppCompatActivity::class.java, "onCreate",
                 MethodType.methodType(Void.TYPE, Bundle::class.java), MainActivity::class.java)
             .invokeWithArguments(activity, bundle)
+    }
+
+    @Implementation override fun enterPictureInPictureMode(params: PictureInPictureParams): Boolean =
+        pipAllowed && super.enterPictureInPictureMode(params)
+
+    @Implementation override fun moveTaskToBack(nonRoot: Boolean): Boolean {
+        movedToBack = true
+        return super.moveTaskToBack(nonRoot)
     }
 }
 
@@ -65,7 +80,31 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
-    @Test fun liveStatsNeedThreeFreshSamplesAndIgnoreLateOrDuplicateCallbacks() {
+    @Test fun backDuringACallMovesTheTaskOnlyWhenPipIsRefused() {
+        for (sharing in listOf(false, true)) {
+            val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+            val shadow = Shadow.extract<ShadowMediaActivity>(activity)
+            MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
+                .set(activity, UiState.InCall(isScreenSharing = sharing))
+            MainActivity::class.java.getDeclaredMethod("setupBackPressAndPip").apply { isAccessible = true }.invoke(activity)
+            (activity.lifecycle as LifecycleRegistry).handleLifecycleEvent(Lifecycle.Event.ON_START)
+
+            shadow.pipAllowed = false
+            MainActivity::class.java.getDeclaredMethod("onUserLeaveHint").apply { isAccessible = true }.invoke(activity)
+            assertFalse(shadow.movedToBack)
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertTrue(shadow.movedToBack)
+            assertFalse(activity.isInPictureInPictureMode)
+
+            shadow.movedToBack = false
+            shadow.pipAllowed = true
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertTrue(activity.isInPictureInPictureMode)
+            assertFalse(shadow.movedToBack)
+        }
+    }
+
+    @Test fun liveStatsNeedTenSecondsOfFreshEstimatesAndIgnoreLateOrDuplicateCallbacks() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
         graph.storage.setVideoQualityMode(VideoQualityMode.HD)
@@ -97,8 +136,11 @@ class MainActivityMediaTest {
         val looper = shadowOf(Looper.getMainLooper())
         fun report(frames: Long, qpSum: Long = frames * 30) = RTCStatsReport(0, mapOf(
             "transport" to RTCStats(0, "transport", "transport", mapOf("selectedCandidatePairId" to "pair")),
-            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 500_000)),
-            "video" to RTCStats(0, "outbound-rtp", "video", mapOf("kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum))
+            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 400_000)),
+            "video" to RTCStats(0, "outbound-rtp", "video", mapOf("kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum)),
+            "peerAudio" to RTCStats(0, "inbound-rtp", "peerAudio", mapOf("kind" to "audio", "packetsReceived" to frames)),
+            "peerVideo" to RTCStats(0, "inbound-rtp", "peerVideo",
+                mapOf("kind" to "video", "packetsReceived" to frames, "framesDecoded" to frames))
         ))
 
         fun nextCallback(): (RTCStatsReport) -> Unit {
@@ -129,9 +171,16 @@ class MainActivityMediaTest {
             flushStats()
             assertEquals(30.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
             assertEquals(QualityRung.P720_30, rungs.last())
-            nextCallback()(report(150))
+            repeat(8) { index ->
+                val frames = 150L + index * 30L
+                nextCallback()(report(frames, 3_600L + (frames - 120L) * 40L))
+                flushStats()
+                assertEquals(QualityRung.P720_30, rungs.last())
+            }
+            assertEquals(40.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
+            nextCallback()(report(390, 14_400))
             flushStats()
-            assertEquals(QualityRung.P270_30, rungs.last())
+            assertEquals(QualityRung.P360_30, rungs.last())
 
             val afterReplacement = nextCallback()
             engineToken.set(graph, graph.callCallbacks.newEngine(attempt))
@@ -189,10 +238,13 @@ class MainActivityMediaTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(VideoQualityMode.SD to QualityRung.P540_30, outputs.last())
         assertEquals(VideoQualityMode.FHD, graph.storage.getVideoQualityMode())
+        channel.deliver(JSONObject().put("t", "quality_pref").put("pref", "1080p").put("call_id", "call"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(VideoQualityMode.FHD to QualityRung.P1080_30, outputs.last())
         chrome.detach()
     }
 
-    @Test fun cameraOffAfterExpandingLocalVideoRestoresPeerToVisibleSurface() {
+    @Test fun cameraToggleAndCameraLossRestorePeerToVisibleSurface() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
@@ -225,17 +277,23 @@ class MainActivityMediaTest {
         invoke("bindViews")
         val render = MainActivity::class.java.getDeclaredMethod("setUiState", UiState::class.java).apply { isAccessible = true }
         val detach = graph.screen.observe { render.invoke(activity, it) }
-        views.localVideoView.performClick()
-        assertTrue(local.isLocalVideoExpanded)
-        assertSame(views.remoteVideoView, localSink)
-        assertSame(views.localVideoView, peerSink)
+        fun assertPeerRestoredAfter(turnCameraOff: () -> Unit) {
+            views.localPreview.performClick()
+            assertTrue(local.isLocalVideoExpanded)
+            assertSame(views.remoteVideoView, localSink)
+            assertSame(views.localVideoView, peerSink)
+            turnCameraOff()
+            assertTrue(graph.mediaController.state.cameraOff)
+            assertFalse("Camera off must restore remote focus", local.isLocalVideoExpanded)
+            assertSame(views.remoteVideoView, peerSink)
+            assertSame(views.localVideoView, localSink)
+            assertEquals(View.VISIBLE, views.remoteVideoView.visibility)
+            assertEquals(View.GONE, views.localPreview.visibility)
+        }
+        assertPeerRestoredAfter { views.btnCameraToggle.performClick() }
         views.btnCameraToggle.performClick()
-        assertTrue(graph.mediaController.state.cameraOff)
-        assertFalse("Camera off must restore remote focus", local.isLocalVideoExpanded)
-        assertSame(views.remoteVideoView, peerSink)
-        assertSame(views.localVideoView, localSink)
-        assertEquals(View.VISIBLE, views.remoteVideoView.visibility)
-        assertEquals(View.GONE, views.localVideoView.visibility)
+        assertFalse(graph.mediaController.state.cameraOff)
+        assertPeerRestoredAfter(graph::onCameraLost)
         detach()
         chrome.detach()
     }
@@ -280,6 +338,44 @@ class MainActivityMediaTest {
         assertTrue(graph.mediaController.state.cameraEnabled)
         assertFalse("Unlock must clear the peer's paused overlay",
             messages.last { it.getString("t") == "video_paused" }.getBoolean("on"))
+    }
+
+    @Test fun homeWhileProjectionStartsDoesNotSendCameraPausedAndActiveSharingCanEnterPip() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        val graph = app.graph
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        val media = graph.mediaController
+        media.begin("call", true)
+        media.attachEngine("call", object : IWebRtcEngine by TestWebRtcEngine() {
+            override val isCipherVerified = true
+        })
+        media.focus("call", true)
+        val request = requireNotNull(media.requestShare("call"))
+        assertTrue(media.consent(request, true))
+        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
+        graph.dataChannelController.channelWrapper = channel
+
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        val currentState = MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
+        fun lifecycle(name: String) {
+            MainActivity::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(activity)
+        }
+        currentState.set(activity, media.state.applyTo(UiState.InCall()))
+        // Android can pause the Activity before dispatching the PiP mode change.
+        lifecycle("onPause")
+        assertFalse(channel.sentJsons.any { it.getString("t") == "video_paused" && it.getBoolean("on") })
+        assertTrue((currentState.get(activity) as UiState.InCall).isScreenSharing)
+        graph.toggleCamera()
+        assertTrue(media.state.cameraOff)
+        media.serviceResult(request, true) {}
+        assertTrue(channel.sentJsons.last { it.getString("t") == "camera" }.getBoolean("on"))
+        currentState.set(activity, media.state.applyTo(UiState.InCall()))
+        lifecycle("onUserLeaveHint")
+        assertTrue(activity.isInPictureInPictureMode)
+        assertTrue(media.state.sharing)
+        media.projectionStopped(request)
+        assertFalse(channel.sentJsons.last { it.getString("t") == "camera" }.getBoolean("on"))
     }
 
     @Test fun proximitySensorHeldOnlyWhileEveryVideoIsOff() {

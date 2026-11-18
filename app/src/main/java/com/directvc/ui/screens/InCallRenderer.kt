@@ -9,6 +9,7 @@ import com.directvc.app.UiLocalState
 internal class InCallRenderer(private val views: ScreenViews, private val dispatch: (UiAction) -> Unit, private val local: UiLocalState, private val chrome: CallChromeRenderer) {
     fun render(model: ScreenModel) {
         val state = model.state as UiState.InCall
+        if (state.isCameraOff) local.isLocalVideoExpanded = false
         val attemptId = model.callAttemptId
         views.btnEndCall.setOnClickListener { attemptId?.let { dispatch(UiAction.CancelCall(it)) } }
         views.waitingLayout.visibility = View.GONE
@@ -52,7 +53,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
             chrome.cancelControlsAutoHide()
             views.controlsLayout.visibility = View.GONE
             chrome.renderActiveCallEndButton()
-            views.localVideoView.visibility = View.GONE
+            views.localPreview.visibility = View.GONE
             views.tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
             views.pbNetworkDrop.visibility = View.GONE
             views.tvCallTimer.visibility = View.GONE
@@ -70,7 +71,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
         views.tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
 
         views.remoteVideoView.visibility = if (state.isVideo) View.VISIBLE else View.GONE
-        views.localVideoView.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
+        views.localPreview.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
         chrome.applyVideoFocusLayout()
 
         chrome.renderRemoteVideoOverlay(state)

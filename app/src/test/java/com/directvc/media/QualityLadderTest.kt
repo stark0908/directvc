@@ -1,32 +1,43 @@
 package com.directvc.media
 
 import com.directvc.media.QualityRung.*
+import com.directvc.media.VideoQualityMode.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QualityLadderTest {
-    @Test fun thresholdsAreInclusiveAndZeroUsesTheFloor() {
-        val edges = listOf(
-            Triple(160, P144_15, P144_30),
-            Triple(240, P144_30, P180_30),
-            Triple(400, P180_30, P270_30),
-            Triple(550, P270_30, P360_30),
-            Triple(850, P360_30, P540_30),
-            Triple(1_500, P540_30, P720_30),
-            Triple(3_000, P720_30, P1080_30)
+    @Test fun eachModeUsesItsExpectedRungsAndOutputSizes() {
+        val sizes = mapOf(
+            FHD to mapOf(P1080_30 to 1920, P540_30 to 960, P270_30 to 480, P144_15 to 256),
+            HD to mapOf(P720_30 to 1280, P360_30 to 640, P144_15 to 256),
+            SD to mapOf(P540_30 to 960, P270_30 to 480, P144_15 to 256)
         )
-        assertEquals(P144_15, QualityLadder.rungFor(0, VideoQualityMode.FHD))
-        for ((threshold, below, at) in edges) {
-            assertEquals(below, QualityLadder.rungFor(threshold - 1, VideoQualityMode.FHD))
-            assertEquals(at, QualityLadder.rungFor(threshold, VideoQualityMode.FHD))
+        for ((mode, expectedWidths) in sizes) {
+            val capture = if (mode == FHD) 1920 to 1080 else 1280 to 720
+            val path = QualityLadder.pathFor(mode)
+            assertEquals(expectedWidths.keys.toList(), path.descending)
+            for ((rung, width) in expectedWidths) {
+                assertEquals(width to rung.height, rung.outputSize(capture.first, capture.second))
+                assertEquals(rung.height to width, rung.outputSize(capture.second, capture.first))
+            }
         }
     }
 
-    @Test fun bandwidthCannotRaiseTheRungAboveTheMode() {
-        assertEquals(P540_30, QualityLadder.rungFor(10_000, VideoQualityMode.SD))
-        assertEquals(P720_30, QualityLadder.rungFor(10_000, VideoQualityMode.HD))
-        assertEquals(P1080_30, QualityLadder.rungFor(10_000, VideoQualityMode.FHD))
+    @Test fun eachModeUsesTheAgreedDropAndClimbLevels() {
+        assertEquals(120, QualityLadder.EMERGENCY_KBPS)
+        val levels = mapOf(
+            SD to Triple(listOf(300, 150, null), 800, 400),
+            HD to Triple(listOf(450, 250, null), 1_000, 600),
+            FHD to Triple(listOf(1_500, 400, 150, null), 3_000, 1_000)
+        )
+        for ((mode, expected) in levels) {
+            val (drops, topClimb, floorExit) = expected
+            val path = QualityLadder.pathFor(mode)
+            assertEquals(drops, path.descending.map(path::dropKbps))
+            assertEquals(topClimb, path.topClimbKbps)
+            assertEquals(floorExit, path.floorExitKbps)
+        }
     }
 
     @Test fun sizesKeepOrientationAndFitBothCaptureFormats() {
