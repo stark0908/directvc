@@ -2,7 +2,7 @@
 
 DirectVC is a native Android app for encrypted, peer-to-peer calls between two paired devices. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
-Current release: **2.0.1** (Android version code **15**).
+Current release: **2.1.0** (Android version code **16**).
 
 The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
 
@@ -63,19 +63,38 @@ From the repository root:
 Outputs:
 
 - Debug: `app/build/outputs/apk/debug/app-debug.apk`
-- Release without signing configuration: `app/build/outputs/apk/release/app-release-unsigned.apk`
+- Release, signed (when `keystore.properties` exists): `app/build/outputs/apk/release/app-release.apk`
+- Release without signing configuration: `app/build/outputs/apk/release/app-release-unsigned.apk` (cannot be installed)
 
 Debug builds use application ID `com.directvc.debug`; release builds use `com.directvc`. They have separate app data and pairings. Release minification is currently disabled.
 
 Debug builds also log a per-second `CALL_QUALITY` line (`adb logcat -s DirectVC`) and read optional quality test controls from `quality_test.conf` in the app's files directory (`cap_kbps=`, `rung=`, `thermal=on|off`). See [the phone test plan](docs/CALL_QUALITY_PHONE_TESTS.md).
 
-For a signed release, copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` and configure your release keystore before building. Keep the signing key and passwords outside version control.
+### Release signing
 
-Install the debug APK on each connected target phone:
+Releases from 2.1.0 on are signed. Android only installs an update signed with the same key, so every future release must use the same keystore. If the key is lost, the app must be uninstalled and both phones paired again.
+
+- The keystore lives outside the repository in `~/.directvc-keys/directvc-release.jks` (alias `directvc_release`, PKCS12). A copy of the matching `keystore.properties` is kept next to it.
+- `keystore.properties` in the repository root points Gradle at the keystore. It is gitignored; never commit it, the keystore, or the password.
+- Keep an offline backup of `~/.directvc-keys/` (for example on an encrypted USB drive).
+- To set up a new machine, copy `~/.directvc-keys/keystore.properties` to the repository root, or start from [keystore.properties.example](keystore.properties.example).
+
+The release certificate's SHA-256 is `73d953480199f8a3fcadbcea8dc8f926dab7dc73bfccc0e759d15c0490ea41d9`. Check that a release APK is signed with it:
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+$ANDROID_HOME/build-tools/<version>/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 ```
+
+### Install
+
+The release app (`com.directvc`) and the debug app (`com.directvc.debug`) are separate apps with separate pairings. Moving from the debug app to the release app needs one new pairing on both phones.
+
+```bash
+adb install -r app/build/outputs/apk/release/app-release.apk   # release
+adb install -r app/build/outputs/apk/debug/app-debug.apk       # debug
+```
+
+Users compare the APK's SHA-256 (from `SHA256SUMS` in the GitHub release) on a call before the first install.
 
 ## Build and update the Azure server
 
@@ -166,7 +185,7 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The latest recorded verification on 2026-11-09 passed 120 Android unit tests, both APK builds, and Android lint with zero errors and 164 warnings. Go race tests and vet passed for the unchanged server during v1.3.1 verification. Passing automated checks does not establish physical-device reliability.
+The latest recorded verification on 2026-11-18 (v2.1.0) passed 324 Android unit tests (4 skipped), both APK builds, and Android lint with zero errors and 47 warnings. The server is unchanged since v1.3.1, where Go race tests and vet passed. Passing automated checks does not establish physical-device reliability.
 
 Device acceptance procedures:
 
