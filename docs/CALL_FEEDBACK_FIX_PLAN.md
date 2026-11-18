@@ -216,7 +216,59 @@ Q1–Q4 confirmed by the user (2026-11-19): HD still bad at 360p → 144p15; one
 
 Not in this round: review point 1 (screen capture reporting success without a display) is unproven; leave it unless the phone test shows the first-share failure again.
 
+## Round 3 (2026-11-19): tune the ladder for SD and HD
+
+Round 2 (Steps 9–12) is implemented (`e89998c` … `ba8789e`; 331 unit tests pass, lint 0 errors). Phone checks still open.
+
+The user will be in **SD (540p) about 95 % of the time**, otherwise HD (720p). Optimise those two; FHD stays as is (rarely used, untested).
+
+A rough replay of the 32-minute S24 log (one estimate per 10 s) through the Round 2 ladders gave:
+
+| Ladder | Cellular, 24 min | Wi-Fi, 34 min |
+|---|---|---|
+| SD now (drop 400 / climb 900) | 10 switches, 82 % at 540p | 5 switches, 92 % at 540p |
+| SD proposed (drop 300 / climb 800) | 10 switches, 87 % at 540p | 5 switches, 97 % at 540p |
+| HD now (drop 700 / climb 1500) | 20 switches, 59 % at 720p | 12 switches, 77 % at 720p |
+| HD proposed (drop 450 / climb 1000) | 12 switches, 75 % at 720p | 9 switches, 90 % at 720p |
+
+The logic does not change. Only the levels change, and the drop levels move from the rung to each mode's path, so the same rung (540p) can have a different level in SD (top) and FHD (middle step).
+
+### Decision D7: levels per mode (provisional, calibrate in the phone test)
+
+| Mode | Path | Drop below (10 s avg): top / middle | Climb to top (5 s avg) | Floor exit to middle (10 s avg) |
+|---|---|---|---|---|
+| **SD** | 540p30 → 270p30 → 144p15 | **300** / 150 kbps | **800 kbps** | 400 kbps |
+| **HD** | 720p30 → 360p30 → 144p15 | **450** / 250 kbps | **1.0 Mbps** | 600 kbps |
+| FHD | 1080p30 → 540p30 → 270p30 → 144p15 | 1.5 Mbps / 400 / 150 kbps (unchanged) | 3.0 Mbps (unchanged) | 1.0 Mbps (unchanged) |
+
+Unchanged: emergency (< 120 kbps for 5 s → 144p15), anti-bounce 5 → 10 → 20 s with 60 s reset, start at the top, MODE raise jumps to the new top, heat ceiling = the middle step, no QP guard, no probing / no retry safety net.
+
+### Step 13: Per-mode levels
+
+- [ ] `app/src/main/java/com/directvc/media/QualityLadder.kt`:
+  - remove `dropKbps` from `QualityRung` (keep `height`, `fps`, `outputSize`);
+  - give `Path` its drop levels per rung (e.g. a `Map<QualityRung, Int>` or a list parallel to `descending`) and a `dropKbps(rung)` function; the floor has none;
+  - set the D7 values for SD, HD and FHD in the `paths` table. All values in this one place, marked provisional.
+- [ ] `app/src/main/java/com/directvc/media/LadderController.kt`: in `nextRung`, use `path.dropKbps(rung)` instead of `rung.dropKbps`. No other logic change.
+- [ ] Tests:
+  - `QualityLadderTest.kt`: replace the per-rung level check (line ~31) with per-mode checks of every D7 value;
+  - `LadderControllerTest.kt`: update the SD/HD numbers; add: SD at 540p holds at a 350 kbps average but drops at 290 kbps; FHD at 540p drops at 390 kbps (different level for the same rung); HD at 720p holds at 500 kbps, drops at 440 kbps; SD climbs 270p → 540p at an 800 kbps 5 s average; HD climbs 360p → 720p at 1.0 Mbps.
+  - Keep all other Round 2 tests passing unchanged.
+- [ ] `DESIGN.md` §4.3: replace the single "Drop below" row with the per-mode table from D7; mention the levels are tuned for SD/HD and FHD is untested.
+- [ ] `JAVA_HOME=/path/to/jdk ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon`: green, lint 0 errors.
+- [ ] Commit: `fix(media): tune SD and HD ladder levels per mode`.
+- [ ] Report briefly: commit, test/lint results.
+
+### Step 14: Phone calibration ⛔ (ask the user first)
+
+- [ ] Debug build on the S24 (`RZCY81J6EBT`) and the second phone; the user starts the calls.
+- [ ] One SD call and one HD call on cellular, about 15–20 minutes each; optionally one on Wi-Fi.
+- [ ] From `adb logcat -s DirectVC | grep CALL_QUALITY` (one line per second): count switches, time at each rung, whether it climbs back after a dip, and how long it stays at the middle step.
+- [ ] Also check the Round 1–2 phone items (self-view shape, no black flash, mirror, PiP while sharing, Back with PiP refused, camera loss while swapped).
+- [ ] Report the numbers to the user; any further level change is the user's decision. Then release 2.1.1 only when the user asks.
+
 ## Order
 
 Round 1: Step 1 → Step 8 (done, phone checks open).
-Round 2: Step 9 → Step 10 → Step 11 → Step 12.
+Round 2: Step 9 → Step 10 → Step 11 → Step 12 (done, phone checks open).
+Round 3: Step 13 → Step 14 ⛔.
