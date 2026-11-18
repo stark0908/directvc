@@ -48,7 +48,7 @@ class TestWebRtcEngine : IWebRtcEngine {
     var audioTransmissionEnabled = true
     var videoTransmissionEnabled = true
 
-    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {}
+    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int?) {}
     override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
         createOfferCount++
         lastOfferWasIceRestart = isIceRestart
@@ -65,7 +65,6 @@ class TestWebRtcEngine : IWebRtcEngine {
     override fun setVideoEnabled(enabled: Boolean) { videoTransmissionEnabled = enabled }
     override fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler?) {}
     override fun requestKeyframe() {}
-    override fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {}
     override fun startScreenShare(mediaProjectionPermissionResultData: Intent, targetWidth: Int, targetHeight: Int, projectionCallback: MediaProjection.Callback) {}
     override fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {}
     override fun setScreenShareTrackEnabled(enabled: Boolean) {}

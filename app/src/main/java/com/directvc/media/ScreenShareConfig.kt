@@ -5,16 +5,14 @@ import kotlin.math.roundToInt
 
 /**
  * Section 3.4, 3.5 & 4.3: Screen Sharing Configuration:
- * - Target FPS: 60 FPS (motion) / 15 FPS (static)
- * - Bitrate: Target 4.0 Mbps (range 0.5 to 6.0 Mbps)
+ * - Target FPS: 30 FPS (motion) / 15 FPS (static)
+ * - Bitrate: up to 6.0 Mbps, using the current bandwidth estimate
  * - Priority: MAINTAIN_RESOLUTION (preserves resolution over frame rate to keep text razor-sharp)
  * - Dimensions: Universal 16-pixel / even macroblock alignment without phone-model specific branches.
  * - Never scales up smaller displays.
  * - Recalculated on rotation.
  */
 object ScreenShareConfig {
-    const val BITRATE_MIN_BPS = 500_000       // 0.5 Mbps
-    const val BITRATE_TARGET_BPS = 4_000_000  // 4.0 Mbps
     const val BITRATE_MAX_BPS = 6_000_000     // 6.0 Mbps
 
     const val FPS_MOTION = 30

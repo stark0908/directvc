@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.directvc.BuildConfig
 import com.directvc.call.IceCandidateDescriptor
+import com.directvc.ui.CallDiagnosticsCollector
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
@@ -139,7 +140,7 @@ object DeviceLog {
     /**
      * Core logging dispatcher running strictly on background executor.
      */
-    private fun logEntry(eventName: String, details: String) {
+    private fun logEntry(eventName: String, details: String, showDebugStatus: Boolean = true) {
         val safeDetails = sanitize(details)
         val timestamp = dateFormat.format(Date())
         val formattedLine = "$timestamp [$eventName] $safeDetails"
@@ -150,10 +151,12 @@ object DeviceLog {
                 Log.d("DirectVC", "[$eventName] $safeDetails")
             } catch (_: Throwable) {}
 
-            val statusSummary = "[$eventName] $safeDetails"
-            try {
-                onDebugStatusListener?.invoke(statusSummary)
-            } catch (_: Throwable) {}
+            if (showDebugStatus) {
+                val statusSummary = "[$eventName] $safeDetails"
+                try {
+                    onDebugStatusListener?.invoke(statusSummary)
+                } catch (_: Throwable) {}
+            }
         }
 
         // Asynchronously write to disk
@@ -391,6 +394,32 @@ object DeviceLog {
                            videoLoss: Double, audioLoss: Double) {
         logEntry("RECEIVE_PIPELINE", "packets=$packets frames=$frames decoder=$decoder rtt_ms=$rttMs bwe_kbps=$bweKbps " +
             String.format(Locale.US, "video_loss_pct=%.1f audio_loss_pct=%.1f", videoLoss, audioLoss))
+    }
+
+    fun logCallQuality(s: CallDiagnosticsCollector.Snapshot) {
+        val quality = s.cameraQuality ?: return
+        val rung = quality.rung
+        logEntry("CALL_QUALITY",
+            "mode=${quality.mode} rung=${rung.height}p${rung.fps} reason=${quality.reason} " +
+                "climb_wait_s=${quality.climbWaitSeconds} cap_kbps=${quality.debugCapKbps ?: "unknown"} " +
+                "bwe_kbps=${s.availableOutgoingKbps ?: "unknown"} video_kbps=${s.videoTxKbps} " +
+                "tx_res=${s.txResolution} rx_res=${s.rxResolution} limit=${s.qualityLimitation} " +
+                "rtt_ms=${s.rttMs} net=${s.localNetworkType} decoder_frames=${s.decodedVideoFrames} freezes=${s.freezeCount} " +
+                String.format(Locale.US, "tx_fps=%.1f rx_fps=%.1f qp=%.1f video_loss_pct=%.1f", s.txFps, s.rxFps, s.avgQp, s.videoLossPct),
+            showDebugStatus = false)
+    }
+
+    fun logHandoverEvent(event: String, network: String? = null) {
+        logEntry("HANDOVER", if (network == null) "event=$event" else "event=$event network=$network", showDebugStatus = false)
+    }
+
+    internal fun logHandoverPath(path: com.directvc.call.IceDiagnostics.HandoverPath) {
+        logEntry("HANDOVER", "event=ICE_PATH selected=${path.selected} cellular_backups=${path.cellularBackups} " +
+            "succeeded_backups=${path.succeededBackups}", showDebugStatus = false)
+    }
+
+    fun logRemoteVideoGap(gapMs: Long) {
+        logEntry("HANDOVER", "event=REMOTE_VIDEO_RESUMED gap_ms=$gapMs", showDebugStatus = false)
     }
 
     fun logRecovery(step: String) {

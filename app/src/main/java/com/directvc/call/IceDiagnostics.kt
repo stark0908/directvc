@@ -16,6 +16,22 @@ data class IceCandidateDescriptor(
 object IceDiagnostics {
     private val ipv4Address = Regex("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")
 
+    internal data class HandoverPath(val selected: String, val cellularBackups: Int, val succeededBackups: Int)
+
+    internal fun handoverPath(report: RTCStatsReport): HandoverPath {
+        val stats = report.statsMap
+        fun localNetwork(pair: org.webrtc.RTCStats?): String {
+            val local = pair?.members?.get("localCandidateId") as? String
+            return allowed(stats[local]?.members?.get("networkType") as? String ?: "", NETWORK_TYPES)
+        }
+        val selected = stats.values.firstNotNullOfOrNull { stat ->
+            if (stat.type == "transport") stat.members["selectedCandidatePairId"] as? String else null
+        }
+        val backups = stats.values.filter { it.type == "candidate-pair" && it.id != selected && localNetwork(it) == "CELLULAR" }
+        return HandoverPath(localNetwork(stats[selected]), backups.size,
+            backups.count { it.members["state"] == "succeeded" })
+    }
+
     fun parseCandidate(candidateSdp: String): IceCandidateDescriptor {
         val fields = candidateSdp.removePrefix("a=").trim().split(Regex("\\s+"))
         val typeAt = fields.indexOf("typ")

@@ -6,13 +6,21 @@ import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import com.directvc.BuildConfig
 import com.directvc.media.AudioConfig
+import com.directvc.media.BitrateBounds
+import com.directvc.media.CameraFloorProcessor
 import com.directvc.media.CodecErrorHandler
 import com.directvc.media.CodecUtils
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
 import com.directvc.media.ScreenShareConfig
+import com.directvc.media.QualityRung
 import com.directvc.media.VideoConfig
+import com.directvc.media.VideoOutputController
+import com.directvc.media.VideoOutputSink
+import com.directvc.media.VideoQualityMode
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Enumerator
@@ -29,7 +37,6 @@ import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtcCertificatePem
 import org.webrtc.RtpParameters
-import org.webrtc.RtpSender
 import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
@@ -40,6 +47,7 @@ import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.concurrent.atomic.AtomicLong
 
 interface WebRtcEventListener {
     fun onLocalDescriptionCreated(sdp: SessionDescription)
@@ -66,7 +74,7 @@ interface IWebRtcEngine {
     fun attachRemoteSink(sink: VideoSink) {}
     fun detachSinks() {}
     fun isIceConnectingOrConnected(): Boolean = false
-    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
+    fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int? = VideoConfig.BITRATE_TARGET_WIFI_5G_BPS)
     fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean = false)
     fun createAnswer(sdpObserver: SdpObserver)
     fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver)
@@ -76,8 +84,7 @@ interface IWebRtcEngine {
     fun setVideoEnabled(enabled: Boolean)
     fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null)
     fun requestKeyframe()
-    fun setVideoQualityMode(is1080p: Boolean) {}
-    fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int)
+    fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int? = null) {}
     fun startScreenShare(
         mediaProjectionPermissionResultData: Intent,
         targetWidth: Int,
@@ -128,10 +135,54 @@ class WebRtcEngine(
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var screenTextureHelper: SurfaceTextureHelper? = null
     private var audioDeviceModule: JavaAudioDeviceModule? = null
-    private var is1080pMode: Boolean = false
+    private val videoOutput = VideoOutputController(object : VideoOutputSink {
+        override fun adaptOutput(width: Int, height: Int, fps: Int, cameraFloor: Boolean) {
+            val source = videoSource ?: return
+            if (cameraFloor) source.setVideoProcessor(CameraFloorProcessor(width, height))
+            source.adaptOutputFormat(width, height, fps)
+            if (!cameraFloor) source.setVideoProcessor(null)
+        }
+
+        override fun updateBitrate(bounds: BitrateBounds): Boolean =
+            peerConnection?.setBitrate(bounds.minBps, bounds.startBps, bounds.maxBps) == true
+
+        override fun updateSender(bounds: BitrateBounds, fps: Int, sharing: Boolean): Boolean {
+            val pc = peerConnection ?: return false
+            val preference = if (sharing) ScreenShareConfig.DEGRADATION_PREFERENCE else VideoConfig.CAMERA_DEGRADATION_PREFERENCE
+            return applyVideoSenderParameters(pc, bounds, preference, fps)
+        }
+
+        override fun changeCameraFormat(preferFhd: Boolean): Pair<Int, Int> {
+            val (width, height, fps) = selectCameraResolution(preferFhd)
+            try {
+                videoCapturer?.changeCaptureFormat(width, height, fps)
+            } catch (e: Exception) {
+                com.directvc.log.DeviceLog.logError("CameraCaptureFormat", e.javaClass.simpleName)
+            }
+            return width to height
+        }
+
+        override fun selectScreenFormat(targetWidth: Int, targetHeight: Int): Triple<Int, Int, Int> {
+            val activeEncoder = encoderFactory.supportedHardware.let {
+                if (it.hasH265) it.h265EncoderName else it.h264EncoderName
+            }
+            return CodecUtils.selectScreenShareResolution(activeEncoder, targetWidth, targetHeight)
+        }
+    })
 
     private var localSink: VideoSink? = null
     private var remoteSink: VideoSink? = null
+    private val debugRemoteFrames: VideoSink? = if (BuildConfig.DEBUG) {
+        val lastFrameMs = AtomicLong(-1L)
+        VideoSink {
+            if (!isClosed) {
+                val now = SystemClock.elapsedRealtime()
+                val previous = lastFrameMs.getAndSet(now)
+                if (previous < 0) com.directvc.log.DeviceLog.logHandoverEvent("REMOTE_VIDEO_STARTED")
+                else if (now - previous >= 250L) com.directvc.log.DeviceLog.logRemoteVideoGap(now - previous)
+            }
+        }
+    } else null
     var remoteVideoTrack: VideoTrack? = null
         private set
 
@@ -222,24 +273,14 @@ class WebRtcEngine(
         return decoderFactory.reinitializeDecoder()
     }
 
-    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int) {
+    override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int?) {
         com.directvc.log.DeviceLog.logIceNetwork(IceDiagnostics.activeNetworkType(context))
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
         )
 
-        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
-            // Continual ICE gathering (Section 2.2 & 7.2)
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
-            iceCandidatePoolSize = 2
-            disableIPv6OnWifi = false
-            maxIPv6Networks = 5
-
-            // Section 2.1 & Phase 15.2: Raise receiving timeout to 5000ms and ping interval to 2000ms
-            iceConnectionReceivingTimeout = 5000
-            iceBackupCandidatePairPingInterval = 2000
-
+        val rtcConfig = createCallIceConfig(iceServers).apply {
             // Section 3.3: Media Stream Security: Ephemeral DTLS keys, ECDSA certificates, AES-256-GCM
             try {
                 certificate = RtcCertificatePem.generateCertificate(PeerConnection.KeyType.ECDSA)
@@ -255,7 +296,6 @@ class WebRtcEngine(
 
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
-            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.DISABLED
         }
 
         val pcObserver = object : PeerConnection.Observer {
@@ -326,8 +366,10 @@ class WebRtcEngine(
                     handler.post {
                         if (!isClosed) {
                             remoteSink?.let { remoteVideoTrack?.removeSink(it) }
+                            debugRemoteFrames?.let { remoteVideoTrack?.removeSink(it) }
                             remoteVideoTrack = track
                             remoteSink?.let { track.addSink(it) }
+                            debugRemoteFrames?.let { track.addSink(it) }
                             listener.onRemoteVideoTrack(track)
                         }
                     }
@@ -350,7 +392,7 @@ class WebRtcEngine(
         }
     }
 
-    private fun setupAudioAndVideoTracks(pc: PeerConnection, startingBitrateBps: Int) {
+    private fun setupAudioAndVideoTracks(pc: PeerConnection, startingBitrateBps: Int?) {
         val f = factory ?: return
 
         // Audio setup: Opus 48 kHz mono 32 kbps CBR, DTX OFF (Section 5)
@@ -380,7 +422,7 @@ class WebRtcEngine(
             pc.addTrack(videoTrack, listOf("directvc_stream"))
 
             // Apply video bitrate bounds, starting bitrate, and degradation preference (Section 4.3)
-            configureVideoSenderParameters(pc, startingBitrateBps)
+            videoOutput.start(startingBitrateBps)
 
             // Start camera capture using zero-copy SurfaceTexture
             if (isVideoDesired) startCameraCapture()
@@ -405,31 +447,36 @@ class WebRtcEngine(
         }
     }
 
-    private fun configureVideoSenderParameters(pc: PeerConnection, startingBitrateBps: Int) {
-        val minBps = if (is1080pMode) VideoConfig.BITRATE_1080P_MIN else VideoConfig.BITRATE_720P_MIN
-        val maxBps = if (is1080pMode) VideoConfig.BITRATE_1080P_MAX else VideoConfig.BITRATE_720P_MAX
-        val initialBitrate = startingBitrateBps.coerceIn(minBps, maxBps)
-
-        pc.setBitrate(
-            VideoConfig.CONGESTION_MIN_BITRATE_BPS,
-            initialBitrate,
-            maxBps
-        )
-
+    private fun applyVideoSenderParameters(
+        pc: PeerConnection,
+        bounds: BitrateBounds,
+        degradationPreference: RtpParameters.DegradationPreference,
+        maxFramerate: Int
+    ): Boolean {
+        var foundVideo = false
+        var applied = true
         for (sender in pc.senders) {
             val track = sender.track()
             if (track is VideoTrack) {
+                foundVideo = true
                 val params = sender.parameters
-                // Section 4.3: Preserve frame rate for camera
-                params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
+                params.degradationPreference = degradationPreference
                 for (encoding in params.encodings) {
-                    encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
-                    encoding.maxBitrateBps = maxBps
-                    encoding.maxFramerate = VideoConfig.CAMERA_FPS_TARGET
+                    encoding.minBitrateBps = bounds.minBps
+                    encoding.maxBitrateBps = bounds.maxBps
+                    encoding.maxFramerate = maxFramerate
                 }
-                sender.parameters = params
+                if (!sender.setParameters(params)) applied = false
             }
         }
+        return foundVideo && applied
+    }
+
+    private fun selectCameraResolution(preferFhd: Boolean): Triple<Int, Int, Int> {
+        val activeEncoder = encoderFactory.supportedHardware.let {
+            if (it.hasH265) it.h265EncoderName else it.h264EncoderName
+        }
+        return CodecUtils.selectCameraResolution(activeEncoder, preferFhd)
     }
 
     fun startCameraCapture() {
@@ -454,10 +501,8 @@ class WebRtcEngine(
                     }
                     videoCapturer?.initialize(surfaceTextureHelper, context, videoSource?.capturerObserver)
 
-                    val activeEncoder = encoderFactory.supportedHardware.let {
-                        if (it.hasH265) it.h265EncoderName else it.h264EncoderName
-                    }
-                    val (camW, camH, camFps) = CodecUtils.selectCameraResolution(activeEncoder, is1080pMode)
+                    val (camW, camH, camFps) = selectCameraResolution(videoOutput.mode == VideoQualityMode.FHD)
+                    videoOutput.setCameraCaptureSize(camW, camH)
                     val formats = enumerator.getSupportedFormats(frontCamera)
                     val ranges = formats?.map { com.directvc.media.FpsRange(it.framerate.min, it.framerate.max) }
                     val bestRange = com.directvc.media.CameraConfigUtils.selectBestFpsRange(ranges)
@@ -504,55 +549,8 @@ class WebRtcEngine(
         }
     }
 
-    /**
-     * Dynamic HD Quality Switch (720p vs 1080p):
-     * Reconfigures camera capture format and WebRTC encoder bitrate bounds without renegotiation.
-     */
-    override fun setVideoQualityMode(is1080p: Boolean) {
-        is1080pMode = is1080p
-        if (isScreenSharing) return
-
-        val width = if (is1080p) VideoConfig.CAMERA_WIDTH_1080P else VideoConfig.CAMERA_WIDTH_720P
-        val height = if (is1080p) VideoConfig.CAMERA_HEIGHT_1080P else VideoConfig.CAMERA_HEIGHT_720P
-        val fps = VideoConfig.CAMERA_FPS_TARGET
-
-        val targetBps = if (is1080p) VideoConfig.BITRATE_1080P_TARGET else VideoConfig.BITRATE_720P_TARGET
-        val maxBps = if (is1080p) VideoConfig.BITRATE_1080P_MAX else VideoConfig.BITRATE_720P_MAX
-
-        try {
-            videoCapturer?.changeCaptureFormat(width, height, fps)
-            requestKeyframe()
-        } catch (_: Throwable) {}
-
-        peerConnection?.setBitrate(VideoConfig.CONGESTION_MIN_BITRATE_BPS, targetBps, maxBps)
-
-        for (sender in peerConnection?.senders ?: emptyList()) {
-            val track = sender.track()
-            if (track is VideoTrack) {
-                val params = sender.parameters
-                params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
-                for (encoding in params.encodings) {
-                    encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
-                    encoding.maxBitrateBps = maxBps
-                    encoding.maxFramerate = fps
-                }
-                sender.parameters = params
-            }
-        }
-    }
-
-    /**
-     * Section 6.2: Proactively scale down camera resolution (1080p -> 720p) and cap FPS
-     * before thermal throttling.
-     */
-    override fun applyThermalMitigation(scaleDownTo720p: Boolean, targetFps: Int) {
-        if (isScreenSharing) return
-        val width = if (scaleDownTo720p || !is1080pMode) VideoConfig.CAMERA_WIDTH_720P else VideoConfig.CAMERA_WIDTH_1080P
-        val height = if (scaleDownTo720p || !is1080pMode) VideoConfig.CAMERA_HEIGHT_720P else VideoConfig.CAMERA_HEIGHT_1080P
-        try {
-            videoCapturer?.changeCaptureFormat(width, height, targetFps)
-            requestKeyframe()
-        } catch (_: Throwable) {}
+    override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
+        if (!isClosed) videoOutput.setCameraOutput(mode, rung, thermalLimited, capKbps)
     }
 
     /**
@@ -579,44 +577,17 @@ class WebRtcEngine(
             screenTextureHelper = SurfaceTextureHelper.create("DirectVCScreenShareThread", eglBase.eglBaseContext)
                 ?: throw IllegalStateException("Failed to create screen capture helper")
             sc.initialize(screenTextureHelper, context, videoSource?.capturerObserver)
-            val activeEncoder = encoderFactory.supportedHardware.let {
-                if (it.hasH265) it.h265EncoderName else it.h264EncoderName
-            }
-            val (finalW, finalH, finalFps) = CodecUtils.selectScreenShareResolution(
-                activeEncoder,
-                targetWidth,
-                targetHeight
-            )
-
+            val (finalW, finalH, finalFps) = videoOutput.showScreen(targetWidth, targetHeight)
             sc.startCapture(finalW, finalH, finalFps)
             screenCapturer = sc
             isScreenSharing = true
 
-            // 3. Switch sender parameters to screen share profile:
-            // MAINTAIN_RESOLUTION, 4.0 Mbps target, 60 FPS
-            peerConnection?.setBitrate(
-                VideoConfig.CONGESTION_MIN_BITRATE_BPS,
-                ScreenShareConfig.BITRATE_TARGET_BPS,
-                ScreenShareConfig.BITRATE_MAX_BPS
-            )
-
-            for (sender in peerConnection?.senders ?: emptyList()) {
-                if (sender.track() is VideoTrack) {
-                    val params = sender.parameters
-                    params.degradationPreference = ScreenShareConfig.DEGRADATION_PREFERENCE
-                    for (encoding in params.encodings) {
-                        encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
-                        encoding.maxBitrateBps = ScreenShareConfig.BITRATE_MAX_BPS
-                        encoding.maxFramerate = finalFps
-                    }
-                    sender.parameters = params
-                }
-            }
         } catch (e: Exception) {
             com.directvc.log.DeviceLog.logError("WebRtcEngineScreenShare", e.javaClass.simpleName)
             screenCapturer = capturer
             isScreenSharing = false
             releaseScreenCapture()
+            videoOutput.showCamera()
             if (isVideoDesired && isCipherVerified && !isClosed) startCameraCapture()
             throw e
         }
@@ -625,7 +596,8 @@ class WebRtcEngine(
     override fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int) {
         if (!isScreenSharing) return
         try {
-            screenCapturer?.changeCaptureFormat(targetWidth, targetHeight, ScreenShareConfig.FPS_MOTION)
+            val (width, height, fps) = videoOutput.showScreen(targetWidth, targetHeight)
+            screenCapturer?.changeCaptureFormat(width, height, fps)
         } catch (_: Throwable) {}
     }
 
@@ -656,6 +628,7 @@ class WebRtcEngine(
         if (!isScreenSharing && screenCleanup == null) return
         isScreenSharing = false
         releaseScreenCapture()
+        videoOutput.showCamera()
 
         // Restore camera capture only if video is desired and cipher is verified
         val videoActive = !isClosed && isCipherVerified && isVideoDesired
@@ -666,24 +639,6 @@ class WebRtcEngine(
             stopCameraCapture()
         }
 
-        val targetBps = if (is1080pMode) VideoConfig.BITRATE_1080P_TARGET else VideoConfig.BITRATE_720P_TARGET
-        val maxBps = if (is1080pMode) VideoConfig.BITRATE_1080P_MAX else VideoConfig.BITRATE_720P_MAX
-
-        // Restore camera bitrate and degradation parameters
-        peerConnection?.setBitrate(VideoConfig.CONGESTION_MIN_BITRATE_BPS, targetBps, maxBps)
-
-        for (sender in peerConnection?.senders ?: emptyList()) {
-            if (sender.track() is VideoTrack) {
-                val params = sender.parameters
-                params.degradationPreference = VideoConfig.CAMERA_DEGRADATION_PREFERENCE
-                for (encoding in params.encodings) {
-                    encoding.minBitrateBps = VideoConfig.CONGESTION_MIN_BITRATE_BPS
-                    encoding.maxBitrateBps = maxBps
-                    encoding.maxFramerate = VideoConfig.CAMERA_FPS_TARGET
-                }
-                sender.parameters = params
-            }
-        }
     }
 
     override fun createOffer(sdpObserver: SdpObserver, isIceRestart: Boolean) {
@@ -812,31 +767,28 @@ class WebRtcEngine(
             }
 
             val validation = com.directvc.security.MediaSecurityValidator.validateNegotiatedCiphers(srtpCipher, dtlsCipher)
-            when (validation) {
-                is com.directvc.security.CipherValidationResult.Allowed -> {
-                    isCipherVerified = true
-                    com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
-                    val audioActive = !isClosed && isAudioDesired
-                    localAudioTrack?.setEnabled(audioActive)
-                    setVideoEnabled(isVideoDesired)
-                    try {
-                        audioDeviceModule?.setMicrophoneMute(!audioActive)
-                    } catch (_: Throwable) {}
-                    handler.post {
-                        if (!isClosed) listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
+            handler.post {
+                if (isClosed) return@post
+                com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
+                when (validation) {
+                    is com.directvc.security.CipherValidationResult.Allowed -> {
+                        isCipherVerified = true
+                        localAudioTrack?.setEnabled(isAudioDesired)
+                        setVideoEnabled(isVideoDesired)
+                        try {
+                            audioDeviceModule?.setMicrophoneMute(!isAudioDesired)
+                        } catch (_: Throwable) {}
+                        listener.onMediaCiphersVerified(srtpCipher!!, dtlsCipher!!)
                     }
-                }
-                is com.directvc.security.CipherValidationResult.Rejected -> {
-                    isCipherVerified = false
-                    localAudioTrack?.setEnabled(false)
-                    localVideoTrack?.setEnabled(false)
-                    try {
-                        audioDeviceModule?.setMicrophoneMute(true)
-                    } catch (_: Throwable) {}
-                    com.directvc.log.DeviceLog.logMediaSecurity(dtlsCipher ?: "UNKNOWN", srtpCipher ?: "UNKNOWN")
-                    com.directvc.log.DeviceLog.logSecurityRejected(validation.reason)
-                    handler.post {
-                        if (!isClosed) listener.onCipherNegotiationRejected(validation.reason)
+                    is com.directvc.security.CipherValidationResult.Rejected -> {
+                        isCipherVerified = false
+                        localAudioTrack?.setEnabled(false)
+                        localVideoTrack?.setEnabled(false)
+                        try {
+                            audioDeviceModule?.setMicrophoneMute(true)
+                        } catch (_: Throwable) {}
+                        com.directvc.log.DeviceLog.logSecurityRejected(validation.reason)
+                        listener.onCipherNegotiationRejected(validation.reason)
                     }
                 }
             }
@@ -853,7 +805,7 @@ class WebRtcEngine(
             val camera = videoCapturer
             val cameraRelease = CaptureRelease({ camera?.stopCapture() }, { camera?.dispose() })
             closeCleanup = CallCleanup("engine", listOf(
-                { detachSinks(); remoteVideoTrack = null },
+                { detachSinks(); debugRemoteFrames?.let { remoteVideoTrack?.removeSink(it) }; remoteVideoTrack = null },
                 { channel?.unregisterObserver() },
                 { channel?.close(); dataChannel = null },
                 { releaseScreenCapture() },

@@ -8,14 +8,14 @@
 
 ---
 
-> **Status:** Re-verified against the code at **v2.0.0** (2026-11-16). It describes what the app does today; verification targets and future work are labelled explicitly. Planned call-quality work (adaptive ladder, diagnostics additions) lives in `docs/CALL_QUALITY_LADDER.md` and is **not** described here as implemented. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
+> **Status:** Re-verified against the code on the `quality` branch (v2.0.1 plus the call quality ladder, planned for v2.0.2; 2026-11-18). It describes what the app does today; verification targets and future work are labelled explicitly. Background and calibration for the quality ladder live in `docs/CALL_QUALITY_LADDER.md`. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
 
 ## 1. System Philosophy & Scope
 
 ### 1.1 In-Scope Capabilities
 * **Remote Pairing via the Signaling Daemon:** Public-key exchange through the daemon, verified by comparing a short code, pinning exactly one peer device per phone. Users do not need to meet in person.
 * **Calm Standby & Explicit Mutual Call Consent:** Opening the app establishes an authenticated signaling session and enters calm standby (*"Waiting for the other person…"*) with subtle ambient micro-dots. When both devices are online, the UI displays `[ Start Call ]`. Calls connect only after mutual consent via in-app invitations (`call_request` / `call_accepted`), preventing unexpected camera/mic exposure. If both peers tap `[ Start Call ]` simultaneously, glare handling accepts the incoming invitation and begins the handshake without an extra confirmation.
-* **HD Video:** Hardware-accelerated H.265 (HEVC) direct peer-to-peer streaming at 720p30 by default; 1080p30 (FHD) only when both users select it. Hardware H.264 is the fallback.
+* **Adaptive Video:** Hardware-accelerated H.265 (HEVC) direct peer-to-peer streaming. The user picks SD (up to 540p30, the default), HD (up to 720p30), or FHD (up to 1080p30); the lower choice of the two phones applies. Within that limit an app-level quality ladder picks the camera resolution from 144p to the top (section 4.3). Hardware H.264 is the fallback.
 * **Low-Latency Screen Share:** Hardware-encoded display streaming maintaining native aspect ratios.
 * **Essential In-Call Controls:** Mic mute, camera toggle/switch, screen-share toggle, and terminate call.
 
@@ -72,7 +72,7 @@ sequenceDiagram
     Note over P1,P2: SDP and ICE candidates sent end-to-end encrypted
     
     Note over P1,P2: Direct P2P Hole Punching (IPv6 / STUN)
-    P1->>P2: Direct Bidirectional DTLS-SRTP Stream (720p default, 1080p if both choose FHD)
+    P1->>P2: Direct Bidirectional DTLS-SRTP Stream (quality ladder, 144p up to the lower of both phones' modes)
     
     Note over P1,L: WSS stays open as an encrypted control path; it carries zero media
     
@@ -129,8 +129,8 @@ sequenceDiagram
 **Status Messages:** The UI displays calm, human-friendly guidance rather than developer jargon. Waiting states reassure the user (*"Waiting for the other person…" with "Keep the app open on both phones."*). The app is labelled "Reminder" and never names the person.
 
 ### 2.2 Network Recovery & Glare-Free Negotiation
-* **Standby Path:** Continual ICE gathering is enabled for the peer connection. During connected calls, the app checks Wi-Fi signal and requests a cellular network when a usable signal reading is at or below -70 dBm. The request is conditional and does not explicitly bind the peer connection to that network.
-* **Detection & STUN Keep-Alive:** `iceConnectionReceivingTimeout = 5000` and `iceBackupCandidatePairPingInterval = 2000`, so a lost path is detected in about 5 seconds. To prevent aggressive 20–30s mobile carrier NAT pinhole collapse on Jio and Airtel, active STUN binding keep-alives are sent every 5 seconds (`WebRTC-StunKeepAliveIntervalMs/5000/`).
+* **Standby Path:** Continual ICE gathering is enabled for the peer connection. During connected calls, the app checks Wi-Fi signal and requests a cellular network when a usable signal reading is at or below -70 dBm. The request is conditional (it needs `CHANGE_NETWORK_STATE`) and does not explicitly bind the peer connection to that network. Debug builds also log default-network changes, the cellular standby path, the selected ICE path, and remote video gaps as `HANDOVER` events.
+* **Detection & STUN Keep-Alive:** `iceConnectionReceivingTimeout = 2500` and `iceBackupCandidatePairPingInterval = 2000` (`CallIceConfig.kt`), so a lost path is detected in about 2.5 seconds. To prevent aggressive 20–30s mobile carrier NAT pinhole collapse on Jio and Airtel, active STUN binding keep-alives are sent every 5 seconds (`WebRTC-StunKeepAliveIntervalMs/5000/`).
 * **Grace Period:** On ICE `DISCONNECTED` a phone waits 1 second for ICE to recover by itself; `FAILED` reacts immediately.
 * **Peer Notification:** A phone that detects trouble sends `reconnect`. Control messages are sent as identical bytes over both the data channel and the daemon relay; if the daemon is not authenticated, its copy is queued and the daemon is reconnected. Each phone also reacts independently.
 * **ICE Restart Retry:** The offerer retransmits an unanswered ICE-restart offer every 5 seconds (`ICE_RESTART_RETRY_MS`).
@@ -140,11 +140,11 @@ sequenceDiagram
   * **Zero WebRTC Glare:** Because offer initiation is strictly asymmetric, offer collisions cannot occur at the WebRTC signaling layer, completely bypassing the need for native `ROLLBACK`.
 * **Fixed-Epoch Retransmission:** Retransmissions send the **identical SDP and generation number**. The generation number increments only when an epoch terminates (on valid answer), eliminating generation-chasing loops. Offers are mapped by generation so late answers reconcile without throwing exceptions.
 * **Recovery Window:** The phones keep trying for 60 seconds, then the attempt ends with the Recovery Failed outcome ("Call disconnected" with Rejoin). The phone closes the peer connection and resets session state; a new call needs Rejoin or Start Call.
-* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog and network advisory receive no new samples during Reconnecting.
+* **Stats During Recovery:** Stats polling runs only while Connected, so the watchdog, network advisory, and quality ladder receive no new samples during Reconnecting. The ladder pauses and restarts its cautious climb afterwards.
 
 ### 2.3 Media Resilience
-* **Native Adaptation:** Above the pause threshold, WebRTC's own congestion control sets the video bitrate. The app sets bounds only (section 4.3): `minBitrateBps = 0`, the profile maximum, `maxFramerate = 30`, and `MAINTAIN_FRAMERATE`. There is no app-level resolution or frame-rate ladder; whether WebRTC lowers resolution on H.265 is unverified (see `docs/CALL_QUALITY_LADDER.md`).
-* **Audio First:** If WebRTC's estimated outgoing bandwidth (`availableOutgoingBitrate`) falls below 350 kbps, the sender disables its camera and screen-share tracks (`LocalMediaPolicy`), tells the peer, and audio continues. Video resumes with a rate-limited keyframe request after the estimate stays at or above 500 kbps for 5 consecutive seconds. The minimum video bitrate is 0, so WebRTC may already send very little video before this pause.
+* **Quality Ladder:** WebRTC's congestion control sets the bitrate; the app picks the camera resolution and frame rate from WebRTC's estimate (`availableOutgoingBitrate`) using the ladder in section 4.3. The sender uses `MAINTAIN_RESOLUTION`, so WebRTC does not change the resolution itself.
+* **Video Never Pauses for Bandwidth:** The floor is 144p at 15 fps; the call never drops to audio only because of a weak network. `MediaWatchdog` still contains the old 350/500 kbps video pause, but `AppGraph` creates it with `bandwidthVideoPauseEnabled = false`. Audio keeps its fixed 32 kbps allocation and higher priority (section 5).
 * **Camera Lost:** If another app takes the camera or the camera errors (`CameraEventsHandler.onCameraError` / `onCameraDisconnected`), the app turns the camera off as if the user had, so the peer sees camera-off instead of a frozen frame.
 * **Media Watchdog:** Connection state alone does not prove media is flowing, so the app checks WebRTC stats every second. Watchdog state and packet counters are explicitly reset (`mediaWatchdog.reset()`) on connection and re-establishment, with wrap-around protection guarding against counter decreases between subsequent calls.
 * **Audio Liveness:** DTX is configured off. After initial audio arrives, three consecutive samples without new audio packets trigger reconnection unless the peer has reported a pause. Startup, reconnection, and packet-counter resets re-arm a six-sample grace period.
@@ -159,7 +159,7 @@ sequenceDiagram
 | App minimized | On pause, the app disables video outside Picture-in-Picture or when the screen is off and signals video paused; it leaves the microphone active. Call continuity requires device testing. |
 | App minimized while waiting | Closes the daemon connection, then reconnects when the app returns |
 | Screen while waiting or in a call | Stays on with `FLAG_KEEP_SCREEN_ON`. The proximity sensor (screen off at the ear) is held only during a call when all video is off: own camera, screen share, and the peer's camera |
-| Call connects | Plays a short sound, so nobody is connected without noticing |
+| Call connects | Plays a short sound, so nobody is connected without noticing. The call notification then shows a running call timer (Android's chronometer, matching the in-app timer) |
 | Volume keys | Control call volume (`volumeControlStream = AudioManager.STREAM_VOICE_CALL`) |
 | Peer has a different protocol version | The handshake fails and the attempt ends with Call Setup Failed. There is no dedicated Update Needed screen. `APP_VERSION` is sent in `hello` for information only and is not checked |
 | Device rotated | Call continues, because the call engine lives in the foreground service |
@@ -273,7 +273,7 @@ Debug and release builds keep a small local log, so problems on either phone can
 
 * **Size:** Two rotating 1 MB files in app-private storage, so the total never exceeds 2 MB.
 * **Age:** Entries older than 7 days are deleted.
-* **Allowed Content:** Time, app version, call state changes and failure reasons, handshake step, connection and ICE state, active network type, failed ICE pair summary, negotiated cipher names, codec and `encoderImplementation`, every 10 seconds during a call a summary of Tx/Rx kbps and FPS plus the receive pipeline (packets, decoded frames, decoder, RTT, bandwidth estimate, loss), and app crashes.
+* **Allowed Content:** Time, app version, call state changes and failure reasons, handshake step, connection and ICE state, active network type, failed ICE pair summary, negotiated cipher names, codec and `encoderImplementation`, every 10 seconds during a call a summary of Tx/Rx kbps and FPS plus the receive pipeline (packets, decoded frames, decoder, RTT, bandwidth estimate, loss), and app crashes. Debug builds also log a `CALL_QUALITY` line every second (mode, rung, reason, climb wait, estimate, video kbps, sizes, FPS, QP, loss, limitation, network type) and the `HANDOVER` events from section 2.2.
 * **Never Logged:** Keys, nonces, signatures, session data, SDP, ICE candidates, IP addresses, the server address, the pairing code, or any message contents.
 * **Fixed Events:** Log entries use fixed event names and checked values. Raw exception messages, SDP, and server data are never written directly.
 * **Performance:** Writing happens on a background thread and can never block or end a call. If the log cannot be written, the app continues.
@@ -315,31 +315,51 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 
 ### 4.3 Resolution, Bitrate, and Framing
 
-| Stream Mode | Resolution | Target FPS | Bitrate Target | Bitrate Range | Priority Rule |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Camera Feed (720p Baseline)** | 1280 × 720 | 30 FPS (24–30 low-light) | 1.5 Mbps (0.054 bpp) | 0.6 – 2.5 Mbps | Preserves frame rate; resilient baseline on cellular data and variable networks |
-| **Camera Feed (1080p HD)** | 1920 × 1080 | 30 FPS (24–30 low-light) | 3.5 Mbps (0.056 bpp) | 1.5 – 6.0 Mbps | High-definition profile; dynamically active when negotiated by both peers |
-| **Screen Share** | Native Aspect Ratio (Even dims) | 30 FPS | 4.0 Mbps | 0 – 6.0 Mbps (min bitrate 0, like camera) | Preserves resolution over frame rate (`MAINTAIN_RESOLUTION`) to keep text sharp |
+**Quality Modes** (`VideoQualityMode`):
 
-The "Bitrate Range" minimum for camera profiles only clamps the **starting** bitrate. During congestion the floor is `CONGESTION_MIN_BITRATE_BPS = 0`.
+| Mode | Top Rung | Max Video Bitrate | Starting Bitrate (call start only) | Wire Value |
+| :--- | :--- | :--- | :--- | :--- |
+| **SD** (default) | 540p30 | 1.5 Mbps | Network hint clamped to 0 – 1.5 Mbps | `540p` |
+| **HD** | 720p30 | 2.5 Mbps | Network hint clamped to 0.6 – 2.5 Mbps | `720p` |
+| **FHD** | 1080p30 | 6.0 Mbps | Network hint clamped to 1.5 – 6.0 Mbps | `1080p` |
+| **Screen Share** | Native aspect ratio (even dims), long side ≤ 1920 | 6.0 Mbps | Keeps the current estimate | — |
 
-* **Dynamic Quality Negotiation ($\min(A, B)$ Consensus):**
-  * The HD/FHD setting is stored locally and defaults to HD (720p).
-  * Capture starts at the current effective mode (720p on a fresh call, because the peer's preference is not yet known), using the encoder's capabilities (`CodecUtils.selectCameraResolution`).
-  * When peers connect, preferences are exchanged over the WebRTC data channel (`quality_pref`).
-  * 1080p transmission is engaged only if both peers prefer 1080p ($\min(\text{Local}, \text{Remote}) == 1080p$). If either peer selects 720p, transmission switches to 720p.
-  * A mode switch calls `changeCaptureFormat` (the camera session restarts, causing a short freeze), `setBitrate(0, profileTarget, profileMax)` (which also resets WebRTC's current bandwidth estimate to the profile target), updates encoder bounds without SDP renegotiation, and requests a keyframe.
-  * Network health only drives an advisory indicator (section 10.8). It never changes the mode. The watchdog separately pauses video below 350 kbps (section 2.3).
-* **Encoder Adaptation:** Within a mode, WebRTC adapts bitrate and (where supported) resolution natively under `MAINTAIN_FRAMERATE`. The encoder wrapper reports `ScalingSettings(QP 24, 36)`; this only takes effect if WebRTC can read QP for the active codec.
+During congestion the minimum video bitrate is always `CONGESTION_MIN_BITRATE_BPS = 0`. Camera and screen share use `MAINTAIN_RESOLUTION`; the camera's resolution comes from the ladder, and screen share keeps text sharp.
+
+**Camera Ladder** (`QualityLadder.kt`). The rung is chosen from WebRTC's upload estimate:
+
+| Rung | 144p15 | 144p30 | 180p30 | 270p30 | 360p30 | 540p30 | 720p30 | 1080p30 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Minimum upload (kbps)** | 0 | 160 | 240 | 400 | 550 | 850 | 1500 | 3000 (provisional) |
+
+* **Mode Negotiation ($\min(A, B)$):**
+  * The setting is stored locally (`video_quality_mode`) and defaults to SD. The old boolean setting migrates as `hd = true` → FHD and `hd = false` → SD.
+  * Preferences are exchanged over the data channel (`quality_pref`). The effective mode is the lower of the two; until the peer's choice arrives, the remote side counts as HD. An unknown wire value is read as HD.
+  * Changing the mode during a call applies at once and is sent to the peer.
+* **Ladder Rules** (`LadderController`, one sample per second from the stats loop):
+  * **Drop:** After 3 samples below the current rung's minimum, it drops straight to the rung their average supports.
+  * **Climb:** When the estimate supports a higher rung for the climb wait, the first climb goes to one rung below the supported one, then one rung per climb wait.
+  * **Anti-bounce:** A drop within 30 s of a climb doubles the climb wait (3 → 6 → 12 s). 60 s without a drop resets it to 3 s.
+  * **QP Guard:** An average encoder QP ≥ 36 for 5 samples drops one rung and blocks that rung for 30 s.
+  * **Pause:** No samples count while disconnected, while the camera is not the active source, or across a stats gap ≥ 2 s; afterwards the climb starts cautiously again.
+* **Applying a Rung** (`VideoOutputController`, the only owner of output format and sender settings):
+  * The camera keeps capturing at 720p (1080p in FHD), chosen from the encoder's capabilities (`CodecUtils.selectCameraResolution`). The rung is applied with `VideoSource.adaptOutputFormat`, so most changes need no camera restart. The camera restarts only when the mode crosses to or from FHD.
+  * The 144p rungs use `CameraFloorProcessor`, which crops and scales to exactly 256 × 144, because WebRTC's fixed scale steps cannot reach it.
+  * `setBitrate` passes a starting bitrate only at call start (from `NetworkMonitor.getRecommendedStartingBitrateBps`); later changes pass none, so WebRTC's current estimate is kept.
+  * The encoder wrapper forces a keyframe on the first frame of each new size.
+  * No SDP renegotiation is needed for any change.
+* **Network Advisory:** Network health drives only the advisory dot (section 10.8). It never changes the mode or rung.
+* **Debug Test Controls:** Debug builds read `quality_test.conf` from the app's files directory every second (`cap_kbps=`, `rung=<height>p<fps>`, `thermal=on|off`) to cap the estimate, force a rung, or simulate heat. Release builds ignore it.
+* **Known Limitation:** WebRTC's estimate grows only to about 1.5× what is actually sent, so climbing from a low rung on cellular can be slow (about a minute from 144p to 540p seen on the S24).
+* **Encoder Scaling Settings:** The encoder wrapper reports `ScalingSettings(QP 24, 36)`; with `MAINTAIN_RESOLUTION` WebRTC does not use them to change resolution.
 * **Screen Share Dimensions:**
   * OnePlus 12R (19.8:9): Rendered at **1920 × 874**
   * Samsung S24 (19.5:9): Rendered at **1920 × 886**
   * Display dimensions are derived dynamically via universal aspect-ratio arithmetic in `ScreenShareConfig.kt` (scaling the longer dimension to $\le 1920$ and clamping the shorter dimension to even numbers without device-specific branches, never upscaling smaller screens). WebRTC rounds further as needed for VPU macroblock alignment.
 * **Rotation:** Camera and screen-share streams handle portrait and landscape, with resolution recalculated for screen share when the device rotates.
-* **Starting Bitrate:** The network monitor recommends 2.5 Mbps on good Wi-Fi, Ethernet, or high-estimated-bandwidth cellular, and 1.0 Mbps otherwise. The engine clamps that recommendation to the active video profile (720p: 0.6–2.5 Mbps; 1080p: 1.5–6.0 Mbps) before congestion control adjusts it.
+* **Starting Bitrate:** The network monitor recommends 2.5 Mbps on good Wi-Fi, Ethernet, or high-estimated-bandwidth cellular, and 1.0 Mbps otherwise. At call start this is clamped to the mode's starting range (table above) before congestion control adjusts it.
 * **Low Light:** The app prefers a camera FPS range of 24–30 (`CameraConfigUtils.selectBestFpsRange`) instead of a fixed 30, because a locked frame rate limits exposure and makes dim rooms dark and noisy.
-* **Data Use (estimate):** On a good network WebRTC ramps toward the profile maximum, so a 720p call can approach 2.5 Mbps video per direction (≈ 2.5 GB/hour send + receive including audio and overhead). Not yet measured.
-* **High-Bitrate Use:** The 6 Mbps camera limit is used only when the network allows it in 1080p mode. It uses up to about 2.7 GB/hour of video data and adds some heat.
+* **Data Use (estimate):** On a good network WebRTC ramps toward the mode maximum, so per direction video can approach 1.5 Mbps in SD, 2.5 Mbps in HD, and 6 Mbps in FHD (about 0.7, 1.1, and 2.7 GB/hour of video each way). Not yet measured.
 * **Keyframes & Rate Control:**
   * Uses an 8-second periodic IDR keyframe interval (`KEY_I_FRAME_INTERVAL = 8`, `KEYFRAME_INTERVAL_SEC = 8`) to support recovery from burst packet loss.
   * Intra-refresh is explicitly disabled (`INTRA_REFRESH_PERIOD_FRAMES = 0`) to prevent hardware rate-controller macroblocking on Qualcomm Snapdragon and Exynos SoCs. Full sync frames are injected dynamically via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
@@ -378,10 +398,11 @@ Hardware VPU encoding significantly lowers CPU overhead, but **does not make the
 These are unmeasured estimates and must be confirmed on both phones.
 
 ### 6.2 Thermal Mitigation Measures
-1. **Dynamic Thermal Headroom Monitoring:**
-   * App registers an `OnThermalStatusChangedListener` and queries `PowerManager.getThermalHeadroom()`.
-   * Polled every 5 seconds and on status changes. Mitigation starts when headroom ≥ `0.85` or status ≥ `MODERATE`, and ends when status is below `MODERATE` and headroom ≤ `0.70`.
-   * Mitigation calls `changeCaptureFormat` to 720p @ 24 FPS (the camera session restarts, causing a short freeze) and requests a keyframe. The encoder's `maxFramerate` and bitrate bounds are **not** changed, so the encoder ceiling stays at 30 FPS. Normalizing restores the current mode at 30 FPS.
+1. **Thermal Limit Through the Ladder:**
+   * `ThermalMonitor` registers an `OnThermalStatusChangedListener` during a call (no polling, no headroom query).
+   * The limit starts at `THERMAL_STATUS_SEVERE` and ends when the status falls below `SEVERE` (`ThermalLimit`).
+   * While limited, the ladder's ceiling is one rung below the mode's top (SD → 360p30, HD → 540p30, FHD → 720p30), still at 30 FPS. It is applied like any rung change, without a camera restart.
+   * The latest status is also shown in diagnostics.
 2. **Display Refresh Rate Clamping:**
    * Modern LTPO displays on the 12R and S24 default to 120 Hz.
    * DirectVC invokes `Surface.setFrameRate()` with `Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE` on the video rendering surface, using 30 for camera and 60 while screen sharing. This prevents the GPU from compositing identical frames at 120 Hz.
@@ -601,11 +622,12 @@ Before production sign-off, verify these empirical metrics on both devices acros
 | **Zero Idle Drain** | 0.00% background | Verify zero background services, broadcast receivers, or wake locks when closed |
 | **Reconnection on Network Switch** | < 3.0 seconds | Wi-Fi toggle during active call with laptop awake |
 | **Short Signal Loss** | Recovers automatically | 10-second airplane mode test during a call |
-| **Weak Network** | Audio continues | Bandwidth limited below 350 kbps, video pauses then resumes |
+| **Weak Network** | Audio continues, video steps down to 144p and climbs back | Bandwidth limited (real limit, e.g. hotspot plus `tc`); see `docs/CALL_QUALITY_PHONE_TESTS.md` |
 | **Backgrounding** | Call survives 5 minutes | App minimized and screen locked during a call |
 | **Crash Rejoin** | Rejoins without pairing | App force-stopped and reopened during a call |
 | **End Call** | Never reconnects automatically | End Call with both apps left open on the other phone |
-| **Video Pause** | No false Reconnecting | Bandwidth limited until video pauses, with audio still flowing |
+| **Low Rung** | No false Reconnecting | Bandwidth limited until video sits at 144p, with audio still flowing |
+| **Heat Limit** | Ceiling drops one rung | `thermal=on` in the debug `quality_test.conf`, or a real `SEVERE` status |
 
 ---
 
@@ -613,12 +635,12 @@ Before production sign-off, verify these empirical metrics on both devices acros
 
 ### 9.1 Zero-Cognitive-Load Self-Healing Laws
 For a technical developer (Peer A on OnePlus 12R), error logs and manual retries are manageable. For a non-technical user (Peer B on Samsung Galaxy S24), any screen requiring manual intervention or showing technical error states represents an application failure.
-1. **Audio Priority (target):** Prefer to preserve Opus audio when video stalls or available bandwidth falls below 350 kbps. Uninterrupted audio is not guaranteed and requires device and network testing.
+1. **Audio Priority (target):** Audio has a fixed allocation and higher priority, and video steps down the ladder to 144p instead of pausing. Uninterrupted audio is not guaranteed and requires device and network testing.
 2. **Calm Waiting:** Waiting states retry without a client waiting timeout; error screens can still appear for terminal failures such as No Direct Path.
 3. **Autonomous Recovery (target):** Attempt recovery during network changes for up to 60 seconds. Successful recovery is not guaranteed.
 
 ### 9.2 Pillar 1: Cellular Network Volatility & Carrier Realities (Jio & Airtel)
-1. **5-Second STUN Keep-Alives (Anti-NAT Collapse):** Mobile carrier gateways (Jio UPF and Airtel PGW) enforce 20–30s UDP binding timeouts. The app sets `iceBackupCandidatePairPingInterval = 2000`, `iceConnectionReceivingTimeout = 5000`, and injects field trial `"WebRTC-StunKeepAliveIntervalMs/5000/"` to keep reverse carrier pinholes permanently open.
+1. **5-Second STUN Keep-Alives (Anti-NAT Collapse):** Mobile carrier gateways (Jio UPF and Airtel PGW) enforce 20–30s UDP binding timeouts. The app sets `iceBackupCandidatePairPingInterval = 2000`, `iceConnectionReceivingTimeout = 2500`, and injects field trial `"WebRTC-StunKeepAliveIntervalMs/5000/"` to keep reverse carrier pinholes permanently open.
 2. **RFC 2198 RED & Audio NACK:** Cellular packet loss is bursty (2–6 consecutive packets lost during beamforming or handovers). In-band FEC is reinforced with RFC 2198 RED (`WebRTC-Audio-Red-Send/Enabled/`, `WebRTC-Audio-Red-Receive/Enabled/`) carrying redundant frames $N-1$ and $N-2$, plus `a=rtcp-fb:111 nack` in SDP to recover lost packets within the NetEQ 80 ms jitter buffer.
 3. **Bufferbloat Tuning:** The app does not currently set the previously proposed AIMD backoff and pacer field trials; effective behavior depends on the bundled WebRTC build.
 4. **TURN Fallback:** Not implemented or configured; see section 7.2.
@@ -635,7 +657,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 3. **Double-Buffered Crypto Handshake:** Buffers incoming handshakes during reconnection in a `PendingHandshakeManager`. Media continues flowing under active session keys until the new peer signature verifies against the pinned identity key, executing an atomic key swap.
 
 ### 9.5 Pillar 4: Silicon & Thermal Budgeting (Snapdragon 8 Gen 2 / 8 Gen 3)
-1. **Dynamic 2-Tier Proactive Headroom Monitoring:** When `PowerManager.getThermalHeadroom(30)` reaches `HEADROOM_THROTTLING_THRESHOLD = 0.85f` or status $\ge \text{MODERATE}$, capture is changed to 720p @ 24 FPS (camera restart; encoder limits unchanged, see section 6.2). It returns to the current mode at 30 FPS when status is below `MODERATE` and headroom is at or below `0.70f`.
+1. **Thermal Ceiling:** At thermal status $\ge \text{SEVERE}$ the quality ladder's ceiling drops one rung below the mode's top at 30 FPS; it is released below `SEVERE` (section 6.2).
 2. **Periodic IDR Keyframe Interval & Sync-Frame Injection:** Configures an 8-second periodic IDR keyframe interval (`KEYFRAME_INTERVAL_SEC = 8`) in `VideoConfig.kt` to support reference buffer recovery under burst packet loss. Intra-refresh is explicitly disabled (`INTRA_REFRESH_PERIOD_FRAMES = 0`) to prevent hardware rate-controller macroblocking on Qualcomm Snapdragon and Exynos SoCs. Dynamic sync frames are injected on demand via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
 
 ### 9.6 Pillar 5: Non-Technical Human Factors & UX
@@ -662,13 +684,13 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 ### 10.3 Non-Disruptive Developer Diagnostics Overlay
 * **Available in All Builds:** Opened from "Developer diagnostics" in settings, in debug and release builds.
 * **Zero Lifecycle Disruption:** Operates as an in-activity overlay (`diagnostics_container`). Opening, closing, copying, or sharing telemetry never triggers Activity lifecycle pauses, never stops camera capture, and never interrupts active WebRTC streams.
-* **Metrics:** `CallDiagnosticsCollector` samples `getStats` once per second while Connected:
-  1. Path & Connection: direct vs relay from the selected candidate pair, RTT ms, transport (DTLS) state, DTLS and SRTP cipher.
-  2. Network Quality: bandwidth estimate (`availableOutgoingBitrate`), Tx/Rx Mbps, video/audio packet loss %, video/audio jitter ms.
-  3. Video Pipeline: codec, encoder implementation and whether it is hardware, decoder implementation, outgoing/incoming resolution & FPS, received packets, decoded frames, dropped frames, freeze count.
-  4. Device: thermal status (`PowerManager.currentThermalStatus`), memory PSS MB.
-  5. Recovery Events: ICE restarts, watchdog triggers.
-  * Not collected today: `qualityLimitationReason`, QP, video-only send bitrate, candidate network type (planned, `docs/CALL_QUALITY_LADDER.md` §9).
+* **Metrics:** `AppGraph` requests `getStats` once per second while Connected. `CallDiagnosticsCollector.parse` runs on a background thread (`directvc-stats`), and only the parsed sample is applied on the UI thread:
+  1. Path & Connection: direct vs relay from the selected candidate pair, local network type, RTT ms, transport (DTLS) state, DTLS and SRTP cipher.
+  2. Network Quality: bandwidth estimate (`availableOutgoingBitrate`), Tx/Rx Mbps, video-only send bitrate, video/audio packet loss %, video/audio jitter ms.
+  3. Video Pipeline: codec, encoder implementation and whether it is hardware, decoder implementation, outgoing/incoming resolution & FPS, `qualityLimitationReason` and resolution changes, average QP, received packets, decoded frames, dropped frames, freeze count.
+  4. Camera Target: mode, current rung, reason (`net`, `qp`, `heat`, `mode`, or `debug`), climb wait, and any debug cap.
+  5. Device: thermal status (last value from `ThermalMonitor`), memory PSS MB.
+  6. Recovery Events: ICE restarts, watchdog triggers.
 * **Display:** Styled text with section headings and a health colour per value (green / amber / red) for RTT (<150 / <300 ms), loss (<2 / <5 %), FPS (≥24 / ≥12), freezes, and thermal status.
 * **Copy & Share:** Plain-text clipboard copy and `FileProvider` export (the exported file is deleted on the next resume). Zero private keys, IPs, or candidate strings are exposed.
 
@@ -702,11 +724,11 @@ Full UI rules live in `docs/ui/ui.md`; the implemented behaviour is:
 * **Connecting:** Spinner drawn as a ring around the avatar.
 
 ### 10.8 Minimalist Video Quality Selector & Network Telemetry Dot
-* **Header Row:** Positioned inside the Settings Bottom Sheet, displaying `Video Quality` on the left, followed by the current mode label (`HD` or `FHD`) and a single colored advisory dot (`●`) on the right. Down-arrows, chevrons, ticks, and explanatory text are strictly omitted to maintain a clean aesthetic.
-* **Side-by-Side Dual-Box Control:** Tapping the row expands a horizontal container with two side-by-side buttons `[  HD  ]` and `[  FHD  ]` in the same row.
+* **Header Row:** Positioned inside the Settings Bottom Sheet, displaying `Video Quality` on the left, followed by the current mode label (`SD`, `HD`, or `FHD`) and a single colored advisory dot (`●`) on the right. Down-arrows, chevrons, ticks, and explanatory text are strictly omitted to maintain a clean aesthetic.
+* **Side-by-Side Three-Box Control:** Tapping the row expands a horizontal container with three side-by-side buttons `[ SD ]`, `[ HD ]`, and `[ FHD ]` in the same row.
   * **Selected Option:** Success-button style (`bg_success_button`, `positive` green) with white text.
-  * **Unselected Option:** Secondary-button style (`bg_secondary_button`) with `text_primary` text, so neither option looks disabled.
-* **Effect:** The selection is sent to the peer (`quality_pref`); FHD applies only when both phones choose it (section 4.3).
+  * **Unselected Option:** Secondary-button style (`bg_secondary_button`) with `text_primary` text, so no option looks disabled.
+* **Effect:** The selection is saved, applied to the current call, and sent to the peer (`quality_pref`); the lower of the two phones' modes applies (section 4.3).
 * **Real-Time Network Advisory Dot:** Evaluated at 1 Hz by `NetworkHealthEvaluator` applying Liebig's Law of the Minimum across 4 sub-scores (BWE, Loss, RTT, Jitter), smoothed with dual-rate asymmetric EMA and 4-point deadband hysteresis:
   * 🔴 **Red:** Degraded / Unsuitable for 1080p (< 1.8 Mbps, $\ge 5\%$ loss, $\ge 250$ ms RTT, $\ge 60$ ms jitter, or circuit-breaker emergency).
   * 🟡 **Yellow:** Borderline (1.8–3.2 Mbps, 2–5% loss, 120–250 ms RTT, 30–60 ms jitter).

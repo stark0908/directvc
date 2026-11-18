@@ -6,6 +6,7 @@ import org.webrtc.VideoCodecStatus
 import org.webrtc.VideoEncoder
 import org.webrtc.VideoEncoderFactory
 import org.webrtc.VideoFrame
+import java.util.concurrent.atomic.AtomicBoolean
 
 open class CustomHardwareVideoEncoderFactory(
     private val eglContext: EglBase.Context?,
@@ -77,19 +78,23 @@ open class CustomHardwareVideoEncoderFactory(
     ) : VideoEncoder {
 
         internal var hasReinitialized = false
-        private var forceKeyframe = false
+        private val forceKeyframe = AtomicBoolean(false)
+        private var lastFrameWidth = 0
+        private var lastFrameHeight = 0
         internal var lastSettings: VideoEncoder.Settings? = null
         internal var lastCallback: VideoEncoder.Callback? = null
         internal var lastBitrateAllocation: VideoEncoder.BitrateAllocation? = null
         internal var lastFramerate: Int = 0
 
         fun requestKeyframe() {
-            forceKeyframe = true
+            forceKeyframe.set(true)
         }
 
         override fun initEncode(settings: VideoEncoder.Settings, callback: VideoEncoder.Callback): VideoCodecStatus {
             lastSettings = settings
             lastCallback = callback
+            lastFrameWidth = 0
+            lastFrameHeight = 0
             return delegate.initEncode(settings, callback)
         }
 
@@ -98,8 +103,13 @@ open class CustomHardwareVideoEncoderFactory(
         }
 
         override fun encode(frame: VideoFrame, encodeInfo: VideoEncoder.EncodeInfo): VideoCodecStatus {
-            val actualEncodeInfo = if (forceKeyframe) {
-                forceKeyframe = false
+            // Request the keyframe on the first actual frame of the new size, after source adaptation.
+            val width = frame.buffer.width
+            val height = frame.buffer.height
+            val sizeChanged = width != lastFrameWidth || height != lastFrameHeight
+            lastFrameWidth = width
+            lastFrameHeight = height
+            val actualEncodeInfo = if (forceKeyframe.getAndSet(false) || sizeChanged) {
                 VideoEncoder.EncodeInfo(arrayOf(org.webrtc.EncodedImage.FrameType.VideoFrameKey))
             } else {
                 encodeInfo

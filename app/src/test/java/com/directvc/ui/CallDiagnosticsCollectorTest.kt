@@ -3,6 +3,8 @@ package com.directvc.ui
 import android.os.PowerManager
 import com.directvc.call.MediaWatchdog
 import com.directvc.call.MediaWatchdogListener
+import com.directvc.media.QualityRung
+import com.directvc.media.VideoQualityMode
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -16,7 +18,8 @@ class CallDiagnosticsCollectorTest {
 
     @Before
     fun setUp() {
-        CallDiagnosticsCollector.reset()
+        CallDiagnosticsCollector.resetCounters()
+        CallDiagnosticsCollector.clearSnapshot()
         watchdog = MediaWatchdog(object : MediaWatchdogListener {
             override fun onAudioLostTriggerReconnect() { audioLost++ }
             override fun onRequestKeyframe() {}
@@ -30,9 +33,8 @@ class CallDiagnosticsCollectorTest {
         RTCStats(0, type, id, members.toMap())
 
     private fun sample(now: Long, vararg stats: RTCStats): CallDiagnosticsCollector.Snapshot =
-        CallDiagnosticsCollector.processStatsReport(
-            RTCStatsReport(0, stats.associateBy { it.id }), null, watchdog, 1, now
-        )
+        CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }), null, now)
+            .also { CallDiagnosticsCollector.applySample(it, watchdog, 1) }
 
     @Test
     fun missingStatsDoNotInventResolutionTransportOrCiphers() {
@@ -100,6 +102,44 @@ class CallDiagnosticsCollectorTest {
         assertTrue("Pause video using estimated capacity, not bytes queued for sending", bandwidthPaused)
     }
 
+    @Test fun missingBandwidthAndReportedZeroAreDifferentLadderInputs() {
+        val transport = stat("transport", "transport", "selectedCandidatePairId" to "pair")
+        assertNull(sample(1_000, transport, stat("candidate-pair", "pair")).availableOutgoingKbps)
+        assertEquals(0, sample(2_000, transport,
+            stat("candidate-pair", "pair", "availableOutgoingBitrate" to 0.0)).availableOutgoingKbps)
+    }
+
+    @Test fun qpRequiresTwoAdjacentReportsFromTheSameStream() {
+        fun outbound(id: String, frames: Long, qpSum: Long) =
+            stat("outbound-rtp", id, "kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum)
+        assertEquals(-1.0, sample(1_000, outbound("a", 30, 1_200)).avgQp, 0.0)
+        assertEquals(36.0, sample(2_000, outbound("a", 60, 2_280)).avgQp, 0.0)
+        assertEquals(-1.0, sample(3_000).avgQp, 0.0)
+        assertEquals(-1.0, sample(4_000, outbound("a", 90, 3_360)).avgQp, 0.0)
+        assertEquals(-1.0, sample(5_000, outbound("b", 100, 4_000)).avgQp, 0.0)
+        assertEquals(-1.0, sample(7_000, outbound("b", 130, 5_080)).avgQp, 0.0)
+    }
+
+    @Test fun diagnosticsShowTheRequestedRungBesideActualOutput() {
+        sample(1_000, stat("outbound-rtp", "out", "kind" to "video", "frameWidth" to 1280, "frameHeight" to 720))
+        CallDiagnosticsCollector.publishCameraQuality(CallDiagnosticsCollector.CameraQuality(
+            VideoQualityMode.HD, QualityRung.P360_30, "net", 6
+        ))
+        val text = CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot)
+        assertTrue(text.contains("Outgoing: 1280x720"))
+        assertTrue(text.contains("Camera target: HD · 360p30 · net · climb 6 s"))
+    }
+
+    @Test fun resettingTheQpBaselineInvalidatesOnlyTheNextDelta() {
+        fun outbound(frames: Long, qpSum: Long) =
+            stat("outbound-rtp", "a", "kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum)
+        sample(1_000, outbound(30, 900))
+        assertEquals(30.0, sample(2_000, outbound(60, 1_800)).avgQp, 0.0)
+        CallDiagnosticsCollector.resetQpBaseline()
+        assertEquals(-1.0, sample(3_000, outbound(90, 3_000)).avgQp, 0.0)
+        assertEquals(32.0, sample(4_000, outbound(120, 3_960)).avgQp, 0.0)
+    }
+
     private fun callStats() = arrayOf(
         stat("inbound-rtp", "video", "kind" to "video", "packetsReceived" to 300L, "framesDecoded" to 30L,
             "frameWidth" to 1280, "frameHeight" to 720, "bytesReceived" to 500000L),
@@ -111,10 +151,13 @@ class CallDiagnosticsCollectorTest {
     fun splitParseMatchesTheCombinedPath() {
         val stats = callStats()
         val combined = sample(1000, *stats)
-        CallDiagnosticsCollector.reset()
+        CallDiagnosticsCollector.resetCounters()
+        val published = CallDiagnosticsCollector.latestSnapshot
         val split = CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }), null, 1000)
+        assertSame(published, CallDiagnosticsCollector.latestSnapshot)
         assertEquals(combined.copy(timestampMs = 0), split.copy(timestampMs = 0))
         assertEquals(50L, split.receivedAudioPackets)
+        CallDiagnosticsCollector.applySample(split, watchdog, 1)
         assertEquals(split, CallDiagnosticsCollector.latestSnapshot)
     }
 

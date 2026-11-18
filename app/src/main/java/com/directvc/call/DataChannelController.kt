@@ -1,5 +1,6 @@
 package com.directvc.call
 
+import com.directvc.media.VideoQualityMode
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import java.nio.ByteBuffer
@@ -13,7 +14,7 @@ interface DataChannelListener {
     fun onReconnectRequested()
     fun onEncryptedMessageReceived(encJson: JSONObject)
     fun onKeyframeRequested()
-    fun onQualityPreferenceReceived(is1080p: Boolean) {}
+    fun onQualityPreferenceReceived(mode: VideoQualityMode) {}
     fun onDataChannelOpen() {}
 }
 
@@ -115,10 +116,10 @@ class DataChannelController(
         sendMessage(json)
     }
 
-    fun sendQualityPreference(is1080p: Boolean): Boolean {
+    fun sendQualityPreference(mode: VideoQualityMode): Boolean {
         val json = JSONObject().apply {
             put("t", "quality_pref")
-            put("pref", if (is1080p) "1080p" else "720p")
+            put("pref", mode.wireValue)
             put("ts", System.currentTimeMillis())
         }
         return sendMessage(json)
@@ -176,8 +177,7 @@ class DataChannelController(
                 "reconnect" -> listener.onReconnectRequested()
                 "request_keyframe" -> listener.onKeyframeRequested()
                 "quality_pref" -> {
-                    val is1080p = json.optString("pref", "720p").equals("1080p", ignoreCase = true)
-                    listener.onQualityPreferenceReceived(is1080p)
+                    listener.onQualityPreferenceReceived(VideoQualityMode.fromWire(json.optString("pref")))
                 }
                 "enc" -> listener.onEncryptedMessageReceived(json)
             }

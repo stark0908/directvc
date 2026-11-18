@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     private val audioRouter get() = graph.audioRouter
     private val networkMonitor get() = graph.networkMonitor
     private val networkHealthEvaluator get() = graph.networkHealthEvaluator
-    private val dataChannelController get() = graph.dataChannelController
     private val signalingClient get() = graph.signalingClient
     private val webRtcEngine get() = graph.webRtcEngine
     private val isScreenSharing get() = mediaController.state.sharing
@@ -92,7 +91,6 @@ class MainActivity : AppCompatActivity() {
     private fun stopScreenSharing() = graph.stopScreenSharing()
     private fun sendEffectiveVideoState() = graph.sendEffectiveVideoState()
     private fun standbyState(isPeerOnline: Boolean) = graph.standbyState(isPeerOnline)
-    private fun evaluateVideoQualityMode() = graph.evaluateVideoQualityMode()
     private fun screenModel() = appPresenter.screen(currentUiState, callController.state)
 
     private fun dispatchUiAction(action: UiAction) {
@@ -203,12 +201,16 @@ class MainActivity : AppCompatActivity() {
             views.drawerSheetVideoQuality.visibility = if (local.qualityExpanded) View.VISIBLE else View.GONE
         }
 
+        views.btnBoxQualitySd.setOnClickListener {
+            setVideoQualityFromSheet(VideoQualityMode.SD)
+        }
+
         views.btnBoxQualityHd.setOnClickListener {
-            setVideoQualityFromSheet(false)
+            setVideoQualityFromSheet(VideoQualityMode.HD)
         }
 
         views.btnBoxQualityFhd.setOnClickListener {
-            setVideoQualityFromSheet(true)
+            setVideoQualityFromSheet(VideoQualityMode.FHD)
         }
 
         views.settingsModalBackdrop.setOnClickListener { hideSettingsBottomSheet() }
@@ -584,29 +586,24 @@ class MainActivity : AppCompatActivity() {
         updateSheetVideoQualityUI()
     }
 
-    private fun setVideoQualityFromSheet(is1080p: Boolean) {
-        storage.setHdVideoEnabled(is1080p)
+    private fun setVideoQualityFromSheet(mode: VideoQualityMode) {
+        graph.setLocalVideoQualityMode(mode)
         updateSheetVideoQualityUI()
-        if (dataChannelController.isDataChannelOpen()) {
-            dataChannelController.sendQualityPreference(is1080p)
-        }
-        evaluateVideoQualityMode()
     }
 
     private fun updateSheetVideoQualityUI() {
-        val is1080p = storage.isHdVideoEnabled()
-        views.tvSheetQualityCurrent.text = if (is1080p) getString(R.string.fhd) else getString(R.string.hd)
-
-        if (is1080p) {
-            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_success_button)
-            views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.on_color))
-            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_secondary_button)
-            views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-        } else {
-            views.btnBoxQualityHd.setBackgroundResource(R.drawable.bg_success_button)
-            views.btnBoxQualityHd.setTextColor(ContextCompat.getColor(this, R.color.on_color))
-            views.btnBoxQualityFhd.setBackgroundResource(R.drawable.bg_secondary_button)
-            views.btnBoxQualityFhd.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        val mode = storage.getVideoQualityMode()
+        val buttons = listOf(
+            VideoQualityMode.SD to views.btnBoxQualitySd,
+            VideoQualityMode.HD to views.btnBoxQualityHd,
+            VideoQualityMode.FHD to views.btnBoxQualityFhd
+        )
+        for ((choice, button) in buttons) {
+            val selected = choice == mode
+            button.isSelected = selected
+            button.setBackgroundResource(if (selected) R.drawable.bg_success_button else R.drawable.bg_secondary_button)
+            button.setTextColor(ContextCompat.getColor(this, if (selected) R.color.on_color else R.color.text_primary))
+            if (selected) views.tvSheetQualityCurrent.text = button.text
         }
     }
 

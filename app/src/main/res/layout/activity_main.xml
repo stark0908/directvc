@@ -421,7 +421,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="@dimen/space_8"
-                        android:text="@string/hd"
+                        android:text="@string/sd"
                         android:textColor="@color/text_primary"
                         android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                     <View
@@ -438,15 +438,26 @@
                     android:orientation="horizontal"
                     android:visibility="gone">
                     <Button
-                        android:id="@+id/btn_box_quality_hd"
+                        android:id="@+id/btn_box_quality_sd"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:background="@drawable/bg_success_button"
-                        android:text="@string/hd"
+                        android:text="@string/sd"
                         android:textAllCaps="false"
                         android:textAppearance="@style/TextAppearance.DirectVC.Caption"
                         style="@style/Widget.DirectVC.Primary" />
+                    <Button
+                        android:id="@+id/btn_box_quality_hd"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_8"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_secondary_button"
+                        android:text="@string/hd"
+                        android:textAllCaps="false"
+                        android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+                        style="@style/Widget.DirectVC.Secondary" />
                     <Button
                         android:id="@+id/btn_box_quality_fhd"
                         android:layout_width="0dp"

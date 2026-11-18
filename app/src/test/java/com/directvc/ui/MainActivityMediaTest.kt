@@ -13,6 +13,9 @@ import com.directvc.app.UiLocalState
 import com.directvc.call.*
 import com.directvc.crypto.AndroidKeystoreIdentitySigner
 import com.directvc.crypto.SoftwareIdentitySigner
+import com.directvc.media.QualityRung
+import com.directvc.media.VideoQualityMode
+import com.directvc.session.TestDataChannelWrapper
 import com.directvc.session.TestWebRtcEngine
 import com.directvc.ui.screens.*
 import org.json.JSONObject
@@ -29,7 +32,10 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
+import java.time.Duration
 import org.webrtc.DataChannel
+import org.webrtc.RTCStats
+import org.webrtc.RTCStatsReport
 import org.webrtc.VideoSink
 
 /** Only the hardware keystore is substituted; lifecycle callbacks and media/status code are real. */
@@ -59,6 +65,133 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
+    @Test fun liveStatsNeedThreeFreshSamplesAndIgnoreLateOrDuplicateCallbacks() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        val graph = app.graph
+        graph.storage.setVideoQualityMode(VideoQualityMode.HD)
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
+        val attempt = graph.callCallbacks.begin("call")
+        val token = graph.callCallbacks.newEngine(attempt)
+        val engineToken = graph.javaClass.getDeclaredField("engineCallbackToken").apply { isAccessible = true }
+        engineToken.set(graph, token)
+        val statsHandler = graph.javaClass.getDeclaredMethod("getStatsHandler").apply { isAccessible = true }.invoke(graph) as Handler
+        val worker = shadowOf(statsHandler.looper)
+        worker.pause()
+        val pending = ArrayDeque<(RTCStatsReport) -> Unit>()
+        val rungs = mutableListOf<QualityRung>()
+        val engine = object : IWebRtcEngine by TestWebRtcEngine() {
+            override val isCipherVerified = true
+            override fun pollStatsReport(callback: (RTCStatsReport) -> Unit) { pending.addLast(callback) }
+            override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
+                rungs += rung
+            }
+        }
+        graph.webRtcEngine = engine
+        graph.mediaController.attachEngine("call", engine)
+        graph.mediaController.focus("call", true)
+        graph.callStateMachine.listener = null
+        graph.callStateMachine.transitionTo(CallState.CONNECTED)
+        graph.startStatsLogging()
+        val looper = shadowOf(Looper.getMainLooper())
+        fun report(frames: Long, qpSum: Long = frames * 30) = RTCStatsReport(0, mapOf(
+            "transport" to RTCStats(0, "transport", "transport", mapOf("selectedCandidatePairId" to "pair")),
+            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 500_000)),
+            "video" to RTCStats(0, "outbound-rtp", "video", mapOf("kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum))
+        ))
+
+        fun nextCallback(): (RTCStatsReport) -> Unit {
+            looper.idleFor(Duration.ofSeconds(1))
+            return pending.removeFirst()
+        }
+
+        fun flushStats() {
+            worker.idle()
+            looper.idle()
+        }
+
+        try {
+            val first = nextCallback()
+            first(report(30))
+            first(report(30, 3_000))
+            flushStats()
+            assertEquals(listOf(QualityRung.P720_30), rungs)
+            val missed = nextCallback()
+            val next = nextCallback()
+            missed(report(60, 2_600))
+            flushStats()
+            assertEquals(1, rungs.size)
+            next(report(90))
+            flushStats()
+            assertEquals(-1.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
+            nextCallback()(report(120))
+            flushStats()
+            assertEquals(30.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
+            assertEquals(QualityRung.P720_30, rungs.last())
+            nextCallback()(report(150))
+            flushStats()
+            assertEquals(QualityRung.P270_30, rungs.last())
+
+            val afterReplacement = nextCallback()
+            engineToken.set(graph, graph.callCallbacks.newEngine(attempt))
+            val count = rungs.size
+            val published = CallDiagnosticsCollector.latestSnapshot
+            afterReplacement(report(180))
+            flushStats()
+            assertEquals(count, rungs.size)
+            assertSame(published, CallDiagnosticsCollector.latestSnapshot)
+        } finally {
+            graph.stopStatsLogging()
+        }
+    }
+
+    @Test fun settingsOffersAllThreeModesAndAReceivedPreferenceReachesTheEngine() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        val graph = app.graph
+        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
+        val outputs = mutableListOf<Pair<VideoQualityMode, QualityRung>>()
+        graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
+            override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
+                outputs += mode to rung
+            }
+        }
+        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
+        graph.dataChannelController.channelWrapper = channel
+        shadowOf(Looper.getMainLooper()).idle()
+        channel.sentJsons.clear()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        activity.setTheme(R.style.Theme_DirectVC)
+        activity.setContentView(R.layout.activity_main)
+        val views = ScreenViews(activity.findViewById(R.id.root_container))
+        val local = MainActivity::class.java.getDeclaredField("local").apply { isAccessible = true }.get(activity) as UiLocalState
+        val chrome = CallChromeRenderer(views, local, Handler(Looper.getMainLooper())) {}
+        MainActivity::class.java.getDeclaredField("views").apply { isAccessible = true }.set(activity, views)
+        MainActivity::class.java.getDeclaredField("chrome").apply { isAccessible = true }.set(activity, chrome)
+        MainActivity::class.java.getDeclaredMethod("bindViews").apply { isAccessible = true }.invoke(activity)
+
+        views.rowSheetVideoQuality.performClick()
+        assertEquals(View.VISIBLE, views.drawerSheetVideoQuality.visibility)
+        val options = listOf(views.btnBoxQualitySd, views.btnBoxQualityHd, views.btnBoxQualityFhd)
+        for ((mode, button) in VideoQualityMode.entries.zip(options)) {
+            assertTrue(button.performClick())
+            assertEquals(mode, graph.storage.getVideoQualityMode())
+            assertEquals(mode.name, views.tvSheetQualityCurrent.text.toString())
+            assertEquals(listOf(button), options.filter { it.isSelected })
+        }
+        assertEquals(listOf("540p", "720p", "1080p"), channel.sentJsons.filter { it.optString("t") == "quality_pref" }
+            .map { it.getString("pref") })
+        assertEquals(VideoQualityMode.HD, outputs.last().first)
+        channel.deliver(JSONObject().put("t", "quality_pref").put("pref", "540p").put("call_id", "call"))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(VideoQualityMode.SD to QualityRung.P540_30, outputs.last())
+        assertEquals(VideoQualityMode.FHD, graph.storage.getVideoQualityMode())
+        chrome.detach()
+    }
+
     @Test fun cameraOffAfterExpandingLocalVideoRestoresPeerToVisibleSurface() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)

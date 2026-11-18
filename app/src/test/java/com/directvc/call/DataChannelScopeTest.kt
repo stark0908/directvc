@@ -1,5 +1,7 @@
 package com.directvc.call
 
+import com.directvc.media.VideoQualityMode
+import com.directvc.session.TestDataChannelWrapper
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,6 +20,7 @@ class DataChannelScopeTest {
     private class Listener : DataChannelListener {
         var ended = 0
         var opened = 0
+        val qualityPreferences = mutableListOf<VideoQualityMode>()
         override fun onEndCallReceived() { ended++ }
         override fun onDataChannelOpen() { opened++ }
         override fun onCameraStateChanged(isOn: Boolean) {}
@@ -26,6 +29,7 @@ class DataChannelScopeTest {
         override fun onReconnectRequested() {}
         override fun onEncryptedMessageReceived(encJson: JSONObject) {}
         override fun onKeyframeRequested() {}
+        override fun onQualityPreferenceReceived(mode: VideoQualityMode) { qualityPreferences += mode }
     }
     private fun end(id: String) = DataChannel.Buffer(ByteBuffer.wrap(
         JSONObject().put("t", "end_call").put("call_id", id).toString().toByteArray()), false)
@@ -64,5 +68,20 @@ class DataChannelScopeTest {
         controller.onMessage(end("new"))
         while (queue.isNotEmpty()) queue.removeFirst()()
         assertEquals(1, listener.ended)
+    }
+
+    @Test fun qualityPreferencesRoundTripAndUnsupportedValuesFallBackToHd() {
+        val listener = Listener()
+        val controller = DataChannelController(listener, callIdProvider = { "call" })
+        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
+        controller.channelWrapper = channel
+
+        val modes = listOf(VideoQualityMode.SD, VideoQualityMode.HD, VideoQualityMode.FHD)
+        modes.forEach { assertTrue(controller.sendQualityPreference(it)) }
+        assertEquals(listOf("540p", "720p", "1080p"), channel.sentJsons.map { it.getString("pref") })
+        channel.sentJsons.forEach(channel::deliver)
+        channel.deliver(JSONObject().put("t", "quality_pref").put("call_id", "call").put("pref", "future"))
+        channel.deliver(JSONObject().put("t", "quality_pref").put("call_id", "call"))
+        assertEquals(modes + listOf(VideoQualityMode.HD, VideoQualityMode.HD), listener.qualityPreferences)
     }
 }
