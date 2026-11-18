@@ -24,12 +24,20 @@ class QualityLadderTest {
         }
     }
 
-    @Test fun dropThresholdsAreTheAgreedStartingLevels() {
+    @Test fun eachModeUsesTheAgreedDropAndClimbLevels() {
         assertEquals(120, QualityLadder.EMERGENCY_KBPS)
-        assertEquals(
-            listOf(0, 150, 250, 400, 700, 1_500),
-            QualityRung.entries.map { it.dropKbps }
+        val levels = mapOf(
+            SD to Triple(listOf(300, 150, null), 800, 400),
+            HD to Triple(listOf(450, 250, null), 1_000, 600),
+            FHD to Triple(listOf(1_500, 400, 150, null), 3_000, 1_000)
         )
+        for ((mode, expected) in levels) {
+            val (drops, topClimb, floorExit) = expected
+            val path = QualityLadder.pathFor(mode)
+            assertEquals(drops, path.descending.map(path::dropKbps))
+            assertEquals(topClimb, path.topClimbKbps)
+            assertEquals(floorExit, path.floorExitKbps)
+        }
     }
 
     @Test fun sizesKeepOrientationAndFitBothCaptureFormats() {

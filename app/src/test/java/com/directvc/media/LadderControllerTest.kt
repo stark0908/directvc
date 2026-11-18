@@ -34,21 +34,36 @@ class LadderControllerTest {
         val call = Call()
         call.sample(1_200, elapsedMs = 0)
         call.hold(10, 1_200)
-        call.sample(650)
-        assertEquals(List(7) { P720_30 }, call.hold(7, 650))
+        call.sample(400)
+        assertEquals(List(7) { P720_30 }, call.hold(7, 400))
         assertEquals(P720_30, call.sample(1_200).rung)
         assertEquals(List(10) { P720_30 }, call.hold(10, 1_200))
     }
 
     @Test fun dropAveragesWeightIrregularSamplesByElapsedTime() {
         val call = Call()
-        call.sample(400, elapsedMs = 0)
-        call.sample(1_000, elapsedMs = 1_900)
-        call.sample(700, elapsedMs = 200)
-        assertEquals(List(7) { P720_30 }, call.hold(7, 700))
-        // Arithmetic sample mean is 700, but the 400 kbps estimate lasted longer than the 1,000 kbps one.
-        assertEquals(P720_30, call.sample(700, elapsedMs = 899).rung)
-        assertEquals(P360_30, call.sample(700, elapsedMs = 1).rung)
+        call.sample(200, elapsedMs = 0)
+        call.sample(700, elapsedMs = 1_900)
+        call.sample(450, elapsedMs = 200)
+        assertEquals(List(7) { P720_30 }, call.hold(7, 450))
+        // Arithmetic sample mean is 450, but the 200 kbps estimate lasted longer than the 700 kbps one.
+        assertEquals(P720_30, call.sample(450, elapsedMs = 899).rung)
+        assertEquals(P360_30, call.sample(450, elapsedMs = 1).rung)
+    }
+
+    @Test fun dropDecisionsUseTheCurrentModesThresholdForTheSameRung() {
+        fun decision(mode: VideoQualityMode, rung: QualityRung, estimate: Int): QualityRung {
+            val call = Call(mode, rung)
+            call.sample(estimate, elapsedMs = 0)
+            assertEquals(List(9) { rung }, call.hold(9, estimate))
+            return call.sample(estimate).rung
+        }
+
+        assertEquals(P540_30, decision(SD, P540_30, 350))
+        assertEquals(P270_30, decision(SD, P540_30, 290))
+        assertEquals(P270_30, decision(FHD, P540_30, 390))
+        assertEquals(P720_30, decision(HD, P720_30, 500))
+        assertEquals(P360_30, decision(HD, P720_30, 440))
     }
 
     @Test fun sustainedWeakBandwidthDropsOneStepAlongEachModePath() {
@@ -81,7 +96,7 @@ class LadderControllerTest {
     }
 
     @Test fun fiveSecondsAtTheTopLevelJumpFromAnyLowerRungToTheTop() {
-        val levels = mapOf(FHD to 3_000, HD to 1_500, SD to 900)
+        val levels = mapOf(FHD to 3_000, HD to 1_000, SD to 800)
         for ((mode, level) in levels) {
             val path = QualityLadder.pathFor(mode)
             for (initial in path.descending.drop(1)) {
@@ -131,17 +146,17 @@ class LadderControllerTest {
 
     @Test fun bouncingDoublesTheWaitToTwentyAndSixtyCalmSecondsResetIt() {
         val call = Call(HD, P360_30)
-        call.sample(1_500, elapsedMs = 0)
-        call.hold(5, 1_500)
+        call.sample(1_000, elapsedMs = 0)
+        call.hold(5, 1_000)
         assertEquals(P720_30, call.ladder.decision.rung)
-        call.hold(45, 1_500)
+        call.hold(45, 1_000)
         call.sample(350)
         call.hold(10, 350)
         assertEquals(LadderDecision(P360_30, QualityReason.NETWORK, 10), call.ladder.decision)
 
-        call.sample(1_500)
-        assertEquals(List(9) { P360_30 }, call.hold(9, 1_500))
-        assertEquals(P720_30, call.sample(1_500).rung)
+        call.sample(1_000)
+        assertEquals(List(9) { P360_30 }, call.hold(9, 1_000))
+        assertEquals(P720_30, call.sample(1_000).rung)
         call.sample(119)
         call.hold(5, 119)
         assertEquals(LadderDecision(P144_15, QualityReason.NETWORK, 20), call.ladder.decision)

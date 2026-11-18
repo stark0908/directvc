@@ -326,17 +326,13 @@ Both chipsets house dedicated Adreno Video Processing Units (VPU) and Spectra IS
 
 During congestion the minimum video bitrate is always `CONGESTION_MIN_BITRATE_BPS = 0`. Camera and screen share use `MAINTAIN_RESOLUTION`; the camera's resolution comes from the ladder, and screen share keeps text sharp.
 
-**Camera Ladder** (`QualityLadder.kt`). The camera starts at the mode's top rung and holds it through short dips. WebRTC adjusts bitrate within the current rung. Upload thresholds are provisional until calibrated on the target phones.
+**Camera Ladder** (`QualityLadder.kt`). The camera starts at the mode's top rung and holds it through short dips. WebRTC adjusts bitrate within the current rung. The provisional levels are tuned for SD and HD. FHD keeps its previous levels and still needs phone testing.
 
-| Mode | Descending path | Top climb (kbps) | 144p exit (kbps) |
-| :--- | :--- | ---: | ---: |
-| FHD | 1080p30 → 540p30 → 270p30 → 144p15 | 3000 | 1000 → 540p30 |
-| HD | 720p30 → 360p30 → 144p15 | 1500 | 600 → 360p30 |
-| SD | 540p30 → 270p30 → 144p15 | 900 | 400 → 270p30 |
-
-| Rung | 1080p30 | 720p30 | 540p30 | 360p30 | 270p30 | 144p15 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Drop below (kbps)** | 1500 | 700 | 400 | 250 | 150 | — |
+| Mode | Descending path | Drop below in path order (kbps, 10 s avg) | Top climb (kbps, 5 s avg) | 144p exit (kbps, 10 s avg) |
+| :--- | :--- | :--- | ---: | :--- |
+| SD | 540p30 → 270p30 → 144p15 | 300 / 150 / — | 800 | 400 → 270p30 |
+| HD | 720p30 → 360p30 → 144p15 | 450 / 250 / — | 1000 | 600 → 360p30 |
+| FHD | 1080p30 → 540p30 → 270p30 → 144p15 | 1500 / 400 / 150 / — | 3000 | 1000 → 540p30 |
 
 * **Mode Negotiation ($\min(A, B)$):**
   * The setting is stored locally (`video_quality_mode`) and defaults to SD. The old boolean setting migrates as `hd = true` → FHD and `hd = false` → SD.

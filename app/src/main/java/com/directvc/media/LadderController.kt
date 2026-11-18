@@ -97,11 +97,12 @@ internal class LadderController(
     }
 
     private fun nextRung(now: Long): QualityRung {
-        if (rung != P144_15) {
+        val dropLevel = path.dropKbps(rung)
+        if (dropLevel != null) {
             val emergency = average(now, EMERGENCY_MS)
             if (emergency != null && emergency < QualityLadder.EMERGENCY_KBPS) return P144_15
             val drop = average(now, DROP_MS)
-            if (drop != null && drop < rung.dropKbps) return path.dropFrom(rung)
+            if (drop != null && drop < dropLevel) return path.dropFrom(rung)
         }
 
         val climbWaitMs = climbWaitSeconds * 1_000L
