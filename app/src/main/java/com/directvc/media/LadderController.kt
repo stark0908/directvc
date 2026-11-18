@@ -88,6 +88,7 @@ internal class LadderController(
         }
         if (supported <= rung) {
             climbSamples = 0
+            cautiousClimb = true
             return decision
         }
         climbSupport = if (climbSamples == 0) supported else minOf(climbSupport, supported)

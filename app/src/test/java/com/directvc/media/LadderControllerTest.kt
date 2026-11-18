@@ -65,6 +65,17 @@ class LadderControllerTest {
         assertEquals(3, call.sample(550).climbWaitSeconds)
     }
 
+    @Test fun anInterruptedRecoveryRestartsTheCautiousClimb() {
+        val call = Call(P360_30)
+        call.repeatSamples(3, 1_000)
+        assertEquals(P360_30, call.ladder.decision.rung)
+        assertEquals(P360_30, call.sample(550).rung)
+
+        call.repeatSamples(5, 1_000)
+        assertEquals(P360_30, call.ladder.decision.rung)
+        assertEquals(P540_30, call.sample(1_000).rung)
+    }
+
     @Test fun missingQpBreaksAStreakAndHighQpBlocksReturningForThirtyValidSeconds() {
         val call = Call()
         call.repeatSamples(4, 2_500, 36.0)
