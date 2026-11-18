@@ -65,7 +65,7 @@ class ShadowMediaActivity : org.robolectric.shadows.ShadowActivity() {
 @Config(sdk = [34], application = DirectVcApplication::class,
     shadows = [ShadowIdentitySigner::class, ShadowMediaActivity::class])
 class MainActivityMediaTest {
-    @Test fun liveStatsNeedThreeFreshSamplesAndIgnoreLateOrDuplicateCallbacks() {
+    @Test fun liveStatsNeedTenFreshLowSamplesAndIgnoreLateOrDuplicateCallbacks() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
         graph.storage.setVideoQualityMode(VideoQualityMode.HD)
@@ -97,8 +97,11 @@ class MainActivityMediaTest {
         val looper = shadowOf(Looper.getMainLooper())
         fun report(frames: Long, qpSum: Long = frames * 30) = RTCStatsReport(0, mapOf(
             "transport" to RTCStats(0, "transport", "transport", mapOf("selectedCandidatePairId" to "pair")),
-            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 500_000)),
-            "video" to RTCStats(0, "outbound-rtp", "video", mapOf("kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum))
+            "pair" to RTCStats(0, "candidate-pair", "pair", mapOf("availableOutgoingBitrate" to 400_000)),
+            "video" to RTCStats(0, "outbound-rtp", "video", mapOf("kind" to "video", "framesEncoded" to frames, "qpSum" to qpSum)),
+            "peerAudio" to RTCStats(0, "inbound-rtp", "peerAudio", mapOf("kind" to "audio", "packetsReceived" to frames)),
+            "peerVideo" to RTCStats(0, "inbound-rtp", "peerVideo",
+                mapOf("kind" to "video", "packetsReceived" to frames, "framesDecoded" to frames))
         ))
 
         fun nextCallback(): (RTCStatsReport) -> Unit {
@@ -129,7 +132,14 @@ class MainActivityMediaTest {
             flushStats()
             assertEquals(30.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
             assertEquals(QualityRung.P720_30, rungs.last())
-            nextCallback()(report(150))
+            repeat(7) { index ->
+                val frames = 150L + index * 30L
+                nextCallback()(report(frames, 3_600L + (frames - 120L) * 40L))
+                flushStats()
+                assertEquals(QualityRung.P720_30, rungs.last())
+            }
+            assertEquals(40.0, CallDiagnosticsCollector.latestSnapshot.avgQp, 0.0)
+            nextCallback()(report(360, 13_200))
             flushStats()
             assertEquals(QualityRung.P270_30, rungs.last())
 

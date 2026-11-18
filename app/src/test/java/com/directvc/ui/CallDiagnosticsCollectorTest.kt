@@ -123,11 +123,11 @@ class CallDiagnosticsCollectorTest {
     @Test fun diagnosticsShowTheRequestedRungBesideActualOutput() {
         sample(1_000, stat("outbound-rtp", "out", "kind" to "video", "frameWidth" to 1280, "frameHeight" to 720))
         CallDiagnosticsCollector.publishCameraQuality(CallDiagnosticsCollector.CameraQuality(
-            VideoQualityMode.HD, QualityRung.P360_30, "net", 6
+            VideoQualityMode.HD, QualityRung.P270_30, "net", 6
         ))
         val text = CallDiagnosticsCollector.formatTelemetryText(CallDiagnosticsCollector.latestSnapshot)
         assertTrue(text.contains("Outgoing: 1280x720"))
-        assertTrue(text.contains("Camera target: HD · 360p30 · net · climb 6 s"))
+        assertTrue(text.contains("Camera target: HD · 270p30 · net · climb 6 s"))
     }
 
     @Test fun resettingTheQpBaselineInvalidatesOnlyTheNextDelta() {

@@ -1,6 +1,6 @@
 package com.directvc.media
 
-internal enum class QualityReason { MODE, HEAT, NETWORK, QP }
+internal enum class QualityReason { MODE, HEAT, NETWORK }
 
 internal data class LadderDecision(val rung: QualityRung, val reason: QualityReason, val climbWaitSeconds: Int)
 
@@ -18,14 +18,11 @@ internal class LadderController(
     private var climbWait = INITIAL_CLIMB_WAIT
     private var lastClimb: Long? = null
     private var lastDrop: Long? = null
-    private var qpBlockedRung: QualityRung? = null
-    private var qpBlockedUntil = 0L
     private var lowSamples = 0
     private var lowSum = 0L
-    private var highQpSamples = 0
+    private var emergencySamples = 0
     private var climbSamples = 0
     private var climbSupport = initialCeiling
-    private var cautiousClimb = true
 
     val decision: LadderDecision get() = LadderDecision(rung, reason, climbWait)
 
@@ -33,17 +30,13 @@ internal class LadderController(
         if (ceiling == next) return decision
         ceiling = next
         climbSamples = 0
-        cautiousClimb = true
         if (rung > ceiling) changeRung(ceiling, cause)
         return decision
     }
 
-    fun pause() {
-        resetWindows()
-        cautiousClimb = true
-    }
+    fun pause() = resetWindows()
 
-    fun sample(uploadKbps: Int?, avgQp: Double?, connected: Boolean, now: Long = nowMs()): LadderDecision {
+    fun sample(uploadKbps: Int?, connected: Boolean, now: Long = nowMs()): LadderDecision {
         if (!connected || uploadKbps == null) {
             pause()
             return decision
@@ -56,64 +49,53 @@ internal class LadderController(
         activeSeconds++
         val budget = uploadKbps.coerceAtLeast(0)
 
-        if (budget < rung.minUploadKbps) {
+        lastDrop?.let {
+            if (activeSeconds - it >= CALM_SECONDS) {
+                climbWait = INITIAL_CLIMB_WAIT
+                lastDrop = null
+            }
+        }
+
+        if (budget < rung.floorKbps) {
             lowSum += budget
             lowSamples++
+            emergencySamples = if (budget < QualityLadder.emergencyKbps) emergencySamples + 1 else 0
+            if (emergencySamples == EMERGENCY_DROP_SAMPLES) {
+                // All five estimates are below the 270p floor, so their mean is too.
+                drop(budget)
+                return decision
+            }
             if (lowSamples == DROP_SAMPLES) {
-                val target = QualityLadder.rungFor((lowSum / DROP_SAMPLES).toInt(), ceiling)
-                drop(target, QualityReason.NETWORK)
+                drop((lowSum / lowSamples).toInt())
                 return decision
             }
         } else {
             lowSamples = 0
             lowSum = 0
+            emergencySamples = 0
         }
 
-        highQpSamples = if (avgQp != null && avgQp >= QP_THRESHOLD) highQpSamples + 1 else 0
-        if (highQpSamples >= QP_SAMPLES && rung > QualityRung.P144_15) {
-            qpBlockedRung = rung
-            qpBlockedUntil = activeSeconds + QP_BLOCK_SECONDS
-            drop(QualityRung.entries[rung.ordinal - 1], QualityReason.QP)
-            return decision
-        }
-
-        lastDrop?.let { if (activeSeconds - it >= CALM_SECONDS) climbWait = INITIAL_CLIMB_WAIT }
-        var supported = QualityLadder.rungFor(budget, ceiling)
-        qpBlockedRung?.let { blocked ->
-            if (activeSeconds < qpBlockedUntil) {
-                supported = minOf(supported, QualityRung.entries[blocked.ordinal - 1])
-            } else {
-                qpBlockedRung = null
-            }
-        }
+        val supported = QualityLadder.rungFor(budget, ceiling)
         if (supported <= rung) {
             climbSamples = 0
-            cautiousClimb = true
             return decision
         }
         climbSupport = if (climbSamples == 0) supported else minOf(climbSupport, supported)
         climbSamples++
         if (climbSamples >= climbWait) {
-            val next = if (cautiousClimb) QualityRung.entries[climbSupport.ordinal - 1]
-                else QualityRung.entries[rung.ordinal + 1]
-            cautiousClimb = false
-            climbSamples = 0
-            if (next > rung) {
-                lastClimb = activeSeconds
-                changeRung(next, QualityReason.NETWORK)
-            }
+            lastClimb = activeSeconds
+            changeRung(climbSupport, QualityReason.NETWORK)
         }
         return decision
     }
 
-    private fun drop(target: QualityRung, cause: QualityReason) {
+    private fun drop(averageKbps: Int) {
         lastClimb?.let {
             if (activeSeconds - it < BOUNCE_SECONDS) climbWait = (climbWait * 2).coerceAtMost(MAX_CLIMB_WAIT)
             lastClimb = null
         }
         lastDrop = activeSeconds
-        cautiousClimb = true
-        changeRung(target, cause)
+        changeRung(QualityLadder.dropTarget(rung, averageKbps), QualityReason.NETWORK)
     }
 
     private fun changeRung(next: QualityRung, cause: QualityReason) {
@@ -125,19 +107,17 @@ internal class LadderController(
     private fun resetWindows() {
         lowSamples = 0
         lowSum = 0
-        highQpSamples = 0
+        emergencySamples = 0
         climbSamples = 0
     }
 
     private companion object {
-        const val DROP_SAMPLES = 3
+        const val DROP_SAMPLES = 10
+        const val EMERGENCY_DROP_SAMPLES = 5
         const val INITIAL_CLIMB_WAIT = 3
         const val MAX_CLIMB_WAIT = 12
-        const val BOUNCE_SECONDS = 30L
+        const val BOUNCE_SECONDS = 60L
         const val CALM_SECONDS = 60L
-        const val QP_THRESHOLD = 36.0
-        const val QP_SAMPLES = 5
-        const val QP_BLOCK_SECONDS = 30L
         const val MISSING_SAMPLE_GAP_MS = 2_000L
     }
 }

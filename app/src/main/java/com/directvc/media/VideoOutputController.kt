@@ -71,7 +71,7 @@ internal class VideoOutputController(private val sink: VideoOutputSink) {
         val format = screen ?: run {
             val rung = cameraRung
             val (width, height) = rung.outputSize(cameraSize.first, cameraSize.second)
-            Format(width, height, rung.fps, cameraFloor = rung.height == QualityRung.P144_15.height)
+            Format(width, height, rung.fps, cameraFloor = rung == QualityRung.P144_15)
         }
         val bounds = if (screen != null) BitrateBounds.screenShare() else cameraBounds
         val limits = BitrateLimits(bounds.minBps, bounds.maxBps)

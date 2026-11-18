@@ -46,10 +46,9 @@ internal class CallVideoQuality(initialMode: VideoQualityMode, private val nowMs
         updateCeiling(QualityReason.HEAT)
     }
 
-    fun sample(kbps: Int?, avgQp: Double?, connected: Boolean, sampledAtMs: Long = nowMs()): LadderDecision {
+    fun sample(kbps: Int?, connected: Boolean, sampledAtMs: Long = nowMs()): LadderDecision {
         val budget = kbps?.let { minOf(it, testControls.capKbps ?: it) }
-        val cameraQp = avgQp.takeIf { testControls.forcedRung == null }
-        return ladder.sample(budget, cameraQp, connected, sampledAtMs)
+        return ladder.sample(budget, connected, sampledAtMs)
     }
 
     fun pause() = ladder.pause()

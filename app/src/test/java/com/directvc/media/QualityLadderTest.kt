@@ -8,13 +8,10 @@ import org.junit.Test
 class QualityLadderTest {
     @Test fun thresholdsAreInclusiveAndZeroUsesTheFloor() {
         val edges = listOf(
-            Triple(160, P144_15, P144_30),
-            Triple(240, P144_30, P180_30),
-            Triple(400, P180_30, P270_30),
-            Triple(550, P270_30, P360_30),
-            Triple(850, P360_30, P540_30),
-            Triple(1_500, P540_30, P720_30),
-            Triple(3_000, P720_30, P1080_30)
+            Triple(300, P144_15, P270_30),
+            Triple(600, P270_30, P540_30),
+            Triple(1_000, P540_30, P720_30),
+            Triple(2_500, P720_30, P1080_30)
         )
         assertEquals(P144_15, QualityLadder.rungFor(0, VideoQualityMode.FHD))
         for ((threshold, below, at) in edges) {

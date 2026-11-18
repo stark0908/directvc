@@ -1443,7 +1443,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                             if (statsSummaryRunnable !== this || token !== engineCallbackToken) return@ui
                             advisory.set(networkHealthEvaluator.update(snapshot.bweKbps, snapshot.rttMs, snapshot.videoLossPct, snapshot.videoJitterMs))
                             val cameraActive = cameraCurrent && cameraGeneration == cameraStatsGeneration
-                            callVideoQuality?.sample(snapshot.availableOutgoingKbps, snapshot.avgQp.takeIf { it >= 0.0 }, cameraActive, sampleTime)
+                            callVideoQuality?.sample(snapshot.availableOutgoingKbps, cameraActive, sampleTime)
                             applyCameraQuality()
                             if (path != null) {
                                 com.directvc.log.DeviceLog.logCallQuality(CallDiagnosticsCollector.latestSnapshot)
