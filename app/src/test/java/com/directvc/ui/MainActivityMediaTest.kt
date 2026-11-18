@@ -225,7 +225,7 @@ class MainActivityMediaTest {
         invoke("bindViews")
         val render = MainActivity::class.java.getDeclaredMethod("setUiState", UiState::class.java).apply { isAccessible = true }
         val detach = graph.screen.observe { render.invoke(activity, it) }
-        views.localVideoView.performClick()
+        views.localPreview.performClick()
         assertTrue(local.isLocalVideoExpanded)
         assertSame(views.remoteVideoView, localSink)
         assertSame(views.localVideoView, peerSink)
@@ -235,7 +235,7 @@ class MainActivityMediaTest {
         assertSame(views.remoteVideoView, peerSink)
         assertSame(views.localVideoView, localSink)
         assertEquals(View.VISIBLE, views.remoteVideoView.visibility)
-        assertEquals(View.GONE, views.localVideoView.visibility)
+        assertEquals(View.GONE, views.localPreview.visibility)
         detach()
         chrome.detach()
     }

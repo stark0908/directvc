@@ -40,8 +40,8 @@ class CallChromeRenderer(
 
     fun detach(cancelTransition: Boolean = true) {
         cancelControlsAutoHide()
-        views.localVideoView.animate().cancel()
-        views.localVideoView.translationY = 0f
+        views.localPreview.animate().cancel()
+        views.localPreview.translationY = 0f
         views.controlsLayout.animate().cancel()
         views.btnServerSettings.animate().cancel()
         views.settingsModalSheet.animate().cancel()
@@ -208,8 +208,8 @@ class CallChromeRenderer(
         val slop = ViewConfiguration.get(views.rootContainer.context).scaledTouchSlop
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                views.localVideoView.animate().cancel()
-                views.localVideoView.translationY = 0f
+                views.localPreview.animate().cancel()
+                views.localPreview.translationY = 0f
                 local.previewDragStartX = event.rawX
                 local.previewDragStartY = event.rawY
                 val loc = IntArray(2)
@@ -243,31 +243,31 @@ class CallChromeRenderer(
     }
 
     fun moveLocalPreview(left: Int, top: Int) {
-        val params = views.localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return
+        val params = views.localPreview.layoutParams as? FrameLayout.LayoutParams ?: return
         params.gravity = Gravity.TOP or Gravity.LEFT
-        params.leftMargin = left.coerceIn(-views.localVideoView.width * 4 / 5, (contentWidth - views.localVideoView.width / 5).coerceAtLeast(0))
-        params.topMargin = top.coerceIn(0, (contentHeight - views.localVideoView.height).coerceAtLeast(0))
-        views.localVideoView.layoutParams = params
+        params.leftMargin = left.coerceIn(-views.localPreview.width * 4 / 5, (contentWidth - views.localPreview.width / 5).coerceAtLeast(0))
+        params.topMargin = top.coerceIn(0, (contentHeight - views.localPreview.height).coerceAtLeast(0))
+        views.localPreview.layoutParams = params
     }
 
     fun snapLocalPreview() {
-        if (views.rootContainer.width == 0 || views.localVideoView.width == 0) return
+        if (views.rootContainer.width == 0 || views.localPreview.width == 0) return
         val density = views.rootContainer.resources.displayMetrics.density
-        val x = (views.localVideoView.layoutParams as FrameLayout.LayoutParams).leftMargin
-        val y = (views.localVideoView.layoutParams as FrameLayout.LayoutParams).topMargin
-        val maxX = (contentWidth - views.localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
+        val x = (views.localPreview.layoutParams as FrameLayout.LayoutParams).leftMargin
+        val y = (views.localPreview.layoutParams as FrameLayout.LayoutParams).topMargin
+        val maxX = (contentWidth - views.localPreview.width - 16 * density).toInt().coerceAtLeast(0)
         val maxY = localPreviewBottomY()
         val topY = localPreviewTopY()
-        if (x <= -views.localVideoView.width / 2) {
+        if (x <= -views.localPreview.width / 2) {
             local.previewStashedSide = -1
             setPreviewVerticalAnchor(y, topY, maxY)
-            moveLocalPreview(-views.localVideoView.width * 4 / 5, y.coerceIn(topY, maxY))
+            moveLocalPreview(-views.localPreview.width * 4 / 5, y.coerceIn(topY, maxY))
             return
         }
-        if (x > contentWidth - views.localVideoView.width / 2) {
+        if (x > contentWidth - views.localPreview.width / 2) {
             local.previewStashedSide = 1
             setPreviewVerticalAnchor(y, topY, maxY)
-            moveLocalPreview(contentWidth - views.localVideoView.width / 5, y.coerceIn(topY, maxY))
+            moveLocalPreview(contentWidth - views.localPreview.width / 5, y.coerceIn(topY, maxY))
             return
         }
         // Snap to the nearer long edge; stay where dropped vertically unless within 10% of the top/bottom corner.
@@ -309,7 +309,7 @@ class CallChromeRenderer(
     }
 
     fun localPreviewBottomY(): Int {
-        if (views.rootContainer.height == 0 || views.localVideoView.height == 0) return 0
+        if (views.rootContainer.height == 0 || views.localPreview.height == 0) return 0
         val density = views.rootContainer.resources.displayMetrics.density
         val safeTop = localPreviewTopY()
         val dockVisible = areInCallOverlaysVisible()
@@ -321,12 +321,12 @@ class CallChromeRenderer(
         } else {
             (16 * density).toInt()
         }
-        return (contentHeight - views.localVideoView.height - bottomClearance).coerceAtLeast(safeTop)
+        return (contentHeight - views.localPreview.height - bottomClearance).coerceAtLeast(safeTop)
     }
 
     fun updateAnchoredPreviewPosition() {
         if (views.rootContainer.width == 0) return
-        val params = views.localVideoView.layoutParams as? FrameLayout.LayoutParams ?: return
+        val params = views.localPreview.layoutParams as? FrameLayout.LayoutParams ?: return
         val targetTop = when {
             local.previewBottomAnchored -> localPreviewBottomY()
             local.previewTopAnchored -> localPreviewTopY()
@@ -338,7 +338,7 @@ class CallChromeRenderer(
 
     fun animateLocalPreviewTop(currentTop: Int, targetTop: Int) {
         if (currentTop == targetTop) return
-        val preview = views.localVideoView
+        val preview = views.localPreview
         val visualTop = currentTop + preview.translationY
         preview.animate().cancel()
         preview.layoutParams = (preview.layoutParams as FrameLayout.LayoutParams).apply { topMargin = targetTop }
@@ -349,7 +349,7 @@ class CallChromeRenderer(
 
     fun restoreLocalPreview() {
         val density = views.rootContainer.resources.displayMetrics.density
-        val maxX = (contentWidth - views.localVideoView.width - 16 * density).toInt().coerceAtLeast(0)
+        val maxX = (contentWidth - views.localPreview.width - 16 * density).toInt().coerceAtLeast(0)
         moveLocalPreview(if (local.previewStashedSide < 0) (16 * density).toInt() else maxX, localPreviewTopY())
         local.previewStashedSide = 0
         local.previewTopAnchored = true
@@ -361,16 +361,13 @@ class CallChromeRenderer(
         if (!state.isVideo || state.isCameraOff) return
         local.isLocalVideoExpanded = !local.isLocalVideoExpanded
         applyVideoFocusLayout()
+        renderRemoteVideoOverlay(state)
     }
 
     fun applyVideoFocusLayout() {
-        // Keep both SurfaceView surfaces at their original sizes and stack order.
-        // Resizing SurfaceViewRenderer while also changing media-overlay z-order can
-        // leave stale/black compositor regions on some devices. Swap which track each
-        // fixed surface renders instead.
+        // Keep both views in place and swap which track feeds each one.
         if (views.remoteVideoPausedOverlay.visibility == View.VISIBLE) {
             applyRemoteOverlayLayout(local.isLocalVideoExpanded)
-            views.remoteVideoPausedOverlay.bringToFront()
         }
         views.llStatusIndicators.bringToFront()
         views.callStatusContainer.bringToFront()
@@ -379,47 +376,55 @@ class CallChromeRenderer(
     }
 
     fun applyRemoteOverlayLayout(isMini: Boolean) {
-        val params = views.remoteVideoPausedOverlay.layoutParams as FrameLayout.LayoutParams
+        val overlay = views.remoteVideoPausedOverlay
+        val parent = if (isMini) views.localPreview else views.rootContainer
+        if (overlay.parent !== parent) {
+            (overlay.parent as ViewGroup).removeView(overlay)
+            if (isMini) parent.addView(overlay)
+            else parent.addView(overlay, parent.indexOfChild(views.remoteVideoView) + 1)
+        }
+        val params = overlay.layoutParams as FrameLayout.LayoutParams
         val density = views.rootContainer.resources.displayMetrics.density
+        params.width = FrameLayout.LayoutParams.MATCH_PARENT
+        params.height = FrameLayout.LayoutParams.MATCH_PARENT
+        params.gravity = Gravity.TOP or Gravity.START
         if (isMini) {
-            params.width = views.rootContainer.resources.getDimensionPixelSize(R.dimen.preview_width)
-            params.height = views.rootContainer.resources.getDimensionPixelSize(R.dimen.preview_height)
-            params.gravity = Gravity.TOP or Gravity.END
-            params.setMargins(0, (84 * density).toInt(), (16 * density).toInt(), 0)
-            views.remoteVideoPausedOverlay.setPadding(0, 0, 0, 0)
+            params.setMargins(0, 0, 0, 0)
+            val padding = (8 * density).toInt()
+            overlay.setPadding(padding, padding, padding, padding)
         } else {
-            params.width = FrameLayout.LayoutParams.MATCH_PARENT
-            params.height = FrameLayout.LayoutParams.MATCH_PARENT
-            // Full screen like the video behind it; content stays inside the safe area. TOP|START, not CENTER:
-            // centring with unequal negative margins shifts the cover and leaves an untinted strip at the bottom.
-            params.gravity = Gravity.TOP or Gravity.START
+            // Cover the full video while keeping the overlay content inside the safe area.
             val bleed = views.callBleed
             params.setMargins(-bleed.left, -bleed.top, -bleed.right, -bleed.bottom)
             val padding = (32 * density).toInt()
-            views.remoteVideoPausedOverlay.setPadding(padding + bleed.left, padding + bleed.top,
+            overlay.setPadding(padding + bleed.left, padding + bleed.top,
                 padding + bleed.right, padding + bleed.bottom)
         }
-        views.remoteVideoPausedOverlay.layoutParams = params
+        overlay.layoutParams = params
     }
 
-    private var frozen = false
+    // True when the remote track is frozen in the preview, false when it is frozen full-screen.
+    private var frozenPreview: Boolean? = null
 
     /**
      * Camera off / video paused: stop drawing the other person's video so its last frame stays (WebRTC sends black
      * frames once their camera is off) and tint it under the cover. Unfreezing resumes rendering.
      */
     fun freezeRemoteFrame(freeze: Boolean) {
-        if (freeze == frozen) return
-        frozen = freeze
-        if (freeze) {
-            (if (local.isLocalVideoExpanded) views.localVideoView else views.remoteVideoView).pauseVideo()
+        val next = if (freeze) local.isLocalVideoExpanded else null
+        if (next == frozenPreview) return
+        views.remoteVideoView.disableFpsReduction()
+        views.localVideoView.disableFpsReduction()
+        if (next == true) views.localVideoView.pauseVideo()
+        if (next == false) views.remoteVideoView.pauseVideo()
+        if (next != null && frozenPreview == null) {
             views.remoteVideoPausedOverlay.setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(
                 views.rootContainer.context.getColor(R.color.call_surface), 0x8C))
         } else {
-            views.remoteVideoView.disableFpsReduction()
-            views.localVideoView.disableFpsReduction()
+            // After a swap the new remote renderer previously showed the local camera.
             views.remoteVideoPausedOverlay.setBackgroundResource(R.color.call_surface)
         }
+        frozenPreview = next
     }
 
     fun renderRemoteVideoOverlay(state: UiState.InCall) {
@@ -438,24 +443,24 @@ class CallChromeRenderer(
         }
 
         views.remoteVideoPausedOverlay.visibility = View.VISIBLE
-        val pip = state.isInPictureInPicture
+        val compact = state.isInPictureInPicture || local.isLocalVideoExpanded
         val density = views.rootContainer.resources.displayMetrics.density
         (views.tvPausedAvatarInitial.parent as View).layoutParams =
             (views.tvPausedAvatarInitial.parent as View).layoutParams.apply {
-                width = ((if (pip) 64 else 104) * density).toInt(); height = width
+                width = ((if (compact) 64 else 104) * density).toInt(); height = width
             }
-        views.tvRemotePausedTitle.setTextAppearance(if (pip) com.directvc.R.style.TextAppearance_DirectVC_Caption
+        views.tvRemotePausedTitle.setTextAppearance(if (compact) com.directvc.R.style.TextAppearance_DirectVC_Caption
             else com.directvc.R.style.TextAppearance_DirectVC_Title)
         views.tvRemotePausedTitle.setTextColor(views.rootContainer.context.getColor(com.directvc.R.color.on_color))
         (views.tvRemotePausedTitle.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
-            topMargin = ((if (pip) 8 else 16) * density).toInt()
+            topMargin = ((if (compact) 8 else 16) * density).toInt()
             views.tvRemotePausedTitle.layoutParams = this
         }
         views.tvRemotePausedTitle.text = message
         views.tvRemotePausedTitle.visibility = View.VISIBLE
         views.tvRemotePausedSubtext.visibility = View.GONE
         applyRemoteOverlayLayout(local.isLocalVideoExpanded)
-        if (pip) {
+        if (compact) {
             val padding = (8 * density).toInt()
             views.remoteVideoPausedOverlay.setPadding(padding, padding, padding, padding)
         }

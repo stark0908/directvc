@@ -178,9 +178,14 @@ class ScreenRendererTest {
         assertEquals("Camera off", views.tvRemotePausedTitle.text.toString())
         render(UiState.InCall(isRemoteVideoPaused = true))
         assertEquals("The other video is paused", views.tvRemotePausedTitle.text.toString())
+        assertSame(views.rootContainer, views.remoteVideoPausedOverlay.parent)
+        chrome.toggleVideoFocus()
+        assertSame(views.localPreview, views.remoteVideoPausedOverlay.parent)
+        chrome.toggleVideoFocus()
+        assertSame(views.rootContainer, views.remoteVideoPausedOverlay.parent)
         render(UiState.InCall(isInPictureInPicture = true, isScreenSharing = true,
             isRemoteMicMuted = true, mediaRestrictions = listOf("Paused")))
-        listOf(views.controlsLayout, views.btnServerSettings, views.tvCallTimer, views.localVideoView,
+        listOf(views.controlsLayout, views.btnServerSettings, views.tvCallTimer, views.localPreview,
             views.ivRemoteMuteIndicator, views.tvMediaRestrictions, views.tvScreenShareIndicator).forEach {
             assertEquals(View.GONE, it.visibility)
         }
@@ -221,25 +226,25 @@ class ScreenRendererTest {
         views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
         views.rootContainer.layout(0, 0, 1080, 1920)
-        chrome.moveLocalPreview(-views.localVideoView.width * 4 / 5, chrome.localPreviewTopY())
+        chrome.moveLocalPreview(-views.localPreview.width * 4 / 5, chrome.localPreviewTopY())
         chrome.snapLocalPreview()
         assertEquals(-1, local.previewStashedSide)
         chrome.restoreLocalPreview()
         assertEquals(0, local.previewStashedSide)
-        val restored = views.localVideoView.layoutParams as android.widget.FrameLayout.LayoutParams
+        val restored = views.localPreview.layoutParams as android.widget.FrameLayout.LayoutParams
         assertTrue(restored.leftMargin >= 0)
         assertEquals(chrome.localPreviewTopY(), restored.topMargin)
-        chrome.moveLocalPreview(1080 - views.localVideoView.width / 5, chrome.localPreviewTopY())
+        chrome.moveLocalPreview(1080 - views.localPreview.width / 5, chrome.localPreviewTopY())
         chrome.snapLocalPreview()
         assertEquals(1, local.previewStashedSide)
         chrome.restoreLocalPreview()
-        val right = views.localVideoView.layoutParams as android.widget.FrameLayout.LayoutParams
-        assertTrue(right.leftMargin + views.localVideoView.width <= 1080)
+        val right = views.localPreview.layoutParams as android.widget.FrameLayout.LayoutParams
+        assertTrue(right.leftMargin + views.localPreview.width <= 1080)
         assertTrue(local.previewTopAnchored)
         assertFalse(local.previewBottomAnchored)
     }
 
-    @Test fun previewClearanceFollowsControlsAndFocusDoesNotResizeSurfaces() {
+    @Test fun previewClearanceFollowsControlsAndFocusKeepsViewSizes() {
         render(UiState.InCall())
         views.rootContainer.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
@@ -247,11 +252,11 @@ class ScreenRendererTest {
         val visibleTop = chrome.localPreviewTopY()
         val visibleBottom = chrome.localPreviewBottomY()
         val remote = views.remoteVideoView.layoutParams
-        val preview = views.localVideoView.layoutParams
+        val preview = views.localPreview.layoutParams
         chrome.toggleVideoFocus()
         assertTrue(local.isLocalVideoExpanded)
         assertSame(remote, views.remoteVideoView.layoutParams)
-        assertSame(preview, views.localVideoView.layoutParams)
+        assertSame(preview, views.localPreview.layoutParams)
         chrome.toggleInCallControls()
         assertTrue(chrome.localPreviewTopY() < visibleTop)
         assertTrue(chrome.localPreviewBottomY() > visibleBottom)
@@ -279,7 +284,7 @@ class ScreenRendererTest {
         // Timer and remote-mute icon share one row without overlapping.
         assertSame(views.tvCallTimer.parent, views.ivRemoteMuteIndicator.parent)
         assertTrue(views.tvCallTimer.right <= views.ivRemoteMuteIndicator.left)
-        assertTrue(views.localVideoView.top >= views.callStatusContainer.bottom)
+        assertTrue(views.localPreview.top >= views.callStatusContainer.bottom)
         val controls = listOf(views.btnMute, views.btnCameraToggle, views.btnScreenShare,
             views.btnSwitchCamera, views.btnEndCall)
         controls.forEach { assertTrue(it.width >= 48 && it.height >= 48) }
@@ -327,7 +332,7 @@ class ScreenRendererTest {
         assertEquals(View.GONE, views.controlsLayout.visibility)
         assertEquals(View.VISIBLE, views.incomingCallActions.visibility)
         assertEquals(View.GONE, views.settingsModalBackdrop.visibility)
-        assertEquals(0f, views.localVideoView.translationY)
+        assertEquals(0f, views.localPreview.translationY)
     }
 
     private fun boundsInRoot(view: View): android.graphics.Rect = android.graphics.Rect().also {

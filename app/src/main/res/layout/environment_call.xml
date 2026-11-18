@@ -49,15 +49,20 @@
             android:visibility="gone"
             android:textAppearance="@style/TextAppearance.DirectVC.Status" />
     </LinearLayout>
-    <org.webrtc.SurfaceViewRenderer
-        android:id="@+id/local_video_view"
+    <FrameLayout
+        android:id="@+id/local_preview"
         android:layout_width="@dimen/preview_width"
         android:layout_height="@dimen/preview_height"
         android:layout_gravity="top|end"
         android:layout_marginTop="84dp"
         android:layout_marginEnd="@dimen/space_16"
         android:elevation="6dp"
-        android:visibility="gone" />
+        android:visibility="gone">
+        <com.directvc.ui.screens.TextureVideoRenderer
+            android:id="@+id/local_video_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
     <LinearLayout
         android:id="@+id/call_status_container"
         android:layout_width="wrap_content"

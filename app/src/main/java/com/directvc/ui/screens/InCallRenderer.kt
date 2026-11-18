@@ -52,7 +52,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
             chrome.cancelControlsAutoHide()
             views.controlsLayout.visibility = View.GONE
             chrome.renderActiveCallEndButton()
-            views.localVideoView.visibility = View.GONE
+            views.localPreview.visibility = View.GONE
             views.tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
             views.pbNetworkDrop.visibility = View.GONE
             views.tvCallTimer.visibility = View.GONE
@@ -70,7 +70,7 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
         views.tvReconnectingBanner.visibility = if (state.isReconnecting) View.VISIBLE else View.GONE
 
         views.remoteVideoView.visibility = if (state.isVideo) View.VISIBLE else View.GONE
-        views.localVideoView.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
+        views.localPreview.visibility = if (state.isVideo && !state.isCameraOff) View.VISIBLE else View.GONE
         chrome.applyVideoFocusLayout()
 
         chrome.renderRemoteVideoOverlay(state)

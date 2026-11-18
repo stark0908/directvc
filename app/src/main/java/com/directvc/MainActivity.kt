@@ -21,7 +21,6 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
 import android.view.Surface
-import android.graphics.PixelFormat
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
@@ -191,8 +190,8 @@ class MainActivity : AppCompatActivity() {
         views.remoteVideoView.setOnClickListener {
             if (local.isLocalVideoExpanded) toggleVideoFocus() else chrome.toggleInCallControls()
         }
-        views.localVideoView.setOnClickListener { toggleVideoFocus() }
-        views.localVideoView.setOnTouchListener { view, event -> chrome.handleLocalPreviewTouch(view, event) }
+        views.localPreview.setOnClickListener { toggleVideoFocus() }
+        views.localPreview.setOnTouchListener { view, event -> chrome.handleLocalPreviewTouch(view, event) }
 
         views.btnServerSettings.setOnClickListener { showServerSettingsDialog() }
 
@@ -316,14 +315,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun initVideoRenderers() {
         val base = graph.eglBase
-        // Rounded preview: transparent corners drawn by the shader, composited over the remote video.
-        views.localVideoView.holder.setFormat(PixelFormat.TRANSLUCENT)
-        views.localVideoView.init(base.eglBaseContext, null, EglBase.CONFIG_RGBA,
-            org.webrtc.roundedVideoDrawer(16 * resources.displayMetrics.density))
+        views.localPreview.outlineProvider = previewOutline
+        views.localPreview.clipToOutline = true
+        views.localVideoView.init(base.eglBaseContext)
         views.remoteVideoView.init(base.eglBaseContext, null)
-        // The local preview is the small top-right tile in the normal layout.
-        views.localVideoView.setZOrderMediaOverlay(true)
-        views.localVideoView.setEnableHardwareScaler(false)
         views.remoteVideoView.setEnableHardwareScaler(false)
     }
 
@@ -881,11 +876,6 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 views.remoteVideoView.holder.surface?.let { surface ->
-                    if (surface.isValid) {
-                        surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-                    }
-                }
-                views.localVideoView.holder.surface?.let { surface ->
                     if (surface.isValid) {
                         surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
                     }
