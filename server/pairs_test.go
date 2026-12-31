@@ -68,6 +68,9 @@ func writeLegacy(t *testing.T, storage *Storage, keys ...string) {
 func legacyKeys(t *testing.T, storage *Storage) []string {
 	t.Helper()
 	data, err := os.ReadFile(storage.approvedFile)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +114,50 @@ func TestRevokeAll(t *testing.T) {
 	if pending, _ := storage.LoadPendingPair(); pending != nil {
 		t.Fatal("expected pending pairing to be deleted after revoke")
 	}
+}
+
+func TestChangesMadeDuringARollbackHoldAfterUpgradingAgain(t *testing.T) {
+	a, b, c := newTestClient(t), newTestClient(t), newTestClient(t)
+	setup := func(t *testing.T) *Storage {
+		storage := newTestStorage(t)
+		writeLegacy(t, storage, a.b64Key(), b.b64Key())
+		approvePairs(t, storage, [2]*TestClient{a, c})
+		if err := storage.MigratePairs(); err != nil {
+			t.Fatal(err)
+		}
+		assertPairs(t, storage, pairOf(t, a, b), pairOf(t, a, c)) // nothing changed yet
+		return storage
+	}
+	t.Run("revoked", func(t *testing.T) {
+		storage := setup(t)
+		writeLegacy(t, storage) // what 'directvc revoke' writes before 2.2
+		if err := storage.MigratePairs(); err != nil {
+			t.Fatal(err)
+		}
+		assertPairs(t, storage)
+		approvePairs(t, storage, [2]*TestClient{a, c})
+		if err := storage.MigratePairs(); err != nil {
+			t.Fatal(err)
+		}
+		assertPairs(t, storage, pairOf(t, a, c)) // applied once, not on every start
+	})
+	t.Run("replaced", func(t *testing.T) {
+		storage := setup(t)
+		writeLegacy(t, storage, b.b64Key(), c.b64Key())
+		if err := storage.MigratePairs(); err != nil {
+			t.Fatal(err)
+		}
+		assertPairs(t, storage, pairOf(t, b, c))
+	})
+	t.Run("old file was already empty", func(t *testing.T) {
+		storage := newTestStorage(t)
+		writeLegacy(t, storage)
+		approvePairs(t, storage, [2]*TestClient{a, b})
+		if err := storage.MigratePairs(); err != nil {
+			t.Fatal(err)
+		}
+		assertPairs(t, storage, pairOf(t, a, b))
+	})
 }
 
 func TestMigrationKeepsOldFileUntilARemoval(t *testing.T) {

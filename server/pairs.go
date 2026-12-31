@@ -151,12 +151,28 @@ func (s *Storage) writePairs(pairs []Pair) error {
 }
 
 // clearLegacyKeys stops a rollback to an older server from restoring a removed phone.
+// This server only ever deletes the old file, so any other change to it was made by
+// an older server (see readPairsForChange).
 func (s *Storage) clearLegacyKeys() error {
-	data, err := json.MarshalIndent(ApprovedKeysFile{Keys: []string{}}, "", "  ")
-	if err != nil {
-		return err
+	return removeIfExists(s.approvedFile)
+}
+
+// legacyOverride returns the old file's pairs if an older server changed them during
+// a rollback: revoked everything, or approved a pair that this server does not know.
+func (s *Storage) legacyOverride(pairs []Pair) (legacy []Pair, changed bool) {
+	if _, err := os.Stat(s.approvedFile); err != nil {
+		return nil, false
 	}
-	return s.atomicWrite(s.approvedFile, data)
+	legacy, err := s.readLegacyPair()
+	if err != nil {
+		return nil, false
+	}
+	for _, p := range pairs {
+		if len(legacy) == 1 && p == legacy[0] {
+			return nil, false
+		}
+	}
+	return legacy, true
 }
 
 // MigratePairs copies the pre-2.2 pair into the pairs file. The old file stays for rollback.
@@ -174,7 +190,18 @@ func (s *Storage) readPairsForChange() ([]Pair, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fromLegacy && len(pairs) > 0 {
+	if legacy, changed := s.legacyOverride(pairs); !fromLegacy && changed {
+		// A phone revoked during a rollback must stay revoked, so the old file wins.
+		if err := s.writePairs(legacy); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(os.Stderr, "An older server version changed the pairs, so its list replaced the %d saved pairs. Check 'directvc list'.\n", len(pairs))
+		pairs = legacy
+	}
+	if len(pairs) == 0 {
+		return nil, s.clearLegacyKeys() // an empty old file must not undo later pairs
+	}
+	if fromLegacy {
 		if err := s.writePairs(pairs); err != nil {
 			return nil, err
 		}
