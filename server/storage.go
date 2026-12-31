@@ -111,14 +111,22 @@ func (s *Storage) atomicWrite(targetPath string, data []byte) error {
 	return nil
 }
 
-func (s *Storage) OpenPairingWindow(duration time.Duration) error {
-	return s.withLock(func() error {
+// OpenPairingWindow also cancels a completed pairing that was never approved, which
+// would otherwise block the new one. It reports whether there was one.
+func (s *Storage) OpenPairingWindow(duration time.Duration) (cancelled bool, err error) {
+	err = s.withLock(func() error {
+		pending, readErr := s.readPending()
+		cancelled = readErr == nil && pending != nil
+		if err := removeIfExists(s.pendingFile); err != nil {
+			return err
+		}
 		data, err := json.Marshal(PairingWindowState{ExpiresUnix: time.Now().Add(duration).Unix()})
 		if err != nil {
 			return err
 		}
 		return s.atomicWrite(s.pairStateFile, data)
 	})
+	return cancelled, err
 }
 
 func (s *Storage) IsPairingWindowOpen() (bool, error) {

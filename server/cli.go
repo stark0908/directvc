@@ -190,8 +190,12 @@ func runDown(storage *Storage) error {
 
 func runPair(storage *Storage) error {
 	fmt.Println("Opening DirectVC pairing window for 10 minutes...")
-	if err := storage.OpenPairingWindow(10 * time.Minute); err != nil {
+	cancelled, err := storage.OpenPairingWindow(10 * time.Minute)
+	if err != nil {
 		return fmt.Errorf("failed to open pairing window: %w", err)
+	}
+	if cancelled {
+		fmt.Println("Note: an earlier pairing was still waiting for approval. It has been cancelled.")
 	}
 	fmt.Println("Pairing window is now OPEN for 10 minutes (3 attempt limit).")
 	fmt.Println("Both users can now tap 'Start Pairing' on their phones.")
@@ -226,12 +230,19 @@ func runApprove(storage *Storage, code string) error {
 		return fmt.Errorf("usage: directvc approve <code>")
 	}
 
-	if err := storage.ApprovePending(code); err != nil {
+	others, err := storage.ApprovePending(code)
+	if err != nil {
 		return fmt.Errorf("approval rejected: %w", err)
 	}
 
 	fmt.Printf("Pairing approved successfully with code %s.\n", code)
 	fmt.Println("Pair added to ~/.config/directvc/approved_pairs.json. Other pairs are unchanged.")
+	if len(others) > 0 {
+		fmt.Println("\nThese phones are also in other approved pairs:")
+		printPairs(others)
+		fmt.Println("If a phone was reset or replaced, remove its old pair with 'directvc revoke <pair-id>'.")
+		fmt.Println("App versions before 2.2 only work while their phone is in one pair.")
+	}
 	return nil
 }
 
@@ -253,12 +264,16 @@ func runList(storage *Storage) error {
 		fmt.Println("No approved pairs.")
 		return nil
 	}
+	printPairs(pairs)
+	return nil
+}
+
+func printPairs(pairs []Pair) {
 	for _, p := range pairs {
 		a, _ := base64.RawURLEncoding.DecodeString(p[0])
 		b, _ := base64.RawURLEncoding.DecodeString(p[1])
 		fmt.Printf("%s  %s <-> %s\n", p.ID(), KeyFingerprint(a), KeyFingerprint(b))
 	}
-	return nil
 }
 
 func runRevokePair(storage *Storage, id string) error {

@@ -2,14 +2,21 @@ package main
 
 import (
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
 	maxNewConnsPerMinute = 300
-	knownAddressTTL      = 24 * time.Hour
-	maxKnownAddresses    = 256
+
+	// Per address and minute. A phone waiting for approval tries again every 4
+	// seconds, so several phones behind one shared address need the higher limit.
+	addressConnLimit       = 15
+	sharedAddressConnLimit = 60 // IPv6 networks and known addresses
+
+	knownAddressTTL   = 24 * time.Hour
+	maxKnownAddresses = 256
 )
 
 type RateLimiter struct {
@@ -39,7 +46,7 @@ func NewRateLimiter(maxConcurrent, newConnRateLimit int, window time.Duration) *
 		maxPreAuth:       64,
 		newConnRateLimit: newConnRateLimit,
 		newConnWindow:    window,
-		perIPRateLimit:   15,
+		perIPRateLimit:   addressConnLimit,
 		perIPTimestamps:  make(map[string][]time.Time),
 		knownAddresses:   make(map[string]time.Time),
 	}
@@ -109,8 +116,15 @@ func (rl *RateLimiter) TryAcquirePreAuth(clientIP ...string) bool {
 
 	// Check per-IP pre-auth limit if IP provided (SERVER-AVAIL-01)
 	var ip string
+	var known bool
 	if len(clientIP) > 0 && clientIP[0] != "" {
 		ip = addressBucket(clientIP[0])
+		var seen time.Time
+		seen, known = rl.knownAddresses[ip]
+		if known && now.Sub(seen) >= knownAddressTTL {
+			delete(rl.knownAddresses, ip)
+			known = false
+		}
 		if rl.perIPTimestamps == nil {
 			rl.perIPTimestamps = make(map[string][]time.Time)
 		}
@@ -125,15 +139,13 @@ func (rl *RateLimiter) TryAcquirePreAuth(clientIP ...string) bool {
 		} else {
 			rl.perIPTimestamps[ip] = ipValid
 		}
-		if rl.perIPRateLimit > 0 && len(ipValid) >= rl.perIPRateLimit {
+		limit := rl.perIPRateLimit
+		if known || strings.HasSuffix(ip, "/64") {
+			limit = max(limit, sharedAddressConnLimit)
+		}
+		if rl.perIPRateLimit > 0 && len(ipValid) >= limit {
 			return false
 		}
-	}
-
-	seen, known := rl.knownAddresses[ip]
-	if known && now.Sub(seen) >= knownAddressTTL {
-		delete(rl.knownAddresses, ip)
-		known = false
 	}
 
 	if !known {
@@ -164,11 +176,14 @@ func (rl *RateLimiter) ReleasePreAuth() {
 	}
 }
 
-func (rl *RateLimiter) PromoteToAuthenticated() bool {
+// PromoteToAuthenticated takes one of the connection slots. A phone replacing its
+// own connection takes over that slot, so the count may exceed the limit briefly
+// while the old connection closes.
+func (rl *RateLimiter) PromoteToAuthenticated(replacing bool) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	if rl.currentConn >= rl.maxConcurrent {
+	if !replacing && rl.currentConn >= rl.maxConcurrent {
 		return false
 	}
 	if rl.currentPreAuth > 0 {

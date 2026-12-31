@@ -583,7 +583,7 @@ Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap
 | Limit | Value |
 | :--- | :--- |
 | Concurrent connections | 16 |
-| Pre-auth connections (per IP) | 15 per minute |
+| Pre-auth connections (per IP) | 15 per minute; 60 for an IPv6 /64 or a known address |
 | Concurrent pre-auth connections | 64 |
 | Pre-auth connections (global aggregate) | 300 per minute |
 | Authentication timeout | 5 seconds |

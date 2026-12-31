@@ -47,10 +47,11 @@ type ClientConnection struct {
 
 	// Protected by Server.mu.
 	busy          bool
-	presenceDirty bool
 	announcedPeer *ClientConnection // old apps: the peer last announced
+	queue         []outgoingMsg     // call mode only, emptied by writeLoop
+	queuedRelays  int
 
-	writeMu sync.Mutex // orders presence and relays; never taken while holding Server.mu
+	wake chan struct{} // tells writeLoop that queue has something
 }
 
 type Server struct {
@@ -232,7 +233,7 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.rateLimiter.PromoteToAuthenticated() {
+	if !s.rateLimiter.PromoteToAuthenticated(s.isConnected(auth.Mode, auth.Key)) {
 		c.Close(CloseRateLimited, "concurrent connection limit reached")
 		return
 	}
@@ -251,6 +252,11 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		cancel:     clientCancel,
 		proto:      auth.Proto,
 		busy:       auth.Busy,
+		wake:       make(chan struct{}, 1),
+	}
+
+	if client.mode == "call" {
+		go s.writeLoop(client)
 	}
 
 	// Register in room & handle connection replacement
@@ -352,6 +358,16 @@ func (s *Server) hasPeers(key string) bool {
 	return len(s.pairs[key]) > 0
 }
 
+// isConnected reports whether a new connection with this key replaces an old one.
+func (s *Server) isConnected(mode, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if mode == "pair" {
+		return s.pairingRoom[key] != nil
+	}
+	return s.callRoom[key] != nil
+}
+
 func (s *Server) registerClient(client *ClientConnection) {
 	if client.mode == "pair" {
 		s.registerPairing(client)
@@ -368,15 +384,14 @@ func (s *Server) registerClient(client *ClientConnection) {
 	}
 	existing := s.callRoom[client.keyBase64] // Section 7.3 rule 7: newest connection wins
 	s.callRoom[client.keyBase64] = client
-	client.presenceDirty = true
-	notify := append(s.markPeersLocked(client.keyBase64), client)
+	s.queuePresenceLocked(client)
+	s.queuePeersPresenceLocked(client.keyBase64)
 	s.startPairsPollLocked()
 	s.mu.Unlock()
 
 	if existing != nil {
 		closeAsync(existing, CloseReplaced, "replaced by newer connection")
 	}
-	s.flushPresence(notify)
 }
 
 func (s *Server) registerPairing(client *ClientConnection) {
@@ -424,13 +439,11 @@ func (s *Server) unregisterClient(client *ClientConnection) {
 		return
 	}
 
-	var peers []*ClientConnection
 	if s.callRoom[client.keyBase64] == client {
 		delete(s.callRoom, client.keyBase64)
-		peers = s.markPeersLocked(client.keyBase64)
+		s.queuePeersPresenceLocked(client.keyBase64)
 	}
 	s.mu.Unlock()
-	s.flushPresence(peers)
 }
 
 // handlePairRelay forwards to the other phone in the pairing room.

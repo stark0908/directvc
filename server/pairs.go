@@ -45,6 +45,8 @@ func (p Pair) ID() string {
 	return fmt.Sprintf("%x", sum[:4])
 }
 
+func (p Pair) has(key string) bool { return p[0] == key || p[1] == key }
+
 // withLock serialises read-change-write across goroutines and across the CLI
 // and daemon processes. Plain reads do not need it: files are replaced atomically.
 func (s *Storage) withLock(fn func() error) error {
@@ -242,9 +244,10 @@ func (p *PendingPairFile) isFor(target Pair) bool {
 	return err == nil && pair == target
 }
 
-// ApprovePending adds the pending pair and leaves every other pair alone.
-func (s *Storage) ApprovePending(code string) error {
-	return s.withLock(func() error {
+// ApprovePending adds the pending pair and leaves every other pair alone. It
+// returns the other pairs that either phone is in, one of which may be out of date.
+func (s *Storage) ApprovePending(code string) (others []Pair, err error) {
+	err = s.withLock(func() error {
 		pending, err := s.readPending()
 		if err != nil {
 			return fmt.Errorf("failed to load pending pair: %w", err)
@@ -269,7 +272,11 @@ func (s *Storage) ApprovePending(code string) error {
 		}
 		known := false
 		for _, p := range pairs {
-			known = known || p == pair
+			if p == pair {
+				known = true
+			} else if p.has(pair[0]) || p.has(pair[1]) {
+				others = append(others, p)
+			}
 		}
 		if !known {
 			if err := s.writePairs(append(pairs, pair)); err != nil {
@@ -280,6 +287,10 @@ func (s *Storage) ApprovePending(code string) error {
 		_ = os.Remove(s.pairStateFile)
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return others, nil
 }
 
 // SavePendingPair records a completed pairing for the owner to approve. It will

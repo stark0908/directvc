@@ -15,6 +15,11 @@ const (
 
 	PairsPollInterval = 2 * time.Second
 
+	// Enough for a burst of call setup messages. A phone further behind than this is
+	// disconnected, because losing one of them silently would leave a call hanging.
+	maxQueuedRelays = 64
+	writeTimeout    = 5 * time.Second
+
 	stateOffline = "offline"
 	stateReady   = "ready"
 	stateBusy    = "busy"
@@ -92,7 +97,8 @@ func (s *Server) refreshPairs() error {
 	s.mu.Lock()
 	previous := s.pairs
 	s.pairs = next
-	var changed, removed []*ClientConnection
+	var changed []string
+	var removed []*ClientConnection
 	for key, client := range s.callRoom {
 		if samePeers(previous[key], next[key]) {
 			continue
@@ -102,12 +108,19 @@ func (s *Server) refreshPairs() error {
 			removed = append(removed, client)
 			continue
 		}
-		client.presenceDirty = true
-		changed = append(changed, client)
+		changed = append(changed, key)
+	}
+	// After every removal, so that each list shows the final state.
+	for _, key := range changed {
+		client := s.callRoom[key]
+		s.queuePresenceLocked(client)
+		if !client.multiPhone() {
+			// Its number of pairs decides whether others can reach an old app.
+			s.queuePeersPresenceLocked(key)
+		}
 	}
 	s.mu.Unlock()
 
-	s.flushPresence(changed)
 	for _, client := range removed {
 		closeAsync(client, CloseNotApproved, "key not approved")
 	}
@@ -136,37 +149,87 @@ func (s *Server) startPairsPollLocked() {
 	}()
 }
 
-// markPeersLocked flags every connected phone paired with key for a new list.
-func (s *Server) markPeersLocked(key string) []*ClientConnection {
-	var marked []*ClientConnection
+// outgoingMsg is one message waiting for a phone's writer.
+type outgoingMsg struct {
+	data     []byte
+	presence bool
+}
+
+// queuePeersPresenceLocked tells every connected phone paired with key what changed.
+func (s *Server) queuePeersPresenceLocked(key string) {
 	for peerKey := range s.pairs[key] {
 		if peer := s.callRoom[peerKey]; peer != nil {
-			peer.presenceDirty = true
-			marked = append(marked, peer)
+			s.queuePresenceLocked(peer)
 		}
 	}
-	return marked
 }
 
-// flushPresence sends without waiting, so one slow phone cannot delay the others.
-func (s *Server) flushPresence(clients []*ClientConnection) {
-	for _, client := range clients {
-		go s.deliver(client, nil)
+// queuePresenceLocked queues the state as it is now. Presence and relays share one
+// queue, so a phone hears that a peer is online before that peer's first message,
+// and that it left only after its last. Of several lists in a row, the newest wins.
+func (s *Server) queuePresenceLocked(client *ClientConnection) {
+	data := s.presenceLocked(client)
+	if data == nil {
+		return
+	}
+	msg := outgoingMsg{data: data, presence: true}
+	if last := len(client.queue) - 1; last >= 0 && client.queue[last].presence {
+		client.queue[last] = msg
+	} else {
+		client.queue = append(client.queue, msg)
+	}
+	client.wakeWriter()
+}
+
+// queueRelayLocked reports false when the phone is too far behind.
+func (s *Server) queueRelayLocked(client *ClientConnection, data []byte) bool {
+	if client.queuedRelays >= maxQueuedRelays {
+		return false
+	}
+	client.queuedRelays++
+	client.queue = append(client.queue, outgoingMsg{data: data})
+	client.wakeWriter()
+	return true
+}
+
+func (c *ClientConnection) wakeWriter() {
+	select {
+	case c.wake <- struct{}{}:
+	default: // already due to run
 	}
 }
 
-// deliver writes any outstanding presence and then msg. A relayed message can
-// therefore never overtake the news that its sender is online.
-func (s *Server) deliver(client *ClientConnection, msg []byte) {
-	client.writeMu.Lock()
-	defer client.writeMu.Unlock()
+// writeLoop is the only sender of presence and relays to one phone, so a stalled
+// phone holds up nobody else.
+func (s *Server) writeLoop(client *ClientConnection) {
+	for {
+		select {
+		case <-client.ctx.Done():
+			return
+		case <-client.wake:
+		}
+		for client.ctx.Err() == nil {
+			data := s.nextOutgoing(client)
+			if data == nil {
+				break
+			}
+			writeWithTimeout(client, data, writeTimeout)
+		}
+	}
+}
 
-	if presence := s.takePresence(client); presence != nil {
-		writeWithTimeout(client, presence, 5*time.Second)
+func (s *Server) nextOutgoing(client *ClientConnection) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(client.queue) == 0 {
+		return nil
 	}
-	if msg != nil {
-		writeWithTimeout(client, msg, 2*time.Second)
+	msg := client.queue[0]
+	client.queue = client.queue[1:]
+	if !msg.presence {
+		client.queuedRelays--
 	}
+	return msg.data
 }
 
 func writeWithTimeout(client *ClientConnection, msg []byte, timeout time.Duration) {
@@ -175,16 +238,22 @@ func writeWithTimeout(client *ClientConnection, msg []byte, timeout time.Duratio
 	_ = client.conn.Write(ctx, websocket.MessageText, msg)
 }
 
-// takePresence returns the presence message this phone still needs, if any.
-func (s *Server) takePresence(client *ClientConnection) []byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if !client.presenceDirty || s.callRoom[client.keyBase64] != client {
-		return nil
+// reachableLocked returns the connection for key if messages can be sent to it.
+// An old app cannot tell senders apart, so it is reachable only while it has
+// exactly one pair. Presence and relays must agree on this.
+func (s *Server) reachableLocked(key string) *ClientConnection {
+	client := s.callRoom[key]
+	if client != nil && !client.multiPhone() {
+		if _, ok := s.onlyPeerLocked(key); !ok {
+			return nil
+		}
 	}
-	client.presenceDirty = false
+	return client
+}
 
+// presenceLocked builds the presence message for one phone, or nil if an old app
+// has nothing new to hear.
+func (s *Server) presenceLocked(client *ClientConnection) []byte {
 	if !client.multiPhone() {
 		return s.legacyPresenceLocked(client)
 	}
@@ -192,7 +261,7 @@ func (s *Server) takePresence(client *ClientConnection) []byte {
 	peers := make([]PeerState, 0, len(s.pairs[client.keyBase64]))
 	for key := range s.pairs[client.keyBase64] {
 		state := stateOffline
-		if peer := s.callRoom[key]; peer != nil {
+		if peer := s.reachableLocked(key); peer != nil {
 			state = stateReady
 			if peer.busy {
 				state = stateBusy
@@ -213,7 +282,7 @@ func (s *Server) takePresence(client *ClientConnection) []byte {
 func (s *Server) legacyPresenceLocked(client *ClientConnection) []byte {
 	var peer *ClientConnection
 	if key, ok := s.onlyPeerLocked(client.keyBase64); ok {
-		peer = s.callRoom[key]
+		peer = s.reachableLocked(key)
 	}
 	if peer == client.announcedPeer {
 		return nil
@@ -239,7 +308,7 @@ func (s *Server) onlyPeerLocked(key string) (string, bool) {
 }
 
 // handleCallRelay forwards to one named phone, and only inside an approved pair.
-// Messages are never queued; they are dropped if the phone is absent.
+// Messages are dropped if the phone is absent.
 func (s *Server) handleCallRelay(sender *ClientConnection, relay RelayMsg) {
 	s.mu.Lock()
 	to := relay.To
@@ -248,32 +317,32 @@ func (s *Server) handleCallRelay(sender *ClientConnection, relay RelayMsg) {
 	}
 	var target *ClientConnection
 	if s.callRoom[sender.keyBase64] == sender && s.pairs[sender.keyBase64][to] {
-		target = s.callRoom[to]
+		target = s.reachableLocked(to)
 	}
-	if target != nil && !target.multiPhone() {
-		// An old app cannot tell senders apart.
-		if _, ok := s.onlyPeerLocked(to); !ok {
-			target = nil
-		}
-	}
-	s.mu.Unlock()
-
 	if target == nil {
+		s.mu.Unlock()
 		return
 	}
 	msg, _ := json.Marshal(RelayMsg{V: 1, T: "relay", Data: relay.Data, From: sender.keyBase64})
-	s.deliver(target, msg)
+	queued := s.queueRelayLocked(target, msg)
+	if !queued {
+		delete(s.callRoom, to)
+		s.queuePeersPresenceLocked(to)
+	}
+	s.mu.Unlock()
+
+	if !queued {
+		closeAsync(target, websocket.StatusTryAgainLater, "too far behind")
+	}
 }
 
 func (s *Server) handleStatus(client *ClientConnection, busy bool) {
 	s.mu.Lock()
-	var peers []*ClientConnection
+	defer s.mu.Unlock()
 	if s.callRoom[client.keyBase64] == client && client.busy != busy {
 		client.busy = busy
-		peers = s.markPeersLocked(client.keyBase64)
+		s.queuePeersPresenceLocked(client.keyBase64)
 	}
-	s.mu.Unlock()
-	s.flushPresence(peers)
 }
 
 // handleUnpair removes the sender's own pair with key. The new list, or a 4403
@@ -286,9 +355,10 @@ func (s *Server) handleUnpair(client *ClientConnection, key string) {
 		return
 	}
 	s.mu.Lock()
-	client.presenceDirty = true
-	s.mu.Unlock()
-	s.flushPresence([]*ClientConnection{client})
+	defer s.mu.Unlock()
+	if s.callRoom[client.keyBase64] == client {
+		s.queuePresenceLocked(client)
+	}
 }
 
 // closeAsync avoids waiting for a close handshake from a phone that may be gone.

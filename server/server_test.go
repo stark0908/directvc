@@ -290,7 +290,7 @@ func TestRelayIsolationAndReplacement(t *testing.T) {
 
 func TestPairingPeerDisconnectNotifiesRemainingClient(t *testing.T) {
 	_, storage, ts := setupTestServer(t)
-	if err := storage.OpenPairingWindow(10 * time.Minute); err != nil {
+	if _, err := storage.OpenPairingWindow(10 * time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	a, err := connectAndAuth(t, ts, newTestClient(t), "pair")
@@ -342,7 +342,7 @@ func TestPairingFlowAndApproval(t *testing.T) {
 	}
 
 	// Open pairing window
-	if err := storage.OpenPairingWindow(10 * time.Minute); err != nil {
+	if _, err := storage.OpenPairingWindow(10 * time.Minute); err != nil {
 		t.Fatal(err)
 	}
 
@@ -477,12 +477,12 @@ func TestPairingFlowAndApproval(t *testing.T) {
 	}
 
 	// Test approval with WRONG code -> must fail
-	if err := storage.ApprovePending("99999999"); err == nil {
+	if _, err := storage.ApprovePending("99999999"); err == nil {
 		t.Fatal("Expected approval with wrong code to fail")
 	}
 
 	// Test approval with CORRECT code -> succeeds and updates approved keys
-	if err := storage.ApprovePending(expectedCode); err != nil {
+	if _, err := storage.ApprovePending(expectedCode); err != nil {
 		t.Fatalf("Approval failed: %v", err)
 	}
 

@@ -45,7 +45,7 @@ func TestStrangersCannotLockOutAKnownAddress(t *testing.T) {
 	if limiter.TryAcquirePreAuth("7.7.7.7") {
 		t.Fatal("the global limit must still stop strangers")
 	}
-	for i := 0; i < 15; i++ {
+	for i := 0; i < sharedAddressConnLimit; i++ {
 		if !limiter.TryAcquirePreAuth("9.9.9.9") {
 			t.Fatalf("known address was locked out at connection %d", i+1)
 		}
@@ -94,5 +94,31 @@ func TestKnownAddressesAreBoundedAndIPv6IsGrouped(t *testing.T) {
 		if got := addressBucket(in); got != want {
 			t.Errorf("addressBucket(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPhonesOnOneNetworkCanWaitForApprovalTogether(t *testing.T) {
+	allowed := func(known bool, addresses ...string) int {
+		limiter := NewRateLimiter(16, maxNewConnsPerMinute, time.Minute)
+		if known {
+			limiter.MarkKnown(addresses[0])
+		}
+		count := 0
+		for i := 0; i < 100; i++ {
+			if limiter.TryAcquirePreAuth(addresses[i%len(addresses)]) {
+				count++
+				limiter.ReleasePreAuth()
+			}
+		}
+		return count
+	}
+	if n := allowed(false, "2001:db8:1:2::a", "2001:db8:1:2::b"); n != sharedAddressConnLimit {
+		t.Errorf("an IPv6 network got %d connections", n)
+	}
+	if n := allowed(true, "1.2.3.4"); n != sharedAddressConnLimit {
+		t.Errorf("a known address got %d connections", n)
+	}
+	if n := allowed(false, "1.2.3.4"); n != addressConnLimit {
+		t.Errorf("an unknown address got %d connections", n)
 	}
 }

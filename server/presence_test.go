@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -325,7 +326,7 @@ func TestOldAppsKeepWorkingWithExactlyOnePair(t *testing.T) {
 	// With a second pair an old app cannot tell phones apart, so it hears nothing.
 	approvePairs(t, storage, [2]*TestClient{a, c})
 	pa.expectType("peer_left")
-	pb2.expectQuiet()
+	pb2.expectType("peer_left") // B cannot reach A either
 	pa.send(old)
 	pb2.send(old)
 	pa.expectQuiet()
@@ -359,4 +360,143 @@ func TestRelayNeverOvertakesPresence(t *testing.T) {
 		pb.conn.Close(websocket.StatusNormalClosure, "")
 		pa.waitPeers(states{b: "offline"})
 	}
+}
+
+func TestOldAppInTwoPairsIsShownAsOffline(t *testing.T) {
+	srv, storage, ts := setupTestServer(t)
+	srv.pollInterval = 20 * time.Millisecond
+	a, b, c := newTestClient(t), newTestClient(t), newTestClient(t)
+	approvePairs(t, storage, [2]*TestClient{a, b})
+	pb := dialPhone(t, ts, b, newApp)
+	pa := dialPhone(t, ts, a) // old app
+	pa.expectType("peer_present")
+	pb.waitPeers(states{a: "ready"})
+
+	approvePairs(t, storage, [2]*TestClient{a, c})
+	pb.waitPeers(states{a: "offline"})
+	pb.send(relayTo(a, "dropped"))
+	pa.expectType("peer_left")
+	pa.expectQuiet()
+
+	if err := storage.RevokePair(pairOf(t, a, c).ID()); err != nil {
+		t.Fatal(err)
+	}
+	pb.waitPeers(states{a: "ready"})
+	pa.expectType("peer_present")
+	pb.send(relayTo(a, "works again"))
+	pa.expectRelay(b, "works again")
+}
+
+// stall makes the server treat this phone's writer as stuck: messages queue up and
+// nothing takes them out.
+func stall(srv *Server, c *TestClient) *ClientConnection {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	real := srv.callRoom[c.b64Key()]
+	stuck := &ClientConnection{conn: real.conn, mode: "call", keyBase64: real.keyBase64, ctx: real.ctx,
+		cancel: real.cancel, proto: real.proto, wake: make(chan struct{}, 1)}
+	srv.callRoom[c.b64Key()] = stuck
+	return stuck
+}
+
+func TestStalledPhoneIsDisconnectedWithoutHoldingUpItsSender(t *testing.T) {
+	srv, storage, ts := setupTestServer(t)
+	a, b, c := newTestClient(t), newTestClient(t), newTestClient(t)
+	approvePairs(t, storage, [2]*TestClient{a, b}, [2]*TestClient{a, c})
+	pa, pb, pc := dialPhone(t, ts, a, newApp), dialPhone(t, ts, b, newApp), dialPhone(t, ts, c, newApp)
+	pa.waitPeers(states{b: "ready", c: "ready"})
+	pb.waitPeers(states{a: "ready"})
+	pc.waitPeers(states{a: "ready"})
+	stuck := stall(srv, b)
+	srv.mu.Lock()
+	sender := srv.callRoom[a.b64Key()]
+	srv.mu.Unlock()
+
+	start := time.Now()
+	for i := 0; i < maxQueuedRelays; i++ {
+		srv.handleCallRelay(sender, relayTo(b, "queued"))
+	}
+	pa.expectQuiet() // B is behind but still within its limit
+	srv.mu.Lock()
+	queued := stuck.queuedRelays
+	srv.mu.Unlock()
+	if queued != maxQueuedRelays {
+		t.Fatalf("%d relays queued, want %d", queued, maxQueuedRelays)
+	}
+
+	// One more cannot be delivered. Losing it silently could leave a call hanging.
+	srv.handleCallRelay(sender, relayTo(b, "too many"))
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("the sender waited %v for a stalled phone", elapsed)
+	}
+	pa.waitPeers(states{b: "offline", c: "ready"})
+	pb.expectClose(websocket.StatusTryAgainLater)
+	pa.send(relayTo(c, "still fast"))
+	pc.expectRelay(a, "still fast")
+}
+
+func TestLastMessageArrivesBeforeTheSenderIsShownOffline(t *testing.T) {
+	for name, option := range map[string]func(*AuthMsg){"new app": newApp, "old app": func(*AuthMsg) {}} {
+		t.Run(name, func(t *testing.T) {
+			srv, storage, ts := setupTestServer(t)
+			a, b := newTestClient(t), newTestClient(t)
+			approvePairs(t, storage, [2]*TestClient{a, b})
+			dialPhone(t, ts, b, option)
+			pa := dialPhone(t, ts, a, newApp)
+			pa.waitPeers(states{b: "ready"})
+			stuck := stall(srv, b)
+			srv.mu.Lock()
+			srv.queuePresenceLocked(stuck) // A is online
+			sender := srv.callRoom[a.b64Key()]
+			srv.mu.Unlock()
+
+			srv.handleCallRelay(sender, relayTo(b, "decline"))
+			srv.unregisterClient(sender)
+
+			first, last, online, offline := string(srv.nextOutgoing(stuck)), "", stateReady, stateOffline
+			if name == "old app" {
+				online, offline = "peer_present", "peer_left"
+			}
+			if !strings.Contains(first, online) {
+				t.Fatalf("first message was %s", first)
+			}
+			if relay := string(srv.nextOutgoing(stuck)); !strings.Contains(relay, "decline") {
+				t.Fatalf("second message was %s", relay)
+			}
+			if last = string(srv.nextOutgoing(stuck)); !strings.Contains(last, offline) {
+				t.Fatalf("third message was %s", last)
+			}
+		})
+	}
+}
+
+func TestReconnectingPhoneReusesItsSlotWhenFull(t *testing.T) {
+	srv, storage, ts := setupTestServer(t)
+	srv.rateLimiter.maxConcurrent = 2
+	a, b, c := newTestClient(t), newTestClient(t), newTestClient(t)
+	approvePairs(t, storage, [2]*TestClient{a, b}, [2]*TestClient{a, c})
+	pa, pb := dialPhone(t, ts, a, newApp), dialPhone(t, ts, b, newApp)
+	pa.waitPeers(states{b: "ready", c: "offline"})
+	pb.waitPeers(states{a: "ready"})
+
+	dialPhone(t, ts, c, newApp).expectClose(CloseRateLimited)
+	pa2 := dialPhone(t, ts, a, newApp)
+	pa2.waitPeers(states{b: "ready", c: "offline"})
+	pa.expectClose(CloseReplaced)
+
+	// The replaced connection gives its slot back, so the limit still holds.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		srv.rateLimiter.mu.Lock()
+		n := srv.rateLimiter.currentConn
+		srv.rateLimiter.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d slots in use, want 2", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	dialPhone(t, ts, c, newApp).expectClose(CloseRateLimited)
 }

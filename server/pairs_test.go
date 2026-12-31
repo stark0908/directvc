@@ -26,7 +26,7 @@ func approvePairs(t *testing.T, storage *Storage, pairs ...[2]*TestClient) {
 		if err := storage.SavePendingPair([]string{p[0].b64Key(), p[1].b64Key()}, "12345678", time.Hour); err != nil {
 			t.Fatal(err)
 		}
-		if err := storage.ApprovePending("12345678"); err != nil {
+		if _, err := storage.ApprovePending("12345678"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -181,7 +181,7 @@ func TestDamagedFilesAreErrorsAndRevokeAllRecovers(t *testing.T) {
 			if err := storage.SavePendingPair([]string{a, b}, "12345678", time.Hour); err != nil {
 				t.Fatal(err)
 			}
-			if err := storage.ApprovePending("12345678"); err == nil {
+			if _, err := storage.ApprovePending("12345678"); err == nil {
 				t.Fatal("approve must not overwrite damaged data")
 			}
 			if got, _ := os.ReadFile(tc.file(storage)); string(got) != tc.data {
@@ -217,7 +217,7 @@ func TestPendingPairIsNotReplacedByAnother(t *testing.T) {
 	if err := storage.Unpair(c, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.ApprovePending("44444444"); err == nil {
+	if _, err := storage.ApprovePending("44444444"); err == nil {
 		t.Fatal("a removed pending pair was approved")
 	}
 }
@@ -238,7 +238,7 @@ func TestApproveAndUnpairAtTheSameMomentBothSurvive(t *testing.T) {
 		var wg sync.WaitGroup
 		var approveErr, unpairErr error
 		wg.Add(2)
-		go func() { defer wg.Done(); approveErr = cli.ApprovePending("87654321") }()
+		go func() { defer wg.Done(); _, approveErr = cli.ApprovePending("87654321") }()
 		go func() { defer wg.Done(); unpairErr = daemon.Unpair(a.b64Key(), b.b64Key()) }()
 		wg.Wait()
 		if approveErr != nil || unpairErr != nil {
@@ -252,5 +252,40 @@ func TestPairIDIgnoresOrder(t *testing.T) {
 	a, b := newTestClient(t), newTestClient(t)
 	if id := pairOf(t, a, b).ID(); id != pairOf(t, b, a).ID() || len(id) != 8 || strings.ContainsAny(id, "-_") {
 		t.Fatalf("unexpected pair ID %q", id)
+	}
+}
+
+func TestOpeningThePairingWindowCancelsAnUnapprovedPairing(t *testing.T) {
+	storage := newTestStorage(t)
+	a, b, c := newTestClient(t), newTestClient(t), newTestClient(t)
+	approvePairs(t, storage, [2]*TestClient{a, b})
+	if cancelled, err := storage.OpenPairingWindow(time.Minute); err != nil || cancelled {
+		t.Fatalf("cancelled=%v err=%v", cancelled, err)
+	}
+	if err := storage.SavePendingPair([]string{a.b64Key(), c.b64Key()}, "11111111", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if cancelled, err := storage.OpenPairingWindow(time.Minute); err != nil || !cancelled {
+		t.Fatalf("cancelled=%v err=%v", cancelled, err)
+	}
+	if _, err := storage.ApprovePending("11111111"); err == nil {
+		t.Fatal("a cancelled pairing was approved")
+	}
+	if err := storage.SavePendingPair([]string{b.b64Key(), c.b64Key()}, "22222222", time.Hour); err != nil {
+		t.Fatalf("the new pairing is still blocked: %v", err)
+	}
+	assertPairs(t, storage, pairOf(t, a, b)) // approved pairs are untouched
+}
+
+func TestApproveReportsOtherPairsOfTheSamePhones(t *testing.T) {
+	storage := newTestStorage(t)
+	a, a2, b, c, d := newTestClient(t), newTestClient(t), newTestClient(t), newTestClient(t), newTestClient(t)
+	approvePairs(t, storage, [2]*TestClient{a, b}, [2]*TestClient{c, d})
+	if err := storage.SavePendingPair([]string{a2.b64Key(), b.b64Key()}, "12345678", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	others, err := storage.ApprovePending("12345678")
+	if err != nil || len(others) != 1 || others[0] != pairOf(t, a, b) {
+		t.Fatalf("others=%v err=%v", others, err)
 	}
 }
