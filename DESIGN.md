@@ -465,9 +465,9 @@ Add these only if measurements show a need:
 * **One-Time Setup:** Install Tailscale, allow Funnel for this laptop, and allow the normal user to manage Funnel without `sudo`.
 * **Key Expiry:** Tailscale key expiry is turned off for this laptop in the Tailscale admin console.
 * **Before a Call:** Tailscale does not start at boot, so the laptop owner runs `sudo systemctl start tailscaled` first. If Tailscale is stopped, `directvc up` prints that command and exits without starting anything.
-* **During a Call:** `directvc up` blocks sleep, including when the lid closes, until `directvc down` runs. The block uses `systemd-inhibit` with `sleep:handle-lid-switch`, and is released whenever the daemon exits, including idle shutdown.
+* **During a Call:** `directvc up` blocks sleep, including when the lid closes, until `directvc down` runs. The block uses `systemd-inhibit` with `sleep:handle-lid-switch`, and is released whenever the daemon exits.
 * **Failed Steps:** If any step of `directvc up` or `directvc down` fails, the command says which step failed and exits with an error. It never reports success for a step that did not work. `directvc up` also fails if the daemon is not running or the sleep block was not taken.
-* **Daemon Timer:** The daemon schedules shutdown four hours after startup. The timer is reset by every successful authentication and every valid message from an authenticated client, so it fires after four idle hours.
+* **Daemon Lifetime:** The daemon has no idle shutdown. It runs until it is stopped, so on a laptop the sleep block and Funnel stay on until `directvc down` runs.
 * **Live Check:** `directvc up` reports the local daemon and `tailscale funnel status`. It cannot fully prove public access, because the laptop may resolve its Tailscale name locally. A phone showing that the server is live is the real test.
 
 | Command | Purpose |
@@ -578,14 +578,14 @@ An `enc` payload decrypts to one of these messages:
 * A pairing interrupted by a daemon restart fails and must be started again. Approved keys are unaffected.
 
 #### Limits
-Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap. The server accepts the first `X-Forwarded-For` value when present; ingress must sanitize this header for the per-IP limit to be meaningful.
+Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap. The server accepts the first `X-Forwarded-For` value when present; ingress must sanitize this header for the per-IP limit to be meaningful. IPv6 addresses are counted per /64. An address where an approved phone logged in during the last 24 hours skips the two global pre-auth limits, so strangers cannot use them up and lock it out; its per-IP limit still applies.
 
 | Limit | Value |
 | :--- | :--- |
-| Concurrent connections | 8 |
+| Concurrent connections | 16 |
 | Pre-auth connections (per IP) | 15 per minute |
-| Concurrent pre-auth connections | 32 |
-| Pre-auth connections (global aggregate) | 30 per minute |
+| Concurrent pre-auth connections | 64 |
+| Pre-auth connections (global aggregate) | 300 per minute |
 | Authentication timeout | 5 seconds |
 | Maximum message size | 64 KiB |
 | Messages per connection | 50 per second |
@@ -594,7 +594,6 @@ Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap
 | Call-room connection lifetime | 11 minutes, regardless of activity |
 | Pairing window | 10 minutes |
 | Failed pairing attempts | 3 per window, then the window closes |
-| Daemon shutdown timer | 4 hours without a successful authentication or valid message |
 
 | Close Code | Meaning |
 | :--- | :--- |

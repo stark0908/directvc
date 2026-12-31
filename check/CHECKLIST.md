@@ -125,7 +125,7 @@ Section 7.3 is the exact specification.
 - [x] Make `directvc down` take both offline and release the sleep block
 - [x] Make `directvc up` print the start command and exit if Tailscale is stopped
 - [x] Make `directvc up` and `directvc down` name any failed step and exit with an error
-- [x] Shut the daemon down 4 hours after the last phone connection
+- [x] Keep the daemon running until it is stopped, with no idle shutdown
 - [x] Keep pairing closed unless `directvc pair` opened the 10-minute window, and close it after 3 failures
 - [x] Listen only on `127.0.0.1:8787`, path `/ws`
 - [x] Store approved and pending keys in the specified files, with `0600` permissions and atomic writes

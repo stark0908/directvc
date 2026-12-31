@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -21,7 +22,6 @@ const (
 	PongWait           = 60 * time.Second
 	CallRoomTimeout    = 11 * time.Minute
 	PairingSlotTimeout = 10 * time.Minute
-	IdleShutdownTime   = 4 * time.Hour
 
 	CloseInvalidMessage = 4400
 	CloseAuthFailed     = 4401
@@ -42,6 +42,15 @@ type ClientConnection struct {
 	cancel     context.CancelFunc
 	// Protected by Server.mu. Completion must precede either phone leaving.
 	pairingComplete bool
+
+	proto int // app protocol from auth; 0 for apps before 2.2
+
+	// Protected by Server.mu.
+	busy          bool
+	presenceDirty bool
+	announcedPeer *ClientConnection // old apps: the peer last announced
+
+	writeMu sync.Mutex // orders presence and relays; never taken while holding Server.mu
 }
 
 type Server struct {
@@ -49,12 +58,15 @@ type Server struct {
 	rateLimiter *RateLimiter
 
 	mu           sync.Mutex
-	callRoom     map[string]*ClientConnection // keyed by keyBase64 (max 2)
+	callRoom     map[string]*ClientConnection // keyed by keyBase64
 	pairingRoom  map[string]*ClientConnection // keyed by keyBase64 (max 2)
 	pairConfirms map[string]PairConfirmMsg    // keyed by keyBase64
+	pairs        peerGraph                    // last good copy of the approved pairs
+	presenceRev  uint64
+	polling      bool
 
-	idleTimer     *time.Timer
-	onIdleTimeout func()
+	refreshMu    sync.Mutex // taken before mu, never after it
+	pollInterval time.Duration
 }
 
 type BaseMsg struct {
@@ -74,12 +86,17 @@ type AuthMsg struct {
 	Mode string `json:"mode"`
 	Key  string `json:"key"`
 	Sig  string `json:"sig"`
+
+	Proto int  `json:"proto,omitempty"`
+	Busy  bool `json:"busy,omitempty"`
 }
 
 type RelayMsg struct {
 	V    int    `json:"v"`
 	T    string `json:"t"`
 	Data string `json:"data"`
+	To   string `json:"to,omitempty"`   // phone to server
+	From string `json:"from,omitempty"` // server to phone, always set by the server
 }
 
 type PairConfirmMsg struct {
@@ -96,28 +113,14 @@ type PairFailedMsg struct {
 	Reason string `json:"reason"`
 }
 
-func NewServer(storage *Storage, onIdleTimeout func()) *Server {
-	s := &Server{
-		storage:       storage,
-		rateLimiter:   NewRateLimiter(8, 30, time.Minute),
-		callRoom:      make(map[string]*ClientConnection),
-		pairingRoom:   make(map[string]*ClientConnection),
-		pairConfirms:  make(map[string]PairConfirmMsg),
-		onIdleTimeout: onIdleTimeout,
-	}
-	s.resetIdleTimer()
-	return s
-}
-
-func (s *Server) resetIdleTimer() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.idleTimer != nil {
-		s.idleTimer.Stop()
-	}
-	if s.onIdleTimeout != nil {
-		s.idleTimer = time.AfterFunc(IdleShutdownTime, s.onIdleTimeout)
+func NewServer(storage *Storage) *Server {
+	return &Server{
+		storage:      storage,
+		rateLimiter:  NewRateLimiter(16, maxNewConnsPerMinute, time.Minute),
+		callRoom:     make(map[string]*ClientConnection),
+		pairingRoom:  make(map[string]*ClientConnection),
+		pairConfirms: make(map[string]PairConfirmMsg),
+		pollInterval: PairsPollInterval,
 	}
 }
 
@@ -207,11 +210,11 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Mode verification
 	switch auth.Mode {
 	case "call":
-		approved, err := s.storage.IsKeyApproved(auth.Key)
-		if err != nil || !approved {
+		if err := s.refreshPairs(); err != nil || !s.hasPeers(auth.Key) {
 			c.Close(CloseNotApproved, "key not approved")
 			return
 		}
+		s.rateLimiter.MarkKnown(clientIP)
 	case "pair":
 		windowOpen, err := s.storage.IsPairingWindowOpen()
 		if err != nil || !windowOpen {
@@ -235,8 +238,6 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	isPromoted = true
 
-	s.resetIdleTimer()
-
 	clientCtx, clientCancel := context.WithCancel(r.Context())
 	defer clientCancel()
 
@@ -248,6 +249,8 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		msgLimiter: NewMessageLimiter(50),
 		ctx:        clientCtx,
 		cancel:     clientCancel,
+		proto:      auth.Proto,
+		busy:       auth.Busy,
 	}
 
 	// Register in room & handle connection replacement
@@ -257,16 +260,19 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Keepalive ping loop
 	go s.pingLoop(client)
 
-	// Waiting timeout in room (11 min for call, 10 min for pair)
-	roomTimeout := CallRoomTimeout
-	if auth.Mode == "pair" {
-		roomTimeout = PairingSlotTimeout
+	// Pairing slots and old apps have a time limit. New apps stay connected: a
+	// forced reconnect would flicker their status, and pings find dead phones.
+	if client.mode == "pair" || !client.multiPhone() {
+		roomTimeout := CallRoomTimeout
+		if client.mode == "pair" {
+			roomTimeout = PairingSlotTimeout
+		}
+		roomTimer := time.AfterFunc(roomTimeout, func() {
+			client.conn.Close(CloseTimedOut, "room timeout")
+			client.cancel()
+		})
+		defer roomTimer.Stop()
 	}
-	roomTimer := time.AfterFunc(roomTimeout, func() {
-		client.conn.Close(CloseTimedOut, "room timeout")
-		client.cancel()
-	})
-	defer roomTimer.Stop()
 
 	// Main message read loop
 	for {
@@ -287,8 +293,6 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
-		s.resetIdleTimer()
-
 		switch base.T {
 		case "relay":
 			var relay RelayMsg
@@ -296,7 +300,32 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				c.Close(CloseInvalidMessage, "invalid relay message")
 				return
 			}
-			s.handleRelay(client, msgBytes)
+			if client.mode == "pair" {
+				s.handlePairRelay(client, msgBytes)
+			} else {
+				s.handleCallRelay(client, relay)
+			}
+
+		case "status", "unpair":
+			if client.mode != "call" || !client.multiPhone() {
+				c.Close(CloseInvalidMessage, "message not allowed")
+				return
+			}
+			if base.T == "status" {
+				var status StatusMsg
+				if err := json.Unmarshal(msgBytes, &status); err != nil {
+					c.Close(CloseInvalidMessage, "invalid status message")
+					return
+				}
+				s.handleStatus(client, status.Busy)
+			} else {
+				var unpair UnpairMsg
+				if err := json.Unmarshal(msgBytes, &unpair); err != nil {
+					c.Close(CloseInvalidMessage, "invalid unpair message")
+					return
+				}
+				s.handleUnpair(client, unpair.Key)
+			}
 
 		case "pair_confirm":
 			if client.mode != "pair" {
@@ -317,96 +346,98 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) registerClient(client *ClientConnection) {
+func (s *Server) hasPeers(key string) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pairs[key]) > 0
+}
 
-	room := s.callRoom
+func (s *Server) registerClient(client *ClientConnection) {
 	if client.mode == "pair" {
-		room = s.pairingRoom
+		s.registerPairing(client)
+		return
 	}
 
-	// Check if already connected with same key (connection replacement, Section 7.3 rule 7)
-	if existing, found := room[client.keyBase64]; found {
-		existing.conn.Close(CloseReplaced, "replaced by newer connection")
-		existing.cancel()
-		delete(room, client.keyBase64)
-	} else if len(room) >= 2 {
+	s.mu.Lock()
+	// The pair may have been removed since the login check.
+	if len(s.pairs[client.keyBase64]) == 0 {
+		s.mu.Unlock()
+		client.conn.Close(CloseNotApproved, "key not approved")
+		client.cancel()
+		return
+	}
+	existing := s.callRoom[client.keyBase64] // Section 7.3 rule 7: newest connection wins
+	s.callRoom[client.keyBase64] = client
+	client.presenceDirty = true
+	notify := append(s.markPeersLocked(client.keyBase64), client)
+	s.startPairsPollLocked()
+	s.mu.Unlock()
+
+	if existing != nil {
+		closeAsync(existing, CloseReplaced, "replaced by newer connection")
+	}
+	s.flushPresence(notify)
+}
+
+func (s *Server) registerPairing(client *ClientConnection) {
+	s.mu.Lock()
+	existing := s.pairingRoom[client.keyBase64]
+	if existing == nil && len(s.pairingRoom) >= 2 {
 		s.mu.Unlock()
 		client.conn.Close(CloseRoomFull, "room is full")
 		client.cancel()
 		return
 	}
+	s.pairingRoom[client.keyBase64] = client
 
-	room[client.keyBase64] = client
-
-	// Check if room is full (2 clients) - collect recipients, unlock before writing (SERVER-AVAIL-03)
-	var notifyRecipients []*ClientConnection
-	var notifyMsg []byte
-	if len(room) == 2 {
-		if client.mode == "call" {
-			notifyMsg, _ = json.Marshal(BaseMsg{V: 1, T: "peer_present"})
-		} else {
-			notifyMsg, _ = json.Marshal(BaseMsg{V: 1, T: "pair_ready"})
-		}
-		for _, peer := range room {
-			notifyRecipients = append(notifyRecipients, peer)
+	// Collect recipients, unlock before writing (SERVER-AVAIL-03)
+	var ready []*ClientConnection
+	if len(s.pairingRoom) == 2 {
+		for _, peer := range s.pairingRoom {
+			ready = append(ready, peer)
 		}
 	}
 	s.mu.Unlock()
 
-	for _, peer := range notifyRecipients {
-		writeCtx, cancel := context.WithTimeout(peer.ctx, 5*time.Second)
-		_ = peer.conn.Write(writeCtx, websocket.MessageText, notifyMsg)
-		cancel()
+	if existing != nil {
+		closeAsync(existing, CloseReplaced, "replaced by newer connection")
+	}
+	msg, _ := json.Marshal(BaseMsg{V: 1, T: "pair_ready"})
+	for _, peer := range ready {
+		writeWithTimeout(peer, msg, 5*time.Second)
 	}
 }
 
 func (s *Server) unregisterClient(client *ClientConnection) {
 	s.mu.Lock()
 
-	room := s.callRoom
 	if client.mode == "pair" {
-		room = s.pairingRoom
-	}
-
-	var notifyRecipients []*ClientConnection
-	var peerLeftMsg []byte
-	if current, exists := room[client.keyBase64]; exists && current == client {
-		delete(room, client.keyBase64)
-		if client.mode == "pair" {
+		if s.pairingRoom[client.keyBase64] == client {
+			delete(s.pairingRoom, client.keyBase64)
 			delete(s.pairConfirms, client.keyBase64)
-			if len(room) > 0 && !client.pairingComplete {
+			if len(s.pairingRoom) > 0 && !client.pairingComplete {
 				s.abortPairingLocked("peer disconnected during pairing", false)
 				return // abortPairingLocked releases s.mu
 			}
 		}
+		s.mu.Unlock()
+		return
+	}
 
-		// Notify remaining peer if in call room
-		if client.mode == "call" {
-			peerLeftMsg, _ = json.Marshal(BaseMsg{V: 1, T: "peer_left"})
-			for _, peer := range room {
-				notifyRecipients = append(notifyRecipients, peer)
-			}
-		}
+	var peers []*ClientConnection
+	if s.callRoom[client.keyBase64] == client {
+		delete(s.callRoom, client.keyBase64)
+		peers = s.markPeersLocked(client.keyBase64)
 	}
 	s.mu.Unlock()
-
-	for _, peer := range notifyRecipients {
-		writeCtx, cancel := context.WithTimeout(peer.ctx, 5*time.Second)
-		_ = peer.conn.Write(writeCtx, websocket.MessageText, peerLeftMsg)
-		cancel()
-	}
+	s.flushPresence(peers)
 }
 
-func (s *Server) handleRelay(sender *ClientConnection, rawMsg []byte) {
+// handlePairRelay forwards to the other phone in the pairing room.
+func (s *Server) handlePairRelay(sender *ClientConnection, rawMsg []byte) {
 	s.mu.Lock()
-	room := s.callRoom
-	if sender.mode == "pair" {
-		room = s.pairingRoom
-	}
-
 	var peer *ClientConnection
-	for k, c := range room {
+	for k, c := range s.pairingRoom {
 		if k != sender.keyBase64 {
 			peer = c
 			break
@@ -416,9 +447,7 @@ func (s *Server) handleRelay(sender *ClientConnection, rawMsg []byte) {
 
 	// Relay messages are never queued; dropped if peer is absent (Section 7.3 Rule 6)
 	if peer != nil {
-		writeCtx, cancel := context.WithTimeout(peer.ctx, 2*time.Second)
-		_ = peer.conn.Write(writeCtx, websocket.MessageText, rawMsg)
-		cancel()
+		writeWithTimeout(peer, rawMsg, 2*time.Second)
 	}
 }
 
@@ -506,6 +535,10 @@ func (s *Server) handlePairConfirm(sender *ClientConnection, confirm PairConfirm
 	// 4. Save to pending.json (expires in 30 minutes, Section 7.3)
 	keys := []string{c1.Keys[0], c1.Keys[1]}
 	if err := s.storage.SavePendingPair(keys, code, 30*time.Minute); err != nil {
+		if errors.Is(err, ErrPendingExists) {
+			s.abortPairingLocked(ErrPendingExists.Error(), false)
+			return
+		}
 		s.abortPairingLocked("failed to write pending pair")
 		return
 	}

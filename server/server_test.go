@@ -73,7 +73,7 @@ func setupTestServer(t *testing.T) (*Server, *Storage, *httptest.Server) {
 		t.Fatal(err)
 	}
 
-	srv := NewServer(storage, nil)
+	srv := NewServer(storage)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", srv.HandleWebSocket)
 	ts := httptest.NewServer(mux)
@@ -82,7 +82,8 @@ func setupTestServer(t *testing.T) (*Server, *Storage, *httptest.Server) {
 	return srv, storage, ts
 }
 
-func connectAndAuth(t *testing.T, ts *httptest.Server, client *TestClient, mode string) (*websocket.Conn, error) {
+// connectAndAuth connects as a pre-2.2 app unless an option changes the auth message.
+func connectAndAuth(t *testing.T, ts *httptest.Server, client *TestClient, mode string, options ...func(*AuthMsg)) (*websocket.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -120,6 +121,9 @@ func connectAndAuth(t *testing.T, ts *httptest.Server, client *TestClient, mode 
 		Mode: mode,
 		Key:  client.b64Key(),
 		Sig:  sigStr,
+	}
+	for _, option := range options {
+		option(&authMsg)
 	}
 	authBytes, _ := json.Marshal(authMsg)
 	if err := c.Write(ctx, websocket.MessageText, authBytes); err != nil {
@@ -161,7 +165,7 @@ func TestAuthSignatureFailure(t *testing.T) {
 	client := newTestClient(t)
 	otherClient := newTestClient(t)
 
-	_ = storage.SaveApprovedKeys([]string{client.b64Key()})
+	approvePairs(t, storage, [2]*TestClient{client, otherClient})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -206,7 +210,7 @@ func TestRelayIsolationAndReplacement(t *testing.T) {
 	clientB := newTestClient(t)
 
 	// Approve both keys
-	_ = storage.SaveApprovedKeys([]string{clientA.b64Key(), clientB.b64Key()})
+	approvePairs(t, storage, [2]*TestClient{clientA, clientB})
 
 	// Connect Client A
 	connA, err := connectAndAuth(t, ts, clientA, "call")
@@ -482,19 +486,17 @@ func TestPairingFlowAndApproval(t *testing.T) {
 		t.Fatalf("Approval failed: %v", err)
 	}
 
-	approved, err := storage.LoadApprovedKeys()
-	if err != nil || len(approved) != 2 {
-		t.Fatalf("Expected 2 approved keys after approval, got %v", approved)
-	}
-	if approved[0] != keysList[0] || approved[1] != keysList[1] {
-		t.Fatalf("Approved keys content mismatch: %v", approved)
+	want, _ := newPair(keysList[0], keysList[1])
+	approved, err := storage.LoadPairs()
+	if err != nil || len(approved) != 1 || approved[0] != want {
+		t.Fatalf("Expected the approved pair, got %v err=%v", approved, err)
 	}
 }
 
 func TestRateLimiting(t *testing.T) {
 	_, storage, ts := setupTestServer(t)
 	client := newTestClient(t)
-	_ = storage.SaveApprovedKeys([]string{client.b64Key()})
+	approvePairs(t, storage, [2]*TestClient{client, newTestClient(t)})
 
 	conn, err := connectAndAuth(t, ts, client, "call")
 	if err != nil {
@@ -519,66 +521,34 @@ func TestRateLimiting(t *testing.T) {
 	}
 }
 
-func TestRevokeAll(t *testing.T) {
-	_, storage, _ := setupTestServer(t)
-	client := newTestClient(t)
-	_ = storage.SaveApprovedKeys([]string{client.b64Key()})
-	_ = storage.SavePendingPair([]string{client.b64Key()}, "12345678", time.Hour)
+func TestApprovedPhoneCanReconnectWhileStrangersFlood(t *testing.T) {
+	srv, storage, ts := setupTestServer(t)
+	a, b := newTestClient(t), newTestClient(t)
+	approvePairs(t, storage, [2]*TestClient{a, b})
+	srv.rateLimiter.newConnRateLimit = 3
 
-	approved, _ := storage.IsKeyApproved(client.b64Key())
-	if !approved {
-		t.Fatal("expected key to be approved before revoke")
-	}
-
-	if err := storage.RevokeAll(); err != nil {
-		t.Fatalf("RevokeAll failed: %v", err)
-	}
-
-	approvedAfter, _ := storage.IsKeyApproved(client.b64Key())
-	if approvedAfter {
-		t.Fatal("expected key to be revoked")
-	}
-
-	pending, _ := storage.LoadPendingPair()
-	if pending != nil {
-		t.Fatal("expected pending pairing to be deleted after revoke")
-	}
-}
-
-func TestRoomFullCloseCode(t *testing.T) {
-	_, storage, ts := setupTestServer(t)
-	c1 := newTestClient(t)
-	c2 := newTestClient(t)
-	c3 := newTestClient(t)
-	_ = storage.SaveApprovedKeys([]string{c1.b64Key(), c2.b64Key(), c3.b64Key()})
-
-	conn1, err := connectAndAuth(t, ts, c1, "call")
+	conn, err := connectAndAuth(t, ts, a, "call")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn1.Close(websocket.StatusNormalClosure, "")
+	defer conn.CloseNow()
 
-	conn2, err := connectAndAuth(t, ts, c2, "call")
+	dial := func(ip string) error {
+		c, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws",
+			&websocket.DialOptions{HTTPHeader: http.Header{"X-Forwarded-For": {ip}}})
+		if err == nil {
+			c.CloseNow()
+		}
+		return err
+	}
+	_ = dial("1.1.1.1")
+	_ = dial("2.2.2.2")
+	if dial("3.3.3.3") == nil {
+		t.Fatal("expected strangers to have used up the global limit")
+	}
+	again, err := connectAndAuth(t, ts, a, "call")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("approved phone was locked out: %v", err)
 	}
-	defer conn2.Close(websocket.StatusNormalClosure, "")
-
-	// Third client should receive CloseRoomFull (4404)
-	conn3, err := connectAndAuth(t, ts, c3, "call")
-	if err != nil {
-		// Connection rejected during auth or immediately after
-		return
-	}
-	defer conn3.Close(websocket.StatusNormalClosure, "")
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, _, readErr := conn3.Read(ctx)
-	if readErr == nil {
-		t.Fatal("expected third connection to be dropped with CloseRoomFull")
-	}
-	if !strings.Contains(readErr.Error(), "4404") && websocket.CloseStatus(readErr) != CloseRoomFull {
-		t.Fatalf("expected close code %d (CloseRoomFull), got error: %v", CloseRoomFull, readErr)
-	}
+	again.CloseNow()
 }

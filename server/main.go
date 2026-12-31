@@ -56,17 +56,31 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "list":
+		if err := runList(storage); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
 	case "revoke":
-		if err := runRevoke(storage); err != nil {
+		var err error
+		if len(os.Args) >= 3 {
+			err = runRevokePair(storage, os.Args[2])
+		} else {
+			err = runRevoke(storage)
+		}
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
 	case "serve":
-		srv := NewServer(storage, func() {
-			fmt.Println("Daemon idle timeout reached (4 hours without activity). Shutting down.")
-			os.Exit(0)
-		})
+		if err := storage.MigratePairs(); err != nil {
+			fmt.Fprintf(os.Stderr, "Cannot read approved pairs: %v\n", err)
+			fmt.Fprintln(os.Stderr, "Restore the file from a backup, or run 'directvc revoke' to remove all pairs and start again.")
+			os.Exit(1)
+		}
+		srv := NewServer(storage)
 
 		httpServer, _, err := srv.StartListening("127.0.0.1:8787")
 		if err != nil {
@@ -96,6 +110,8 @@ func printUsage() {
 	fmt.Println("  directvc pair             Open pairing slot for 10 minutes")
 	fmt.Println("  directvc pending          Show pending pairing awaiting approval")
 	fmt.Println("  directvc approve <code>   Authorize pending pairing with 8-digit code")
-	fmt.Println("  directvc revoke           Wipe all approved keys and pending pairings immediately")
+	fmt.Println("  directvc list             Show approved pairs and their IDs")
+	fmt.Println("  directvc revoke <pair-id> Remove one approved pair")
+	fmt.Println("  directvc revoke           Wipe all approved pairs and pending pairings immediately")
 	fmt.Println("  directvc serve            Run daemon server process (for directvc.service)")
 }

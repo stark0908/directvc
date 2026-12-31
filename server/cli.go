@@ -231,15 +231,40 @@ func runApprove(storage *Storage, code string) error {
 	}
 
 	fmt.Printf("Pairing approved successfully with code %s.\n", code)
-	fmt.Println("Approved keys updated in ~/.config/directvc/approved_keys.json.")
+	fmt.Println("Pair added to ~/.config/directvc/approved_pairs.json. Other pairs are unchanged.")
 	return nil
 }
 
 func runRevoke(storage *Storage) error {
 	if err := storage.RevokeAll(); err != nil {
-		return fmt.Errorf("failed to revoke approved keys: %w", err)
+		return fmt.Errorf("failed to revoke approved pairs: %w", err)
 	}
-	fmt.Println("All approved keys revoked and pending pairings cleared.")
+	fmt.Println("All approved pairs revoked and pending pairings cleared.")
 	fmt.Println("Any subsequent connection will be rejected until a new pair is approved via 'directvc approve'.")
+	return nil
+}
+
+func runList(storage *Storage) error {
+	pairs, err := storage.LoadPairs()
+	if err != nil {
+		return fmt.Errorf("error reading approved pairs: %w", err)
+	}
+	if len(pairs) == 0 {
+		fmt.Println("No approved pairs.")
+		return nil
+	}
+	for _, p := range pairs {
+		a, _ := base64.RawURLEncoding.DecodeString(p[0])
+		b, _ := base64.RawURLEncoding.DecodeString(p[1])
+		fmt.Printf("%s  %s <-> %s\n", p.ID(), KeyFingerprint(a), KeyFingerprint(b))
+	}
+	return nil
+}
+
+func runRevokePair(storage *Storage, id string) error {
+	if err := storage.RevokePair(id); err != nil {
+		return fmt.Errorf("failed to revoke pair: %w", err)
+	}
+	fmt.Printf("Pair %s revoked. Connected phones are updated within a few seconds.\n", id)
 	return nil
 }

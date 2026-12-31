@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,7 +28,9 @@ type Storage struct {
 	mu            sync.RWMutex
 	configDir     string
 	stateDir      string
-	approvedFile  string
+	approvedFile  string // pre-2.2 format, kept only for migration and rollback
+	pairsFile     string
+	lockFile      string
 	pendingFile   string
 	pairStateFile string
 }
@@ -61,6 +62,8 @@ func NewStorage(baseConfigDir, baseStateDir string) (*Storage, error) {
 		configDir:     baseConfigDir,
 		stateDir:      baseStateDir,
 		approvedFile:  filepath.Join(baseConfigDir, "approved_keys.json"),
+		pairsFile:     filepath.Join(baseConfigDir, "approved_pairs.json"),
+		lockFile:      filepath.Join(baseConfigDir, ".lock"),
 		pendingFile:   filepath.Join(baseStateDir, "pending.json"),
 		pairStateFile: filepath.Join(baseStateDir, "pairing_window.json"),
 	}, nil
@@ -108,66 +111,14 @@ func (s *Storage) atomicWrite(targetPath string, data []byte) error {
 	return nil
 }
 
-func (s *Storage) LoadApprovedKeys() ([]string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	data, err := os.ReadFile(s.approvedFile)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-
-	var f ApprovedKeysFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, err
-	}
-	return f.Keys, nil
-}
-
-func (s *Storage) IsKeyApproved(b64Key string) (bool, error) {
-	keys, err := s.LoadApprovedKeys()
-	if err != nil {
-		return false, err
-	}
-	if len(keys) == 0 {
-		return false, nil
-	}
-	for _, k := range keys {
-		if k == b64Key {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (s *Storage) SaveApprovedKeys(keys []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	f := ApprovedKeysFile{Keys: keys}
-	data, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	return s.atomicWrite(s.approvedFile, data)
-}
-
 func (s *Storage) OpenPairingWindow(duration time.Duration) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	st := PairingWindowState{
-		ExpiresUnix:    time.Now().Add(duration).Unix(),
-		FailedAttempts: 0,
-	}
-	data, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	return s.atomicWrite(s.pairStateFile, data)
+	return s.withLock(func() error {
+		data, err := json.Marshal(PairingWindowState{ExpiresUnix: time.Now().Add(duration).Unix()})
+		if err != nil {
+			return err
+		}
+		return s.atomicWrite(s.pairStateFile, data)
+	})
 }
 
 func (s *Storage) IsPairingWindowOpen() (bool, error) {
@@ -197,52 +148,32 @@ func (s *Storage) IsPairingWindowOpen() (bool, error) {
 }
 
 func (s *Storage) RecordPairingFailure() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.withLock(func() error {
+		data, err := os.ReadFile(s.pairStateFile)
+		if err != nil {
+			return nil
+		}
 
-	data, err := os.ReadFile(s.pairStateFile)
-	if err != nil {
-		return nil
-	}
-
-	var st PairingWindowState
-	if err := json.Unmarshal(data, &st); err != nil {
-		return nil
-	}
-	st.FailedAttempts++
-	newData, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	return s.atomicWrite(s.pairStateFile, newData)
-}
-
-func (s *Storage) ClosePairingWindow() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return os.Remove(s.pairStateFile)
-}
-
-func (s *Storage) SavePendingPair(keys []string, code string, ttl time.Duration) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	p := PendingPairFile{
-		Keys:        keys,
-		Code:        code,
-		ExpiresUnix: time.Now().Add(ttl).Unix(),
-	}
-	data, err := json.MarshalIndent(p, "", "  ")
-	if err != nil {
-		return err
-	}
-	return s.atomicWrite(s.pendingFile, data)
+		var st PairingWindowState
+		if err := json.Unmarshal(data, &st); err != nil {
+			return nil
+		}
+		st.FailedAttempts++
+		newData, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		return s.atomicWrite(s.pairStateFile, newData)
+	})
 }
 
 func (s *Storage) LoadPendingPair() (*PendingPairFile, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.readPending()
+}
 
+func (s *Storage) readPending() (*PendingPairFile, error) {
 	data, err := os.ReadFile(s.pendingFile)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -260,55 +191,4 @@ func (s *Storage) LoadPendingPair() (*PendingPairFile, error) {
 		return nil, nil
 	}
 	return &p, nil
-}
-
-func (s *Storage) ClearPendingPair() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	err := os.Remove(s.pendingFile)
-	if err != nil && os.IsNotExist(err) {
-		return nil
-	}
-	return err
-}
-
-func (s *Storage) ApprovePending(code string) error {
-	pending, err := s.LoadPendingPair()
-	if err != nil {
-		return fmt.Errorf("failed to load pending pair: %w", err)
-	}
-	if pending == nil {
-		return errors.New("no active pending pairing found or pairing expired")
-	}
-
-	if pending.Code != code {
-		return errors.New("verification code mismatch")
-	}
-
-	// Update approved keys
-	if err := s.SaveApprovedKeys(pending.Keys); err != nil {
-		return fmt.Errorf("failed to save approved keys: %w", err)
-	}
-
-	_ = s.ClearPendingPair()
-	_ = s.ClosePairingWindow()
-	return nil
-}
-
-// RevokeAll clears all approved keys and pending pairing data atomically (CLIENT-SEC-01)
-func (s *Storage) RevokeAll() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	f := ApprovedKeysFile{Keys: []string{}}
-	data, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := s.atomicWrite(s.approvedFile, data); err != nil {
-		return err
-	}
-	_ = os.Remove(s.pendingFile)
-	_ = os.Remove(s.pairStateFile)
-	return nil
 }
