@@ -126,7 +126,7 @@ class PeerBookTest {
         val storage = storage(preferences)
         assertTrue(storage.writePeerBook(PeerBook().paired(a, null).renamed(a, "Mum")!!.paired(b, "12345678")))
         val manager = PairingManager(SoftwareIdentitySigner(), storage)
-        assertTrue(manager.saveServerApproval())
+        assertTrue(manager.saveServerApproval(setOf(a)))
         assertEquals(listOf(PeerRecord(a, "Mum", true, null), PeerRecord(b, "Phone 2", false, "12345678")), book(storage).peers)
     }
 

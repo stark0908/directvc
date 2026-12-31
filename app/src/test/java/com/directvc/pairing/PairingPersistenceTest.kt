@@ -14,6 +14,8 @@ class PairingPersistenceTest {
         val manager = PairingManager(signer, storage)
         val controller = PairingConnectionController(manager, storage)
 
+        fun approve() = controller.onPeersListed(manager.book()?.peers.orEmpty().map { it.key }.toSet())
+
         fun confirm(): String {
             val peer = PairingManager(SoftwareIdentitySigner(), InMemoryAppStorage())
             val localCommit = manager.startPairing()
@@ -38,7 +40,7 @@ class PairingPersistenceTest {
         assertFalse(phone.storage.isServerApproved())
         assertEquals(code, phone.storage.getPendingApprovalCode())
 
-        assertNull(phone.controller.onAuthenticated("call"))
+        assertNull(phone.approve())
         assertEquals(2, phone.preferences.edits)
         assertEquals(2, phone.preferences.commits)
         assertEquals(0, phone.preferences.applies)
@@ -72,7 +74,7 @@ class PairingPersistenceTest {
         assertTrue(phone.storage.isPairingLocked()) // commit failure changed preference memory
         assertFalse(phone.manager.isPairedAndLocked())
         assertNull(phone.controller.pendingApproval())
-        assertEquals(UiState.Pairing.SaveFailed, phone.controller.onAuthenticated("call"))
+        assertEquals(UiState.Pairing.SaveFailed, phone.approve())
         assertEquals(1, phone.preferences.commits)
         assertThrows(IllegalStateException::class.java) { phone.manager.startPairing() }
         assertFalse(phone.manager.resetPairing())
@@ -96,7 +98,7 @@ class PairingPersistenceTest {
         phone.confirm()
         phone.controller.onPairingDone()
         phone.preferences.succeeds = false
-        assertEquals(UiState.Pairing.SaveFailed, phone.controller.onAuthenticated("call"))
+        assertEquals(UiState.Pairing.SaveFailed, phone.approve())
         assertTrue(phone.storage.isServerApproved()) // raw preference memory is not authority
         assertFalse(phone.manager.isPairedAndLocked())
         assertNull(phone.controller.pendingApproval())
@@ -155,9 +157,8 @@ class PairingPersistenceTest {
             ))
             assertTrue(phone.manager.isPairedAndLocked())
             if (!approved) assertEquals(UiState.Pairing.AwaitingApproval(""), phone.controller.pendingApproval())
-            assertNull(phone.controller.onAuthenticated("call"))
+            assertNull(phone.approve())
             assertTrue(phone.storage.isServerApproved())
-            assertNull(phone.storage.getPendingApprovalCode())
         }
     }
 
@@ -202,7 +203,7 @@ class PairingPersistenceTest {
         val phone = Phone()
         phone.confirm()
         phone.controller.onPairingDone()
-        phone.controller.onAuthenticated("call")
+        phone.approve()
         phone.storage.setServerUrl("wss://example.test/ws")
         assertTrue(phone.controller.beginReset())
         phone.preferences.succeeds = false

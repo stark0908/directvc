@@ -53,7 +53,7 @@ class PairingManager(
 
     private fun persist(write: PairingWrite): Boolean = storage.pairingWriteSession.persist(write) {
         when (write) {
-            is PairingWrite.Save -> storage.writePairingRecord(write.record)
+            is PairingWrite.Save -> storage.writePeerBook(write.book)
             PairingWrite.Clear -> storage.clearPairingRecord()
             PairingWrite.ResetIdentity -> {
                 if (!storage.clearAll()) false else {
@@ -71,9 +71,14 @@ class PairingManager(
         return write
     }
 
-    fun saveServerApproval(): Boolean {
-        if (!isPairedAndLocked()) return false
-        return persist(PairingWrite.Save(storage.getPairingRecord().copy(approved = true, pendingCode = null)))
+    /** Every saved phone, or null while the data is damaged or a save has not finished. */
+    fun book(): PeerBook? = if (hasSaveFailure()) null else (storage.getPeerBook() as? PeerBookRead.Ok)?.book
+
+    /** Approves the waiting phones that the server lists. True unless saving failed. */
+    fun saveServerApproval(listed: Set<PeerKey>): Boolean {
+        val book = book() ?: return false
+        val approved = book.peers.filter { it.key in listed && !it.approved }.fold(book) { all, peer -> all.approved(peer.key) }
+        return approved == book || persist(PairingWrite.Save(approved))
     }
 
     /**
@@ -195,7 +200,7 @@ class PairingManager(
     }
 
     /**
-     * Called when daemon sends `pair_done`. Pin exactly one peer key and lock pairing.
+     * Called when daemon sends `pair_done`. Adds the peer to the phone list.
      */
     fun onPairingDone(): Boolean {
         if (state != PairingState.CONFIRMING) {
@@ -204,7 +209,8 @@ class PairingManager(
         }
         val peerKey = peerPublicKey ?: throw IllegalStateException("Missing peer public key")
 
-        val saved = persist(PairingWrite.Save(PairingRecord(peerKey.copyOf(), true, false, derivedCode)))
+        val book = checkNotNull(book()) { "Phone list is not available" }
+        val saved = persist(PairingWrite.Save(book.paired(PeerKey.of(peerKey), derivedCode)))
         state = if (saved) PairingState.PAIRED else PairingState.SAVE_FAILED
         return saved
     }

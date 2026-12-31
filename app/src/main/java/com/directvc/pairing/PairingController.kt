@@ -142,8 +142,6 @@ class PairingController(
     private fun listener(id: String) = object : SignalingListener {
         override fun onConnectedToServer() = Unit
         override fun onAuthOk() = dispatch(PairingEvent.Authenticated(id))
-        override fun onPeerPresent() = Unit
-        override fun onPeerLeft() = Unit
         override fun onPairReady() = dispatch(PairingEvent.Ready(id))
         override fun onPairDone() = dispatch(PairingEvent.Done(id))
         override fun onPairFailed(reason: String) = dispatch(PairingEvent.Failure(id, reason))
@@ -153,7 +151,7 @@ class PairingController(
         }
         override fun onConnectionReplaced() = dispatch(PairingEvent.Failure(id, "Pairing connection replaced."))
         override fun onInvalidServerAddress(error: String) = dispatch(PairingEvent.Failure(id, error))
-        override fun onRelayMessageReceived(dataBase64: String) {
+        override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {
             if (state.attemptId != id) return
             try {
                 val json = JSONObject(String(CryptoUtils.fromBase64Url(dataBase64), Charsets.UTF_8))

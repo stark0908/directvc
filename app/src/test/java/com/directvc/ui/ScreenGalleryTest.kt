@@ -12,6 +12,7 @@ import com.directvc.app.AppPresenter
 import com.directvc.app.UiLocalState
 import com.directvc.call.CallModel
 import com.directvc.call.CallPhase
+import com.directvc.net.PeerPresence
 import com.directvc.ui.screens.CallChromeRenderer
 import com.directvc.ui.screens.ScreenRenderer
 import com.directvc.ui.screens.ScreenViews
@@ -55,10 +56,11 @@ class ScreenGalleryTest {
         "connecting_to_server" to UiState.ConnectingToServer(0, "wss://example.test"),
         "connecting_to_server_retry" to UiState.ConnectingToServer(5, "wss://example.test"),
         "standby_waiting" to UiState.Standby(),
-        "standby_peer_online" to UiState.Standby("User is Online", "Ready to call", true),
-        "standby_missed_call" to UiState.Standby("Missed Call", "User tried to call you", true),
-        "standby_no_answer" to UiState.Standby("No Answer", "User didn't answer", true),
-        "standby_call_interrupted" to UiState.Standby("Call Interrupted", "Try again", true, "Rejoin"),
+        "standby_peer_online" to UiState.Standby("User is Online", "Ready to call", PeerPresence.READY),
+        "standby_missed_call" to UiState.Standby("Missed Call", "User tried to call you", PeerPresence.READY),
+        "standby_no_answer" to UiState.Standby("No Answer", "User didn't answer", PeerPresence.READY),
+        "standby_call_interrupted" to UiState.Standby("Call Interrupted", "Try again", PeerPresence.READY, "Rejoin"),
+        "standby_on_another_call" to UiState.Standby("On another call", "Try again when the call is over.", PeerPresence.BUSY),
         "outgoing_call" to UiState.OutgoingCall(attemptId = "call"),
         "incoming_call" to UiState.IncomingCall(attemptId = "call"),
         "connecting_call" to UiState.Connecting(),

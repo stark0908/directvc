@@ -165,8 +165,8 @@ class PairingWorkflowTest {
         val underlying = InMemoryAppStorage()
         var succeeds = false
         val storage = object : AppStorage by underlying {
-            override fun writePairingRecord(record: PairingRecord): Boolean =
-                if (succeeds) underlying.writePairingRecord(record) else false
+            override fun writePeerBook(book: PeerBook): Boolean =
+                if (succeeds) underlying.writePeerBook(book) else false
         }
         val rig = Rig(storage = storage)
         rig.start()

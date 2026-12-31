@@ -38,25 +38,25 @@ class PairingConnectionController(
     fun onAuthenticated(mode: String): UiState.Pairing? {
         blockingState()?.let { return it }
         if (mode == "pair") return UiState.Pairing.WaitingForPeer
-        if (mode == "call") {
-            if (!pairingManager.isPairedAndLocked()) return UiState.Pairing.Failed("Pairing is required before server approval.")
-            if (!pairingManager.saveServerApproval()) return UiState.Pairing.SaveFailed
+        if (mode == "call" && !pairingManager.isPairedAndLocked()) {
+            return UiState.Pairing.Failed("Pairing is required before server approval.")
         }
         return null
     }
 
-    fun pendingApproval(): UiState.Pairing.AwaitingApproval? {
-        if (!pairingManager.isPairedAndLocked() || storage.isServerApproved()) return null
-        return UiState.Pairing.AwaitingApproval(storage.getPendingApprovalCode() ?: "")
+    /** A phone is approved only when the server lists it. Logging in proves nothing about any pair. */
+    fun onPeersListed(listed: Set<PeerKey>): UiState.Pairing? {
+        blockingState()?.let { return it }
+        return if (pairingManager.saveServerApproval(listed)) null else UiState.Pairing.SaveFailed
     }
 
-    fun onForbidden(mode: String): UiState.Pairing? {
-        blockingState()?.let { return it }
-        return when (mode) {
-            "pair" -> UiState.Pairing.WindowClosed
-            "call" -> pendingApproval() ?: if (pairingManager.isPairedAndLocked()) UiState.Pairing.ServerRejected else null
-            else -> null
-        }
+    fun hasWaitingPhone(): Boolean = pairingManager.book()?.peers.orEmpty().any { !it.approved }
+
+    /** The waiting phone's screen while no other phone is approved, so there is nothing else to show. */
+    fun pendingApproval(): UiState.Pairing.AwaitingApproval? {
+        val peers = pairingManager.book()?.peers.orEmpty()
+        if (peers.any { it.approved }) return null
+        return peers.firstOrNull()?.let { UiState.Pairing.AwaitingApproval(it.pendingCode ?: "") }
     }
 
     fun onLocalMatchConfirmed(): UiState.Pairing {

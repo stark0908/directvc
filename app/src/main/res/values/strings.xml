@@ -113,6 +113,8 @@
     <string name="waiting_for_person">Waiting for the other person…</string>
     <string name="waiting_app_open">Keep the app open on both phones.</string>
     <string name="ready_for_call">Both apps are open.</string>
+    <string name="on_another_call">On another call</string>
+    <string name="on_another_call_detail">Try again when their call is over.</string>
     <string name="missed_call">Missed call</string>
     <string name="missed_call_detail">The other person tried to call</string>
     <string name="no_answer">No answer</string>

@@ -2,12 +2,15 @@ package com.directvc.net
 
 import android.os.Handler
 import android.os.Looper
+import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.SoftwareIdentitySigner
+import com.directvc.pairing.PeerKey
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okio.ByteString
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,6 +54,8 @@ class TestSignalingListener : SignalingListener {
     var connectionReplacedCount = 0
     var serverUnreachableCount = 0
     var invalidAddressError: String? = null
+    val lists = mutableListOf<Map<PeerKey, PeerPresence>>()
+    val relays = mutableListOf<Pair<String, PeerKey?>>()
 
     override fun onConnectedToServer() { connectedCount++ }
     override fun onServerUnreachable(error: String) { serverUnreachableCount++ }
@@ -60,12 +65,11 @@ class TestSignalingListener : SignalingListener {
         authFailedReason = reason
     }
     override fun onConnectionReplaced() { connectionReplacedCount++ }
-    override fun onPeerPresent() {}
-    override fun onPeerLeft() {}
+    override fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) { lists.add(peers) }
     override fun onPairReady() {}
     override fun onPairDone() {}
     override fun onPairFailed(reason: String) {}
-    override fun onRelayMessageReceived(dataBase64: String) {}
+    override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) { relays.add(dataBase64 to from) }
     override fun onInvalidServerAddress(error: String) { invalidAddressError = error }
 }
 
@@ -78,6 +82,50 @@ class SignalingClientTest {
             .code(101)
             .message("Switching Protocols")
             .build()
+    }
+
+    private val phone = PeerKey.of(SoftwareIdentitySigner().publicKeyDer)
+
+    private fun connected(mode: String, busy: Boolean = false): Triple<SignalingClient, MockWebSocket, TestSignalingListener> {
+        val listener = TestSignalingListener()
+        val client = SignalingClient("wss://localhost:8787/ws", SoftwareIdentitySigner(), mode, listener, postRunner = { it.run() })
+        val socket = MockWebSocket()
+        client.busy = busy
+        client.webSocketFactory = { _, _ -> socket }
+        client.connect()
+        val nonce = CryptoUtils.toBase64Url(ByteArray(32))
+        client.wsListener.onMessage(socket, """{"v":1,"t":"challenge","nonce":"$nonce"}""")
+        return Triple(client, socket, listener)
+    }
+
+    @Test
+    fun loginSaysWhichProtocolAndWhetherThisPhoneIsOnACall() {
+        for (busy in listOf(false, true)) {
+            val auth = JSONObject(connected("call", busy).second.sentMessages.single())
+            assertEquals("auth", auth.getString("t"))
+            assertEquals(2, auth.getInt("proto"))
+            assertEquals(busy, auth.getBoolean("busy"))
+        }
+        assertFalse(JSONObject(connected("pair").second.sentMessages.single()).has("busy"))
+    }
+
+    @Test
+    fun listsAndSendersAreReadAndRelaysNameTheirReceiver() {
+        val (client, socket, listener) = connected("call")
+        val other = PeerKey.of(SoftwareIdentitySigner().publicKeyDer)
+        client.wsListener.onMessage(socket, """{"v":1,"t":"peers","rev":3,"peers":[
+            {"key":"${phone.encoded}","state":"busy"},{"key":"${other.encoded}","state":"unknown"}]}""")
+        assertEquals(mapOf(phone to PeerPresence.BUSY, other to PeerPresence.OFFLINE), listener.lists.single())
+        client.wsListener.onMessage(socket, """{"v":1,"t":"relay","data":"e30","from":"${phone.encoded}"}""")
+        client.wsListener.onMessage(socket, """{"v":1,"t":"relay","data":"e30"}""")
+        assertEquals(listOf("e30" to phone, "e30" to null), listener.relays)
+        for (bad in listOf("""{"v":1,"t":"peers","rev":4}""", """{"v":1,"t":"peers","rev":4,"peers":[{"state":"ready"}]}"""))
+            client.wsListener.onMessage(socket, bad)
+        assertEquals("A broken list must not look like an empty one", 1, listener.lists.size)
+        client.sendRelay("e30", phone)
+        assertEquals(phone.encoded, JSONObject(socket.sentMessages.last()).getString("to"))
+        client.sendRelay("e30")
+        assertFalse(JSONObject(socket.sentMessages.last()).has("to"))
     }
 
     @Test

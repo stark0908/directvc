@@ -17,6 +17,7 @@ import com.directvc.media.*
 import com.directvc.net.NetworkMonitor
 import com.directvc.net.ConnectionController
 import com.directvc.net.ConnectionModel
+import com.directvc.net.PeerPresence
 import com.directvc.net.ServerAddress
 import com.directvc.net.SignalingClient
 import com.directvc.net.SignalingListener
@@ -39,7 +40,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     val screen = Observable<UiState>(UiState.ConnectingToServer(0, ""))
     val uiRequest = Observable<UiRequest?>(null)
     val debugStatus = Observable("")
-    val presence = Observable(false to false)
+    val presence = Observable(false to PeerPresence.OFFLINE)
     val advisory = Observable(NetworkAdvisoryState.GREEN)
     val foregroundUi = ForegroundLifetime(::setForeground)
     var foreground = false
@@ -135,7 +136,11 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     @Volatile private var statsGeneration = 0
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
-    private var isPeerOnline = false
+    /** The phone whose idle screen is shown. Never used to decide where a call goes. */
+    private val viewedPeer: PeerRecord? get() = pairingManager.book()?.peers?.firstOrNull()
+    /** The other side of the last call, until the server shows it free: it may not know yet that the call ended. */
+    private var lastCallPeer: PeerKey? = null
+    private val connection: ConnectionModel get() = signalingClient?.state ?: ConnectionModel()
     private val activeCallAttemptId: String? get() = callController.state.attemptId
     private val currentUiState: UiState get() = screen.value
     private val peerMedia: PeerMediaFacts get() = mediaController.state.peer
@@ -179,9 +184,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun setUiState(state: UiState) {
         screen.set(if (state is UiState.InCall) mediaController.state.applyTo(state) else state)
     }
-    fun updatePresenceDots(serverConnected: Boolean, peerOnline: Boolean) {
-        isPeerOnline = peerOnline
-        presence.set(serverConnected to peerOnline)
+    private fun updatePresenceDots(serverConnected: Boolean) {
+        presence.set(serverConnected to connection.presence(viewedPeer?.key))
     }
     fun onCallServiceStopped(expectedId: String?) {
         if (expectedId != null && activeCallAttemptId == expectedId && callController.state.phase in
@@ -221,7 +225,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun scheduleApprovalCheck() {
         cancelApprovalCheck()
         val runnable = Runnable {
-            if (signalingClient?.mode == "call" && pairingConnectionController.pendingApproval() != null) {
+            if (signalingClient?.mode == "call" && pairingConnectionController.hasWaitingPhone()) {
                 signalingClient?.connect()
             }
         }
@@ -239,24 +243,46 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         return String.format(java.util.Locale.ROOT, "%02d:%02d", total / 60, total % 60)
     }
 
-    fun standbyState(
-        isPeerOnline: Boolean,
-        peerLabel: String = if (isPeerOnline) "User is Online" else "Waiting for User…",
-        substatus: String = if (isPeerOnline) "Ready for a new direct call." else "DirectVC will notify when User opens the app."
-    ): UiState.Standby {
-        appPresenter.recordOutcome(peerLabel, substatus)
-        val facts = signalingClient?.state ?: ConnectionModel()
-        val interrupted = storage.getCallAttemptId() != null && callController.state.outcome == null && callController.state.phase == CallPhase.IDLE
-        val presentation = appPresenter.standby(facts, peerLabel, substatus)
+    /** The viewed phone's screen while no call is running, worked out from current facts each time. */
+    fun idleState(title: String = "User is Online", message: String = "Ready for a new direct call."): UiState {
+        appPresenter.recordOutcome(title, message)
+        val peer = viewedPeer ?: return pairingConnectionController.blockingState() ?: UiState.Pairing.EnterAddress
+        if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "")
+        if (connection.rejects(peer.key)) return UiState.Pairing.ServerRejected
+        val interrupted = isInterrupted(peer.key)
+        val presentation = appPresenter.standby(connection.presence(peer.key), title, message)
         return UiState.Standby(
-        peerLabel = presentation.title,
-        substatus = if (presentation.online && interrupted &&
-            presentation.title !in setOf("No Answer", "Missed Call", "Call Declined", "Call Cancelled")) {
-            "Previous call was interrupted. Rejoin to start a fresh secure session."
-        } else presentation.message,
-        isPeerOnline = presentation.online,
-        actionText = if (interrupted) "Rejoin" else "Start Call",
-    )
+            peerLabel = presentation.title,
+            substatus = if (canCall(peer.key) && interrupted && !appPresenter.hasOutcome) {
+                "Previous call was interrupted. Rejoin to start a fresh secure session."
+            } else presentation.message,
+            presence = presentation.presence,
+            canCall = canCall(peer.key),
+            actionText = if (interrupted) "Rejoin" else "Start Call",
+        )
+    }
+
+    /** This app died during a call with that phone. */
+    private fun isInterrupted(peer: PeerKey): Boolean = storage.getCallAttemptId() != null &&
+        callController.state.outcome == null && callController.state.phase == CallPhase.IDLE
+
+    /** After a broken call the other phone may still be in it, so it can be called while busy. */
+    private fun canCall(peer: PeerKey): Boolean = when (connection.presence(peer)) {
+        PeerPresence.READY -> true
+        PeerPresence.BUSY -> isInterrupted(peer) || peer == lastCallPeer
+        PeerPresence.OFFLINE -> false
+    }
+
+    /** Only idle and connecting screens follow the server; a call, an error or a pairing step stays. */
+    private fun refreshIdleScreen() {
+        if (callController.state.phase == CallPhase.IDLE && (currentUiState is UiState.Standby ||
+                currentUiState is UiState.ConnectingToServer || currentUiState is UiState.Connecting ||
+                currentUiState is UiState.Pairing.AwaitingApproval || currentUiState is UiState.Pairing.ServerRejected)) {
+            val next = idleState()
+            // A list that changes nothing here must not wipe how the last call ended.
+            val shown = currentUiState as? UiState.Standby
+            if (shown == null || shown.presence != (next as? UiState.Standby)?.presence) setUiState(next)
+        }
     }
 
     fun mediaAction(id: String? = activeCallAttemptId, action: () -> Unit) {
@@ -295,9 +321,9 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             return
         }
 
-        if (!storage.isServerApproved()) {
-            val pendingCode = storage.getPendingApprovalCode() ?: ""
-            setUiState(UiState.Pairing.AwaitingApproval(pendingCode))
+        val awaitingApproval = pairingConnectionController.pendingApproval()
+        if (awaitingApproval != null) {
+            setUiState(awaitingApproval)
             if (signalingClient == null) startCallFlow() else signalingClient?.connect()
             scheduleApprovalCheck()
             return
@@ -305,7 +331,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
         if (callController.state.phase != CallPhase.IDLE) return
         if (signalingClient != null) {
-            if (currentUiState is UiState.PermissionRequired) setUiState(standbyState(isPeerOnline))
+            if (currentUiState is UiState.PermissionRequired) setUiState(idleState())
             signalingClient?.connect()
             return
         }
@@ -570,8 +596,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             dataChannelController = dataChannelController,
             sendDaemonRelay = { json ->
                 val correlated = CallAttemptCorrelation.tag(json, attempt.id)
-                val dataB64 = CryptoUtils.toBase64Url(correlated.toString().toByteArray(Charsets.UTF_8))
-                signalingClient?.sendRelay(dataB64)
+                relayTo(viewedPeer?.key, correlated)
             },
             isDaemonAuthenticated = { signalingClient?.isAuthenticated == true },
             connectDaemon = { signalingClient?.connect() },
@@ -630,21 +655,12 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
             when (newState) {
                 CallState.WAITING_FOR_SERVER -> {
-                    if (!storage.isServerApproved() && storage.isPairingLocked()) {
-                        if (currentUiState !is UiState.Pairing.AwaitingApproval) {
-                            val codeStr = storage.getPendingApprovalCode() ?: ""
-                            setUiState(UiState.Pairing.AwaitingApproval(codeStr))
-                        }
-                    } else if (currentUiState !is UiState.Pairing.AwaitingApproval) {
-                        setUiState(UiState.ConnectingToServer(0, storage.getServerUrl()))
+                    if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+                        setUiState(pairingConnectionController.pendingApproval() ?: UiState.ConnectingToServer(0, storage.getServerUrl()))
                     }
                 }
                 CallState.WAITING_FOR_PEER -> {
-                    if (currentUiState is UiState.InCall || currentUiState is UiState.Connecting) {
-                        setUiState(standbyState(isPeerOnline))
-                    } else if (currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
-                        setUiState(standbyState(isPeerOnline))
-                    }
+                    if (currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) setUiState(idleState())
                 }
                 CallState.HANDSHAKE -> {
                     setUiState(UiState.Connecting("Authenticating with User…"))
@@ -682,15 +698,15 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     // SignalingListener implementation
 
     override fun onConnectedToServer() {
-        updatePresenceDots(serverConnected = true, peerOnline = false)
-        if (currentUiState is UiState.Standby) setUiState(standbyState(isPeerOnline = false))
+        updatePresenceDots(serverConnected = true)
+        if (currentUiState is UiState.Standby) setUiState(idleState())
     }
 
     override fun onServerUnreachable(error: String) {
         if (showPairingProblem()) return
-        updatePresenceDots(serverConnected = false, peerOnline = false)
+        updatePresenceDots(serverConnected = false)
         if (currentUiState is UiState.Standby) {
-            setUiState(standbyState(isPeerOnline = false))
+            setUiState(idleState())
             return
         }
         if (pairingConnectionController.pendingApproval() != null) {
@@ -715,75 +731,49 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     override fun onAuthOk() {
-        updatePresenceDots(serverConnected = true, peerOnline = false)
+        updatePresenceDots(serverConnected = true)
         runOnUiThread {
             cancelApprovalCheck()
-            val mode = signalingClient?.mode ?: return@runOnUiThread
-            val pairingState = pairingConnectionController.onAuthenticated(mode)
+            val pairingState = pairingConnectionController.onAuthenticated(signalingClient?.mode ?: return@runOnUiThread)
             if (showPairingProblem()) return@runOnUiThread
             if (pairingState != null) {
                 setUiState(pairingState)
                 return@runOnUiThread
             }
-            if (currentUiState is UiState.Pairing.AwaitingApproval) {
+            recoveryCoordinator?.flushPendingRecoveryPayloadsIfReady()
+            if (callStateMachine.currentState in setOf(CallState.WAITING_FOR_SERVER, CallState.WAITING_FOR_PEER)) {
+                callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
+                if (callController.state.phase == CallPhase.IDLE) setUiState(idleState())
+            }
+        }
+    }
+
+    override fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) {
+        runOnUiThread {
+            val wasWaiting = viewedPeer?.approved == false
+            pairingConnectionController.onPeersListed(peers.keys)
+            if (showPairingProblem()) return@runOnUiThread
+            updatePresenceDots(serverConnected = true)
+            if (connection.presence(lastCallPeer) == PeerPresence.READY) lastCallPeer = null
+            if (wasWaiting && viewedPeer?.approved == true) {
                 Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
             }
-            recoveryCoordinator?.flushPendingRecoveryPayloadsIfReady()
-            if (signalingClient?.mode == "call" && callStateMachine.currentState in setOf(
-                    CallState.WAITING_FOR_SERVER, CallState.WAITING_FOR_PEER
-                )) {
-                callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
-                if (callController.state.phase == CallPhase.IDLE && currentUiState !is UiState.InCall) {
-                    setUiState(standbyState(isPeerOnline = false))
-                }
-            }
+            if (viewedPeer?.key in connection.peers?.left.orEmpty()) onCallPeerLeft()
+            refreshIdleScreen()
         }
     }
 
-    override fun onPeerPresent() {
-        updatePresenceDots(serverConnected = true, peerOnline = true)
-        runOnUiThread {
-            if (showPairingProblem()) return@runOnUiThread
-            if (signalingClient?.mode != "call") return@runOnUiThread
-            if (callStateMachine.currentState in setOf(
-                    CallState.HANDSHAKE, CallState.CONNECTING,
-                    CallState.CONNECTED, CallState.RECONNECTING
-                )) return@runOnUiThread
-
-            // Presence dots update independently. If call teardown already returned
-            // the card to standby, refresh that snapshot even when the state machine
-            // still says CALL_ENDED; otherwise the dots can be green while the card
-            // continues to say the peer is offline.
-            if (currentUiState is UiState.Standby) {
-                setUiState(standbyState(isPeerOnline = true))
-                return@runOnUiThread
+    /** The phone in this call left the server. A connected call no longer needs it there. */
+    private fun onCallPeerLeft() {
+        val id = activeCallAttemptId ?: return
+        when (callController.state.phase) {
+            CallPhase.OUTGOING, CallPhase.INCOMING -> callController.dispatch(CallEvent.PeerUnavailable(id))
+            // It may leave signaling once the direct path is being established.
+            CallPhase.SETUP -> if (callStateMachine.currentState != CallState.CONNECTING ||
+                webRtcEngine?.isIceConnectingOrConnected() != true) {
+                callController.dispatch(CallEvent.Failed(id, CallOutcome.OFFLINE))
             }
-            if (callStateMachine.currentState == CallState.CALL_ENDED) return@runOnUiThread
-
-            if (currentUiState !is UiState.InCall && currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) {
-                setUiState(standbyState(isPeerOnline = true))
-            }
-        }
-    }
-
-    override fun onPeerLeft() {
-        updatePresenceDots(serverConnected = true, peerOnline = false)
-        runOnUiThread {
-            val pending = callController.state.phase in setOf(CallPhase.OUTGOING, CallPhase.INCOMING)
-            if (pending) {
-                callController.state.attemptId?.let { callController.dispatch(CallEvent.PeerUnavailable(it)) }
-            } else if (callStateMachine.currentState == CallState.CONNECTING &&
-                       webRtcEngine?.isIceConnectingOrConnected() == true) {
-                // The peer may have disconnected signaling after establishing ICE.
-            } else if (callStateMachine.currentState == CallState.HANDSHAKE ||
-                       callStateMachine.currentState == CallState.CONNECTING) {
-                activeCallAttemptId?.let { callController.dispatch(CallEvent.Failed(it, CallOutcome.OFFLINE)) }
-            } else if (callStateMachine.currentState == CallState.CONNECTED) {
-                // Section 2.1 Rule 4: P2P is connected directly; daemon disconnect is expected.
-                // Do NOT abort healthy P2P calls or transition to RECONNECTING on daemon peer_left!
-            } else if (currentUiState is UiState.Standby) {
-                setUiState(standbyState(isPeerOnline = false))
-            }
+            else -> Unit
         }
     }
 
@@ -809,15 +799,16 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 return@runOnUiThread
             }
             if (code == 4403) {
-                val pairingState = pairingConnectionController.onForbidden(signalingClient?.mode ?: "")
-                if (pairingState != null) {
-                    cancelApprovalCheck()
-                    setUiState(pairingState)
-                    if (pairingState is UiState.Pairing.AwaitingApproval) {
-                        scheduleApprovalCheck()
-                    } else {
-                        signalingClient?.disconnect()
-                    }
+                if (showPairingProblem()) return@runOnUiThread
+                updatePresenceDots(serverConnected = false)
+                if (pairingConnectionController.hasWaitingPhone()) scheduleApprovalCheck()
+                val call = callController.state
+                // Media of a running call does not need the server, so its screen stays.
+                if (call.phase in setOf(CallPhase.OUTGOING, CallPhase.INCOMING)) {
+                    call.attemptId?.let { callController.dispatch(CallEvent.PeerUnavailable(it)) }
+                }
+                if (viewedPeer != null) {
+                    if (callController.state.phase == CallPhase.IDLE) setUiState(idleState())
                     return@runOnUiThread
                 }
                 showErrorState("Key Not Approved", "This device is not approved by server.", "Pair Again", UiAction.PairAgain)
@@ -846,7 +837,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     override fun onPairFailed(reason: String) = Unit
 
-    override fun onRelayMessageReceived(dataBase64: String) {
+    override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {
         try {
             val rawBytes = CryptoUtils.fromBase64Url(dataBase64)
             val json = JSONObject(String(rawBytes, Charsets.UTF_8))
@@ -882,8 +873,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun sendCallRequest() {
         if (!requireCallPermissions()) return
         if (showPairingProblem()) return
-        val allowed = pairingManager.isPairedAndLocked() &&
-            signalingClient?.state?.let { it.authorized && it.peerOnline } == true
+        val allowed = viewedPeer?.let { canCall(it.key) } == true
         if (allowed && callController.state.phase in setOf(CallPhase.IDLE, CallPhase.ENDED)) beginCallOwners()
         callController.dispatch(CallEvent.Start(CryptoUtils.toBase64Url(CryptoUtils.generateRandomNonce(16)), allowed))
     }
@@ -898,7 +888,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             UiAction.CheckApproval -> {
                 val approval = screen.value as? UiState.Pairing.AwaitingApproval ?: return
                 cancelApprovalCheck()
-                setUiState(approval.copy(checking = true))
+                setUiState(approval.copy(checking = !connection.authorized))
                 signalingClient?.connect()
             }
             UiAction.RetryPairingSave -> retryPairingSave()
@@ -910,7 +900,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             UiAction.PairAgain -> pairAgainAfterAuthFailure()
             UiAction.DismissOutcome -> if (screen.value is UiState.Standby) {
                 appPresenter.dismissOutcome()
-                setUiState(standbyState(isPeerOnline))
+                setUiState(idleState())
             }
             is UiAction.RetryCleanup -> action.attemptId?.let { callController.dispatch(CallEvent.RetryCleanup(it)) }
             is UiAction.RestoreScreen -> {
@@ -922,7 +912,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                         CallPhase.IDLE -> onPermissionsReady()
                         else -> renderCallModel(callController.state)
                     }
-                } else setUiState(action.screen)
+                } else setUiState(if (action.screen is UiState.Standby) idleState() else action.screen)
             }
             UiAction.StartCall -> sendCallRequest()
             is UiAction.AcceptCall -> if (!showPairingProblem() && requireCallPermissions()) callController.dispatch(CallEvent.Accept(action.attemptId))
@@ -938,7 +928,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 callController.state.attemptId == action.attemptId) {
                 action.attemptId?.let { callController.dispatch(CallEvent.Dismiss(it)) }
                 releaseCallOwners()
-                if (signalingClient?.state?.let { it.authorized && it.peerOnline } == true) sendCallRequest() else startCallFlow()
+                if (viewedPeer?.let { canCall(it.key) } == true) sendCallRequest() else startCallFlow()
             }
         }
     }
@@ -984,6 +974,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     fun renderCallModel(model: CallModel) {
+        if (model.phase == CallPhase.ENDED) lastCallPeer = viewedPeer?.key
+        signalingClient?.busy = model.phase !in setOf(CallPhase.IDLE, CallPhase.ENDED)
         if (model.phase in setOf(CallPhase.INCOMING, CallPhase.OUTGOING)) {
             model.attemptId?.let { mediaController.begin(it, newCall = true) }
         }
@@ -994,8 +986,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             CallPhase.TERMINATING -> if (model.cleanupFailed) {
                 showErrorState("Cleanup Failed", "Call resources could not be fully released.", "Retry cleanup", UiAction.RetryCleanup(model.attemptId))
             } else setUiState(UiState.Connecting("Ending call…"))
-            CallPhase.IDLE -> if (model.outcome != null) setUiState(standbyState(
-                isPeerOnline, model.outcome.title, model.outcome.message))
+            CallPhase.IDLE -> if (model.outcome != null) setUiState(idleState(model.outcome.title, model.outcome.message))
             CallPhase.ENDED -> setUiState(UiState.CallEnded(
                 title = model.outcome?.title ?: "Call Ended", substatus = model.failureReason ?: model.outcome?.message ?: "The call has ended.",
                 durationText = getFormattedCallDuration(), attemptId = model.attemptId))
@@ -1006,7 +997,11 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun sendSignedInvitation(type: String, label: String, callId: String) {
         val kind = InvitationKind.entries.single { it.wireName == type && it.signatureLabel == label }
         val json = InvitationProtocol.message(kind, callId, System.currentTimeMillis(), identitySigner)
-        signalingClient?.sendRelay(CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8)))
+        relayTo(viewedPeer?.key, json)
+    }
+
+    private fun relayTo(peer: PeerKey?, json: JSONObject) {
+        if (peer != null) signalingClient?.sendRelay(peer, CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8)))
     }
 
     fun beginAcceptedCallHandshake() {

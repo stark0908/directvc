@@ -2,6 +2,7 @@ package com.directvc.pairing
 
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.net.MockWebSocket
+import com.directvc.net.PeerPresence
 import com.directvc.net.SignalingClient
 import com.directvc.net.SignalingListener
 import com.directvc.net.TestSignalingListener
@@ -24,7 +25,7 @@ class PairingConnectionControllerTest {
                     controller.onAuthenticated(mode)?.let { screens.add(it) }
                 }
                 override fun onAuthFailed(code: Int, reason: String) {
-                    if (code == 4403) controller.onForbidden(mode)?.let { screens.add(it) }
+                    if (code == 4403 && mode == "pair") screens.add(UiState.Pairing.WindowClosed)
                 }
                 override fun onPairReady() {
                     pairingEvents.add("ready")
@@ -38,7 +39,10 @@ class PairingConnectionControllerTest {
                     pairingEvents.add("failed")
                     manager.abortPairing(reason)
                 }
-                override fun onRelayMessageReceived(dataBase64: String) {
+                override fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) {
+                    controller.onPeersListed(peers.keys)?.let { screens.add(it) }
+                }
+                override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {
                     pairingEvents.add("relay")
                 }
             }
@@ -195,18 +199,26 @@ class PairingConnectionControllerTest {
         assertFalse(phone.manager.isPairedAndLocked())
     }
 
-    @Test fun callModeDenialOnlyPollsForCompletedUnapprovedPairing() {
+    @Test fun loginAloneNeverApprovesAndOnlyListedPhonesAreApproved() {
         val phone = Phone()
-        assertNull(phone.controller.onForbidden("call"))
-        phone.storage.setPinnedPeerKey(SoftwareIdentitySigner().publicKeyDer)
-        phone.storage.setPairingLocked(true)
-        phone.storage.setPendingApprovalCode("12345678")
-        assertEquals(UiState.Pairing.AwaitingApproval("12345678"), phone.controller.onForbidden("call"))
+        val keys = List(3) { PeerKey.of(SoftwareIdentitySigner().publicKeyDer) }
+        phone.storage.writePeerBook(PeerBook().paired(keys[0], "12345678").paired(keys[1], "87654321").renamed(keys[1], "Mum")!!)
+        assertEquals(UiState.Pairing.AwaitingApproval("12345678"), phone.controller.pendingApproval())
         val (client, socket) = phone.connect("call")
+        fun list(rev: Int, listed: List<PeerKey>) = client.wsListener.onMessage(socket, """{"v":1,"t":"peers","rev":$rev,"peers":[${
+            listed.joinToString { """{"key":"${it.encoded}","state":"offline"}""" }}]}""")
         client.wsListener.onMessage(socket, """{"v":1,"t":"auth_ok"}""")
-        assertTrue(phone.storage.isServerApproved())
-        assertNull(phone.storage.getPendingApprovalCode())
-        assertNull(phone.controller.pendingApproval())
-        assertEquals(UiState.Pairing.ServerRejected, phone.controller.onForbidden("call"))
+        assertTrue(phone.manager.book()!!.peers.none { it.approved })
+        list(1, listOf(keys[1], keys[2])) // the third is unknown here and must not be added
+        assertEquals(listOf(PeerRecord(keys[0], "Phone 1", false, "12345678"), PeerRecord(keys[1], "Mum", true, null)),
+            phone.manager.book()!!.peers)
+        assertNull("Another phone can be used, so waiting does not block the app", phone.controller.pendingApproval())
+        assertTrue(phone.controller.hasWaitingPhone())
+        list(2, listOf(keys[0], keys[1]))
+        assertFalse(phone.controller.hasWaitingPhone())
+        // The server dropping a phone never deletes or changes its record.
+        list(3, emptyList())
+        assertTrue(phone.manager.book()!!.peers.all { it.approved })
+        assertTrue(phone.screens.isEmpty())
     }
 }

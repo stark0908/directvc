@@ -43,8 +43,8 @@ class PairingRecoveryTest {
         assertTrue(controller.requiresScreenLockForPairAgain())
         for (mode in listOf("pair", "call")) {
             assertEquals(UiState.Pairing.DamagedRecord, controller.onAuthenticated(mode))
-            assertEquals(UiState.Pairing.DamagedRecord, controller.onForbidden(mode))
         }
+        assertEquals(UiState.Pairing.DamagedRecord, controller.onPeersListed(emptySet()))
         assertThrows(IllegalStateException::class.java) { manager.startPairing() }
         assertTrue(controller.beginReset())
         assertFalse(controller.completeReset(confirmed = false))
@@ -62,12 +62,11 @@ class PairingRecoveryTest {
         storage.writePairingRecord(original)
         val signer = SoftwareIdentitySigner()
         val controller = PairingConnectionController(PairingManager(signer, storage), storage)
-        assertEquals(UiState.Pairing.ServerRejected, controller.onForbidden("call"))
+        assertNull(controller.onPeersListed(emptySet()))
         assertTrue(original.matches(storage.getPairingRecord()))
         assertTrue(signer.hasKey())
-        assertNull(controller.onAuthenticated("call"))
+        assertNull(controller.onPeersListed(setOf(PeerKey.of(original.pinnedPeerKey!!))))
         assertTrue(storage.isServerApproved())
-        assertNull(storage.getPendingApprovalCode())
         assertArrayEquals(original.pinnedPeerKey, storage.getPinnedPeerKey())
     }
 

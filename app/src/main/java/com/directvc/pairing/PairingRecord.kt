@@ -32,7 +32,7 @@ data class PairingRecord(
 }
 
 sealed class PairingWrite {
-    data class Save(val record: PairingRecord) : PairingWrite()
+    data class Save(val book: PeerBook) : PairingWrite()
     object Clear : PairingWrite()
     object ResetIdentity : PairingWrite()
 }

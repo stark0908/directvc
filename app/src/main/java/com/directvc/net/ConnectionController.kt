@@ -2,23 +2,32 @@ package com.directvc.net
 
 import com.directvc.common.Observable
 import com.directvc.log.DeviceLog
+import com.directvc.pairing.PeerKey
 
 enum class ConnectionStatus { DISCONNECTED, CONNECTING, OPEN, AUTHORIZED, RETRYING, REJECTED }
 
 data class ConnectionModel(
     val generation: Long = 0,
     val status: ConnectionStatus = ConnectionStatus.DISCONNECTED,
-    val peerOnline: Boolean = false,
+    val peers: PeerList? = null,
     val rejectionCode: Int? = null
 ) {
     val authorized: Boolean get() = status == ConnectionStatus.AUTHORIZED
+    /** The server answered, and it no longer pairs this phone with [key]. */
+    fun rejects(key: PeerKey): Boolean = rejectionCode == 4403 || peers != null && key !in peers.states
+    fun presence(key: PeerKey?): PeerPresence = peers?.states?.get(key) ?: PeerPresence.OFFLINE
+}
+
+/** The server's latest list on this connection. [left] are the phones this list took offline. */
+data class PeerList(val rev: Long, val states: Map<PeerKey, PeerPresence>, val left: Set<PeerKey> = emptySet()) {
+    override fun toString(): String = "PeerList(rev=$rev, size=${states.size})"
 }
 
 sealed class ConnectionEvent(open val generation: Long) {
     data class Connect(override val generation: Long) : ConnectionEvent(generation)
     data class Opened(override val generation: Long) : ConnectionEvent(generation)
     data class Authorized(override val generation: Long) : ConnectionEvent(generation)
-    data class Presence(override val generation: Long, val online: Boolean) : ConnectionEvent(generation)
+    data class Peers(override val generation: Long, val rev: Long, val states: Map<PeerKey, PeerPresence>) : ConnectionEvent(generation)
     data class Lost(override val generation: Long) : ConnectionEvent(generation)
     data class Rejected(override val generation: Long, val code: Int) : ConnectionEvent(generation)
     data class Disconnect(override val generation: Long) : ConnectionEvent(generation)
@@ -32,10 +41,16 @@ fun reduceConnection(state: ConnectionModel, event: ConnectionEvent): Connection
     if (event.generation != state.generation || state.status == ConnectionStatus.DISCONNECTED) return state
     return when (event) {
         is ConnectionEvent.Opened -> if (state.authorized) state else state.copy(status = ConnectionStatus.OPEN)
-        is ConnectionEvent.Authorized -> state.copy(status = ConnectionStatus.AUTHORIZED, rejectionCode = null)
-        is ConnectionEvent.Presence -> if (state.authorized) state.copy(peerOnline = event.online) else state
-        is ConnectionEvent.Lost -> state.copy(status = ConnectionStatus.RETRYING, peerOnline = false)
-        is ConnectionEvent.Rejected -> state.copy(status = ConnectionStatus.REJECTED, peerOnline = false, rejectionCode = event.code)
+        is ConnectionEvent.Authorized -> state.copy(status = ConnectionStatus.AUTHORIZED, peers = null, rejectionCode = null)
+        // Lists can arrive out of order, so an older one is ignored.
+        is ConnectionEvent.Peers -> if (state.authorized && event.rev > (state.peers?.rev ?: -1L)) {
+            val left = state.peers?.states.orEmpty().filter { (key, presence) ->
+                presence != PeerPresence.OFFLINE && (event.states[key] ?: PeerPresence.OFFLINE) == PeerPresence.OFFLINE
+            }.keys
+            state.copy(peers = PeerList(event.rev, event.states, left))
+        } else state
+        is ConnectionEvent.Lost -> state.copy(status = ConnectionStatus.RETRYING, peers = null)
+        is ConnectionEvent.Rejected -> state.copy(status = ConnectionStatus.REJECTED, peers = null, rejectionCode = event.code)
         is ConnectionEvent.Connect, is ConnectionEvent.Disconnect -> state
     }
 }
@@ -52,6 +67,17 @@ class ConnectionController(
     private var generation = 0L
     private var client: SignalingClient? = null
 
+    /** Whether this phone is on a call. Kept across reconnects. */
+    var busy = false
+        set(value) {
+            if (field == value) return
+            field = value
+            client?.let {
+                it.busy = value
+                if (state.peers != null) it.sendStatus()
+            }
+        }
+
     fun observe(observer: (ConnectionModel) -> Unit): () -> Unit = model.observe(observer)
 
     fun connect() {
@@ -67,6 +93,7 @@ class ConnectionController(
                     created.disconnect()
                     return
                 }
+                created.busy = busy
                 client = created
             }
             client?.connect()
@@ -87,10 +114,10 @@ class ConnectionController(
         }
     }
 
-    fun sendRelay(data: String) {
+    fun sendRelay(to: PeerKey, data: String) {
         val expected = generation
         try {
-            client?.sendRelay(data)
+            client?.sendRelay(data, to)
         } catch (e: Exception) {
             failed(expected, e)
         }
@@ -121,18 +148,20 @@ class ConnectionController(
         override fun onAuthOk() = current {
             if (!state.authorized) deliver(ConnectionEvent.Authorized(expected)) { delegate.onAuthOk() }
         }
-        override fun onPeerPresent() = current {
-            if (state.authorized) deliver(ConnectionEvent.Presence(expected, true)) { delegate.onPeerPresent() }
-        }
-        override fun onPeerLeft() = current {
-            if (state.authorized) deliver(ConnectionEvent.Presence(expected, false)) { delegate.onPeerLeft() }
+        override fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) = current {
+            val previous = state
+            deliver(ConnectionEvent.Peers(expected, rev, peers)) {
+                // It may have changed since login. Servers before 2.2 send no list and refuse this message.
+                if (previous.peers == null) client?.sendStatus()
+                if (state != previous) delegate.onPeers(rev, peers)
+            }
         }
         override fun onServerUnreachable(error: String) = deliver(ConnectionEvent.Lost(expected)) { delegate.onServerUnreachable(error) }
         override fun onAuthFailed(code: Int, reason: String) = deliver(ConnectionEvent.Rejected(expected, code)) { delegate.onAuthFailed(code, reason) }
         override fun onConnectionReplaced() = deliver(ConnectionEvent.Rejected(expected, 4409)) { delegate.onConnectionReplaced() }
         override fun onInvalidServerAddress(error: String) = deliver(ConnectionEvent.Rejected(expected, 0)) { delegate.onInvalidServerAddress(error) }
-        override fun onRelayMessageReceived(dataBase64: String) = current {
-            if (state.authorized) delegate.onRelayMessageReceived(dataBase64)
+        override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) = current {
+            if (state.authorized) delegate.onRelayMessageReceived(dataBase64, from)
         }
         // A call-mode connection cannot advance a pairing exchange.
         override fun onPairReady() = Unit

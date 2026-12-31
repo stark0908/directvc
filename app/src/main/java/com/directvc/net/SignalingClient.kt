@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.IdentitySigner
+import com.directvc.pairing.PeerKey
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -12,18 +13,22 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/** What the server says about one paired phone. */
+enum class PeerPresence { OFFLINE, READY, BUSY }
+
 interface SignalingListener {
     fun onConnectedToServer()
     fun onServerUnreachable(error: String)
     fun onAuthOk()
     fun onAuthFailed(code: Int, reason: String)
     fun onConnectionReplaced() {}
-    fun onPeerPresent()
-    fun onPeerLeft()
+    /** Always the full list of phones the server pairs with this one. */
+    fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) {}
     fun onPairReady()
     fun onPairDone()
     fun onPairFailed(reason: String)
-    fun onRelayMessageReceived(dataBase64: String)
+    /** [from] is only the server's routing hint; it proves nothing about the sender. */
+    fun onRelayMessageReceived(dataBase64: String, from: PeerKey? = null)
     fun onInvalidServerAddress(error: String) {}
 }
 
@@ -65,8 +70,11 @@ class SignalingClient(
     private var retryCount = 0
     private var retryRunnable: Runnable? = null
 
-    var isAuthenticated: Boolean = false
+    @Volatile var isAuthenticated: Boolean = false
         private set
+
+    /** Whether this phone is on a call; included in login so a reconnect never shows "ready". */
+    @Volatile var busy = false
 
     // Section 7.3: retry automatically after 1, 2, 4, 8, then every 10 seconds
     private val retryIntervalsMs = longArrayOf(1000L, 2000L, 4000L, 8000L, 10000L)
@@ -150,13 +158,19 @@ class SignalingClient(
         webSocket = null
     }
 
-    fun sendRelay(dataBase64: String) {
+    /** [to] names the receiving phone; the pairing room has only one other phone. */
+    fun sendRelay(dataBase64: String, to: PeerKey? = null) {
         val json = JSONObject().apply {
             put("v", 1)
             put("t", "relay")
+            to?.let { put("to", it.encoded) }
             put("data", dataBase64)
         }
         webSocket?.send(json.toString())
+    }
+
+    fun sendStatus() {
+        webSocket?.send(JSONObject().put("v", 1).put("t", "status").put("busy", busy).toString())
     }
 
     fun sendPairConfirm(keys: List<String>, nonces: List<String>, sig: String) {
@@ -184,6 +198,8 @@ class SignalingClient(
                         put("v", 1)
                         put("t", "auth")
                         put("mode", mode)
+                        put("proto", PROTOCOL)
+                        if (mode == "call") put("busy", busy)
                         put("key", CryptoUtils.toBase64Url(identitySigner.publicKeyDer))
                         put("sig", CryptoUtils.toBase64Url(sig))
                     }
@@ -194,13 +210,18 @@ class SignalingClient(
                     com.directvc.log.DeviceLog.logSignaling("AUTH_OK")
                     postToListener { listener.onAuthOk() }
                 }
-                "peer_present" -> {
-                    com.directvc.log.DeviceLog.logSignaling("PEER_PRESENT")
-                    postToListener { listener.onPeerPresent() }
-                }
-                "peer_left" -> {
-                    com.directvc.log.DeviceLog.logSignaling("PEER_LEFT")
-                    postToListener { listener.onPeerLeft() }
+                "peers" -> {
+                    val rev = json.getLong("rev")
+                    val list = json.getJSONArray("peers")
+                    val peers = (0 until list.length()).map { list.getJSONObject(it) }.associate {
+                        PeerKey.of(CryptoUtils.fromBase64Url(it.getString("key"))) to when (it.optString("state")) {
+                            "ready" -> PeerPresence.READY
+                            "busy" -> PeerPresence.BUSY
+                            else -> PeerPresence.OFFLINE
+                        }
+                    }
+                    com.directvc.log.DeviceLog.logSignaling("PEERS")
+                    postToListener { listener.onPeers(rev, peers) }
                 }
                 "pair_ready" -> postToListener { listener.onPairReady() }
                 "pair_done" -> postToListener { listener.onPairDone() }
@@ -210,7 +231,8 @@ class SignalingClient(
                 }
                 "relay" -> {
                     val data = json.getString("data")
-                    postToListener { listener.onRelayMessageReceived(data) }
+                    val from = json.optString("from").takeIf { it.isNotEmpty() }?.let { PeerKey.of(CryptoUtils.fromBase64Url(it)) }
+                    postToListener { listener.onRelayMessageReceived(data, from) }
                 }
             }
         } catch (e: Exception) {
@@ -273,5 +295,10 @@ class SignalingClient(
     private fun cancelRetry() {
         retryRunnable?.let { handler.removeCallbacks(it) }
         retryRunnable = null
+    }
+
+    private companion object {
+        /** Tells the server that this app understands several paired phones. */
+        const val PROTOCOL = 2
     }
 }

@@ -118,22 +118,10 @@ class UiVerificationTest {
     }
 
     @Test
-    fun testPeerPresentRefreshesStandbyAfterCallEnded() {
-        val mainActivity = File("src/main/java/com/directvc/app/AppGraph.kt").readText()
-        val peerPresentBlock = mainActivity.substringAfter("override fun onPeerPresent() {")
-            .substringBefore("override fun onPeerLeft() {")
-        val standbyRefresh = peerPresentBlock.indexOf("if (currentUiState is UiState.Standby)")
-        val callEndedGuard = peerPresentBlock.indexOf("callStateMachine.currentState == CallState.CALL_ENDED")
-
-        assertTrue("Existing standby UI must be reconciled before the CALL_ENDED early return", standbyRefresh >= 0 && standbyRefresh < callEndedGuard)
-        assertTrue(peerPresentBlock.contains("standbyState(isPeerOnline = true)"))
-    }
-
-    @Test
     fun testInterruptedCallHintIsPresented() {
         val owner = File("src/main/java/com/directvc/app/AppGraph.kt").readText()
-        val standbyBlock = owner.substringAfter("fun standbyState(")
-            .substringBefore("private fun updatePresenceDots(")
+        val standbyBlock = owner.substringAfter("fun idleState(")
+            .substringBefore("private fun refreshIdleScreen(")
         val standbyRenderBlock = File("src/main/java/com/directvc/ui/screens/StandbyRenderer.kt").readText()
 
         assertTrue(standbyBlock.contains("storage.getCallAttemptId() != null"))
@@ -145,7 +133,7 @@ class UiVerificationTest {
     @Test
     fun testSessionRelayRequiresMatchingCallAttemptId() {
         val mainActivity = File("src/main/java/com/directvc/app/AppGraph.kt").readText()
-        val relayBlock = mainActivity.substringAfter("override fun onRelayMessageReceived(dataBase64: String) {")
+        val relayBlock = mainActivity.substringAfter("override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {")
             .substringBefore("private var activeInvitationCallId")
 
         assertTrue(relayBlock.contains("CallAttemptCorrelation.matches(json, activeCallAttemptId)"))

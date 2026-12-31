@@ -13,6 +13,7 @@ import com.directvc.app.AppPresenter
 import com.directvc.app.UiLocalState
 import com.directvc.call.CallModel
 import com.directvc.call.CallPhase
+import com.directvc.net.PeerPresence
 import com.directvc.ui.screens.CallChromeRenderer
 import com.directvc.ui.screens.ScreenRenderer
 import com.directvc.ui.screens.ScreenViews
@@ -75,7 +76,8 @@ class ScreenRendererTest {
         UiState.Pairing.Failed("Failed"), UiState.Pairing.SaveFailed, UiState.Pairing.DamagedRecord,
         UiState.Pairing.ServerRejected, UiState.Pairing.InternalError,
         UiState.ConnectingToServer(0, "wss://example.test"), UiState.ConnectingToServer(5, "wss://example.test"),
-        UiState.Standby(), UiState.Standby("Call Interrupted", "Try again", true, "Rejoin"),
+        UiState.Standby(), UiState.Standby("Call Interrupted", "Try again", PeerPresence.READY, "Rejoin"),
+        UiState.Standby("On another call", "Try again when the call is over.", PeerPresence.BUSY),
         UiState.OutgoingCall(attemptId = "call"), UiState.IncomingCall(attemptId = "call"),
         UiState.Connecting(), UiState.InCall(),
         UiState.InCall(isReconnecting = true, isMicMuted = true, isCameraOff = true,

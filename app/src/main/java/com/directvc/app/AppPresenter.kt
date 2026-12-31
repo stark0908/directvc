@@ -1,16 +1,17 @@
 package com.directvc.app
 
-import com.directvc.net.ConnectionModel
+import com.directvc.net.PeerPresence
 import com.directvc.call.CallModel
 import com.directvc.call.CallPhase
 import com.directvc.ui.ScreenModel
 import com.directvc.ui.UiState
 
-data class StandbyPresentation(val title: String, val message: String, val online: Boolean)
+data class StandbyPresentation(val title: String, val message: String, val presence: PeerPresence)
 
 /** Outcome is presentation memory, independent of connection and peer observations. */
 class AppPresenter {
     private var outcome: Pair<String, String>? = null
+    val hasOutcome: Boolean get() = outcome != null
 
     fun screen(state: UiState, call: CallModel): ScreenModel = ScreenModel(
         state = state,
@@ -25,15 +26,22 @@ class AppPresenter {
 
     fun dismissOutcome() { outcome = null }
 
-    fun standby(connection: ConnectionModel, defaultTitle: String, defaultMessage: String): StandbyPresentation {
-        val online = connection.authorized && connection.peerOnline
+    fun standby(presence: PeerPresence, defaultTitle: String, defaultMessage: String): StandbyPresentation {
         val pending = outcome
         val title = if (defaultTitle in setOf("User is Online", "Waiting for User…")) {
-            if (online) "User is Online" else "Waiting for User…"
+            when (presence) {
+                PeerPresence.READY -> "User is Online"
+                PeerPresence.BUSY -> "On another call"
+                PeerPresence.OFFLINE -> "Waiting for User…"
+            }
         } else defaultTitle
         val message = if (defaultMessage in setOf("Ready for a new direct call.", "DirectVC will notify when User opens the app.")) {
-            if (online) "Ready for a new direct call." else "DirectVC will notify when User opens the app."
+            when (presence) {
+                PeerPresence.READY -> "Ready for a new direct call."
+                PeerPresence.BUSY -> "Try again when the call is over."
+                PeerPresence.OFFLINE -> "DirectVC will notify when User opens the app."
+            }
         } else defaultMessage
-        return StandbyPresentation(pending?.first ?: title, pending?.second ?: message, online)
+        return StandbyPresentation(pending?.first ?: title, pending?.second ?: message, presence)
     }
 }

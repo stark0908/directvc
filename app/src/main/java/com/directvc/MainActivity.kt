@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import com.directvc.call.*
 import com.directvc.crypto.*
 import com.directvc.media.*
+import com.directvc.net.PeerPresence
 import com.directvc.net.ServerAddress
 import com.directvc.pairing.*
 import com.directvc.ui.*
@@ -53,7 +54,6 @@ class MainActivity : AppCompatActivity() {
 
     private val graph get() = (application as com.directvc.app.DirectVcApplication).graph
     private val appPresenter get() = graph.appPresenter
-    private val isPeerOnline get() = graph.presence.value.second
     private val storage get() = graph.storage
     private val pairingManager get() = graph.pairingManager
     private val pairingConnectionController get() = graph.pairingConnectionController
@@ -86,7 +86,6 @@ class MainActivity : AppCompatActivity() {
     private fun switchCamera() = graph.switchCamera()
     private fun stopScreenSharing() = graph.stopScreenSharing()
     private fun sendEffectiveVideoState() = graph.sendEffectiveVideoState()
-    private fun standbyState(isPeerOnline: Boolean) = graph.standbyState(isPeerOnline)
     private fun screenModel() = appPresenter.screen(currentUiState, callController.state)
 
     private fun dispatchUiAction(action: UiAction) {
@@ -383,9 +382,13 @@ class MainActivity : AppCompatActivity() {
         else audioRouter.stopProximitySensor()
     }
 
-    private fun updatePresenceDots(serverConnected: Boolean, peerOnline: Boolean) {
+    private fun updatePresenceDots(serverConnected: Boolean, peer: PeerPresence) {
         views.viewDotServer.setBackgroundResource(if (serverConnected) R.drawable.bg_dot_green else R.drawable.bg_dot_red)
-        views.viewDotPeer.setBackgroundResource(if (peerOnline) R.drawable.bg_dot_green else R.drawable.bg_dot_red)
+        views.viewDotPeer.setBackgroundResource(when (peer) {
+            PeerPresence.READY -> R.drawable.bg_dot_green
+            PeerPresence.BUSY -> R.drawable.bg_dot_amber
+            PeerPresence.OFFLINE -> R.drawable.bg_dot_red
+        })
     }
 
     private fun setupBackPressAndPip() {
@@ -659,7 +662,7 @@ class MainActivity : AppCompatActivity() {
                 "Invalid Address",
                 "Address must be a valid wss:// URL.",
                 "Back",
-                UiAction.RestoreScreen(standbyState(isPeerOnline = false))
+                UiAction.RestoreScreen(graph.idleState())
             )
         }
     }

@@ -1,5 +1,7 @@
 package com.directvc.ui
 
+import com.directvc.net.PeerPresence
+
 sealed class UiState {
 
     // 1. Android OS Permission Gate
@@ -36,8 +38,9 @@ sealed class UiState {
     data class Standby(
         val peerLabel: String = "Waiting for User…",
         val substatus: String = "DirectVC will notify when User opens the app.",
-        val isPeerOnline: Boolean = false,
-        val actionText: String = "Start Call"
+        val presence: PeerPresence = PeerPresence.OFFLINE,
+        val actionText: String = "Start Call",
+        val canCall: Boolean = presence == PeerPresence.READY
     ) : UiState()
 
     // 4B. Explicit Call Invitations (In-App)

@@ -130,6 +130,8 @@ class ScreenViews(root: View) {
         "Waiting for User…" -> string(R.string.waiting_for_person)
         "DirectVC will notify when User opens the app." -> string(R.string.waiting_app_open)
         "Ready for a new direct call." -> string(R.string.ready_for_call)
+        "On another call" -> string(R.string.on_another_call)
+        "Try again when the call is over." -> string(R.string.on_another_call_detail)
         "Ready to call" -> string(R.string.ready_to_call)
         "Missed Call" -> string(R.string.missed_call)
         "User tried to call you" -> string(R.string.missed_call_detail)
