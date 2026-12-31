@@ -7,19 +7,17 @@ import com.directvc.media.VideoQualityMode
 
 interface AppStorage {
     val pairingWriteSession: PairingWriteSession
-    fun getPairingRecord(): PairingRecord = PairingRecord(
-        getPinnedPeerKey(), isPairingLocked(), isServerApproved(), getPendingApprovalCode()
-    )
+    fun getPeerBook(): PeerBookRead
+    fun writePeerBook(book: PeerBook): Boolean
+
+    // Single-phone view of the book, for code that has not moved to it yet.
+    fun getPairingRecord(): PairingRecord = getPeerBook().firstRecord()
     fun writePairingRecord(record: PairingRecord): Boolean
     fun clearPairingRecord(): Boolean
     fun getPinnedPeerKey(): ByteArray?
-    fun setPinnedPeerKey(key: ByteArray)
     fun isPairingLocked(): Boolean
-    fun setPairingLocked(locked: Boolean)
     fun isServerApproved(): Boolean
-    fun setServerApproved(approved: Boolean)
     fun getPendingApprovalCode(): String?
-    fun setPendingApprovalCode(code: String?)
     fun getServerUrl(): String
     fun setServerUrl(url: String)
     fun getVideoQualityMode(): VideoQualityMode
@@ -41,6 +39,8 @@ class SharedPreferencesAppStorage internal constructor(
     companion object {
         private val processPairingWrites = PairingWriteSession()
         private const val PREFS_NAME = "directvc_secure_prefs"
+        private const val KEY_PEER_BOOK = "peer_book"
+        // Read only to migrate an install from before 2.2.
         private const val KEY_PINNED_PEER = "pinned_peer_key"
         private const val KEY_PAIRING_LOCKED = "pairing_locked"
         private const val KEY_SERVER_APPROVED = "is_server_approved"
@@ -52,74 +52,48 @@ class SharedPreferencesAppStorage internal constructor(
         private const val DEFAULT_SERVER_URL = ""
     }
 
-    override fun getPairingRecord(): PairingRecord = try {
-        PairingRecord(
-            prefs.getString(KEY_PINNED_PEER, null)?.let { CryptoUtils.fromBase64Url(it) },
-            isPairingLocked(), isServerApproved(), getPendingApprovalCode()
-        )
+    /** Reading never writes. An older install moves to the new format with its next save. */
+    override fun getPeerBook(): PeerBookRead = try {
+        prefs.getString(KEY_PEER_BOOK, null)?.let { PeerBookCodec.decode(it) }
+            ?: PeerBookCodec.fromSingleRecord(PairingRecord(
+                prefs.getString(KEY_PINNED_PEER, null)?.let { CryptoUtils.fromBase64Url(it) },
+                prefs.getBoolean(KEY_PAIRING_LOCKED, false),
+                prefs.getBoolean(KEY_SERVER_APPROVED, false),
+                prefs.getString(KEY_PENDING_APPROVAL_CODE, null)
+            ))
     } catch (e: Exception) {
         com.directvc.log.DeviceLog.logError("PairingStorage", e.javaClass.simpleName)
-        PairingRecord(null, false, false, null, readable = false)
+        PeerBookRead.Damaged
     }
 
-    override fun writePairingRecord(record: PairingRecord): Boolean = prefs.edit()
-        .putString(KEY_PINNED_PEER, record.pinnedPeerKey?.let { CryptoUtils.toBase64Url(it) })
-        .putBoolean(KEY_PAIRING_LOCKED, record.locked)
-        .putBoolean(KEY_SERVER_APPROVED, record.approved)
-        .putString(KEY_PENDING_APPROVAL_CODE, record.pendingCode)
-        .commit()
+    override fun writePeerBook(book: PeerBook): Boolean {
+        require(book.isValid()) { "Invalid phone list" }
+        return prefs.edit().putBook(book).commit()
+    }
 
-    override fun clearPairingRecord(): Boolean = prefs.edit()
+    /** The new value and the removal of the old fields always travel in the same write. */
+    private fun SharedPreferences.Editor.putBook(book: PeerBook): SharedPreferences.Editor = this
+        .putString(KEY_PEER_BOOK, PeerBookCodec.encode(book))
         .remove(KEY_PINNED_PEER)
-        .putBoolean(KEY_PAIRING_LOCKED, false)
-        .putBoolean(KEY_SERVER_APPROVED, false)
+        .remove(KEY_PAIRING_LOCKED)
+        .remove(KEY_SERVER_APPROVED)
         .remove(KEY_PENDING_APPROVAL_CODE)
-        .remove(KEY_CALL_ATTEMPT_ID)
-        .commit()
 
-    override fun getPinnedPeerKey(): ByteArray? {
-        val b64 = prefs.getString(KEY_PINNED_PEER, null) ?: return null
-        return try {
-            CryptoUtils.fromBase64Url(b64)
-        } catch (e: Exception) {
-            com.directvc.log.DeviceLog.logError("StorageManager", e.javaClass.simpleName)
-            null
-        }
+    override fun writePairingRecord(record: PairingRecord): Boolean {
+        val current = getPeerBook() as? PeerBookRead.Ok ?: return false
+        return writePeerBook(current.book.withRecord(record))
     }
 
-    override fun setPinnedPeerKey(key: ByteArray) {
-        prefs.edit()
-            .putString(KEY_PINNED_PEER, CryptoUtils.toBase64Url(key))
-            .apply()
-    }
+    override fun clearPairingRecord(): Boolean =
+        prefs.edit().putBook(PeerBook()).remove(KEY_CALL_ATTEMPT_ID).commit()
 
-    override fun isPairingLocked(): Boolean {
-        return prefs.getBoolean(KEY_PAIRING_LOCKED, false)
-    }
+    override fun getPinnedPeerKey(): ByteArray? = getPairingRecord().pinnedPeerKey
 
-    override fun setPairingLocked(locked: Boolean) {
-        prefs.edit().putBoolean(KEY_PAIRING_LOCKED, locked).apply()
-    }
+    override fun isPairingLocked(): Boolean = getPairingRecord().locked
 
-    override fun isServerApproved(): Boolean {
-        return prefs.getBoolean(KEY_SERVER_APPROVED, false)
-    }
+    override fun isServerApproved(): Boolean = getPairingRecord().approved
 
-    override fun setServerApproved(approved: Boolean) {
-        prefs.edit().putBoolean(KEY_SERVER_APPROVED, approved).apply()
-    }
-
-    override fun getPendingApprovalCode(): String? {
-        return prefs.getString(KEY_PENDING_APPROVAL_CODE, null)
-    }
-
-    override fun setPendingApprovalCode(code: String?) {
-        if (code != null) {
-            prefs.edit().putString(KEY_PENDING_APPROVAL_CODE, code).apply()
-        } else {
-            prefs.edit().remove(KEY_PENDING_APPROVAL_CODE).apply()
-        }
-    }
+    override fun getPendingApprovalCode(): String? = getPairingRecord().pendingCode
 
     override fun getServerUrl(): String {
         return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
@@ -148,13 +122,7 @@ class SharedPreferencesAppStorage internal constructor(
     }
 
     override fun clearPinnedPeer() {
-        prefs.edit()
-            .remove(KEY_PINNED_PEER)
-            .putBoolean(KEY_PAIRING_LOCKED, false)
-            .putBoolean(KEY_SERVER_APPROVED, false)
-            .remove(KEY_PENDING_APPROVAL_CODE)
-            .remove(KEY_CALL_ATTEMPT_ID)
-            .apply()
+        prefs.edit().putBook(PeerBook()).remove(KEY_CALL_ATTEMPT_ID).apply()
     }
 
     override fun clearAll(): Boolean = prefs.edit().clear().commit()
@@ -171,10 +139,29 @@ class InMemoryAppStorage(
     private var locked: Boolean = false
     private var approved: Boolean = false
     private var pendingCode: String? = null
+    private var book: PeerBook? = null
     private var videoQualityMode = VideoQualityMode.SD
     private var callAttemptId: String? = null
 
+    override fun getPeerBook(): PeerBookRead = book?.let { PeerBookRead.Ok(it) }
+        ?: PeerBookCodec.fromSingleRecord(getPairingRecord())
+
+    override fun writePeerBook(book: PeerBook): Boolean {
+        require(book.isValid()) { "Invalid phone list" }
+        this.book = book
+        val first = PeerBookRead.Ok(book).firstRecord()
+        pinnedKey = first.pinnedPeerKey
+        locked = first.locked
+        approved = first.approved
+        pendingCode = first.pendingCode
+        return true
+    }
+
+    // Raw fields, so tests can also hold damaged records.
+    override fun getPairingRecord() = PairingRecord(pinnedKey, locked, approved, pendingCode)
+
     override fun writePairingRecord(record: PairingRecord): Boolean {
+        book = null
         pinnedKey = record.pinnedPeerKey?.copyOf()
         locked = record.locked
         approved = record.approved
@@ -188,13 +175,13 @@ class InMemoryAppStorage(
     }
 
     override fun getPinnedPeerKey(): ByteArray? = pinnedKey
-    override fun setPinnedPeerKey(key: ByteArray) { pinnedKey = key }
+    fun setPinnedPeerKey(key: ByteArray) { book = null; pinnedKey = key }
     override fun isPairingLocked(): Boolean = locked
-    override fun setPairingLocked(locked: Boolean) { this.locked = locked }
+    fun setPairingLocked(locked: Boolean) { book = null; this.locked = locked }
     override fun isServerApproved(): Boolean = approved
-    override fun setServerApproved(approved: Boolean) { this.approved = approved }
+    fun setServerApproved(approved: Boolean) { book = null; this.approved = approved }
     override fun getPendingApprovalCode(): String? = pendingCode
-    override fun setPendingApprovalCode(code: String?) { this.pendingCode = code }
+    fun setPendingApprovalCode(code: String?) { book = null; this.pendingCode = code }
     override fun getServerUrl(): String = serverUrl
     override fun setServerUrl(url: String) { serverUrl = url }
     override fun getVideoQualityMode(): VideoQualityMode = videoQualityMode
@@ -202,6 +189,7 @@ class InMemoryAppStorage(
     override fun getCallAttemptId(): String? = callAttemptId
     override fun setCallAttemptId(callId: String?) { callAttemptId = callId }
     override fun clearPinnedPeer() {
+        book = null
         pinnedKey = null
         locked = false
         approved = false
@@ -209,6 +197,7 @@ class InMemoryAppStorage(
         callAttemptId = null
     }
     override fun clearAll(): Boolean {
+        book = null
         pinnedKey = null
         locked = false
         approved = false
