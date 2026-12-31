@@ -21,6 +21,7 @@ class ScreenRenderer(
 ) {
     private val permission = PermissionRequiredRenderer(views, dispatch)
     private val pairing = PairingRenderer(views, dispatch)
+    private val phones = PhoneListRenderer(views, dispatch)
     private val naming = NamePhoneRenderer(views, dispatch)
     private val server = ConnectingToServerRenderer(views, dispatch)
     private val standby = StandbyRenderer(views, dispatch)
@@ -61,6 +62,7 @@ class ScreenRenderer(
             is UiState.InCall -> call.render(model)
             is UiState.CallEnded -> ended.render(model)
             is UiState.NamePhone -> naming.render(model)
+            is UiState.PhoneList -> phones.render(model)
             is UiState.Error -> error.render(model)
         }
         if (enteringCall && views.rootContainer.isLaidOut && !(model.state as UiState.InCall).isInPictureInPicture && views.rootContainer.motionEnabled()) {
@@ -68,6 +70,8 @@ class ScreenRenderer(
             views.controlsLayout.animate().alpha(1f).setDuration(350L).start()
         }
         with(views) {
+            tvPhoneName.text = model.state.shownPhoneName.orEmpty()
+            tvPhoneName.visibility = if (tvPhoneName.text.isEmpty()) View.GONE else View.VISIBLE
             tvWaitingSubtext.visibility = if (tvWaitingSubtext.text.isEmpty() ||
                 tvWaitingSubtext.text == tvWaitingText.text) View.GONE else View.VISIBLE
         }
@@ -157,6 +161,10 @@ class ScreenRenderer(
             inputPhoneName.tag = null
             inputPhoneName.setText("")
         }
+        if (state !is UiState.PhoneList) phoneList.removeAllViews()
+        phoneList.visibility = if (state is UiState.PhoneList) View.VISIBLE else View.GONE
+        // Each row has its own dot, so the single one at the top says nothing here.
+        viewDotPeer.visibility = if (state is UiState.PhoneList) View.GONE else View.VISIBLE
         tvApprovalCommand.text = ""
         tvAwaitingApproval.text = ""
         tvCallEndedDuration.text = ""

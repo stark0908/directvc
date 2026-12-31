@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var views: ScreenViews
     private lateinit var chrome: CallChromeRenderer
     private lateinit var screenRenderer: ScreenRenderer
+    private lateinit var settingsPhones: SettingsPhonesRenderer
 
     private val graph get() = (application as com.directvc.app.DirectVcApplication).graph
     private val appPresenter get() = graph.appPresenter
@@ -178,6 +179,10 @@ class MainActivity : AppCompatActivity() {
         setupEdgeToEdge()
         chrome = CallChromeRenderer(views, local, mainHandler, ::dispatchUiAction)
         screenRenderer = ScreenRenderer(views, local, chrome, ::dispatchUiAction)
+        settingsPhones = SettingsPhonesRenderer(views) {
+            hideSettingsBottomSheet()
+            dispatchUiAction(it)
+        }
         bindViews()
         initVideoRenderers()
         logDeviceCapabilities()
@@ -426,19 +431,21 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
-                // Priority 6: Leave naming or pairing. A phone waiting among others, or refused, is not a pairing step.
+                // Priority 6: Phone Screen -> List, with two or more phones
+                if (graph.backToPhoneList()) return
+
+                // Priority 7: Leave naming or pairing
                 if (currentUiState is UiState.NamePhone) {
                     dispatchUiAction(UiAction.ShowIdle)
                     return
                 }
                 if (currentUiState is UiState.Pairing && currentUiState != UiState.Pairing.EnterAddress &&
-                    currentUiState != UiState.Pairing.ServerRejected && !(currentUiState is UiState.Pairing.AwaitingApproval &&
-                        pairingConnectionController.pendingApproval() == null)) {
+                    currentUiState !is UiState.Pairing.ServerRejected) {
                     graph.leavePairing()
                     return
                 }
 
-                // Priority 7: Standby, Permissions, or Idle -> Minimize to Home
+                // Priority 8: Standby, Permissions, or Idle -> Minimize to Home
                 moveTaskToBack(true)
             }
         })
@@ -570,6 +577,10 @@ class MainActivity : AppCompatActivity() {
             views.dividerSheetDanger.visibility = if (isPaired || damaged) View.VISIBLE else View.GONE
             views.btnSheetResetPairing.visibility = if (isPaired || damaged) View.VISIBLE else View.GONE
 
+            val phones = pairingManager.book()?.peers.orEmpty()
+            val canManage = !callController.state.isLive && !graph.pairingController.state.running
+            settingsPhones.render(phones, canManage, canPair = canManage && phones.isNotEmpty() && pairingManager.canStartPairing())
+
             val startingBitrate = networkMonitor.getRecommendedStartingBitrateBps()
             val standbyState = if (startingBitrate >= 2_500_000) {
                 com.directvc.media.NetworkAdvisoryState.GREEN
@@ -695,7 +706,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         requestScreenLock("Reset Identity & Pairing",
-            "Confirm screen lock to reset. This removes every paired phone, and each of them must pair with this one again.",
+            "Confirm screen lock to reset. This removes every paired phone. On those phones, remove this one and pair again.",
             pairingConnectionController::beginReset)
     }
 

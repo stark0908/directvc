@@ -305,6 +305,16 @@
                     android:layout_marginTop="@dimen/space_16"
                     android:orientation="vertical">
                     <LinearLayout
+                        android:id="@+id/settings_phones"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_card_subtle"
+                        android:orientation="vertical"
+                        android:paddingTop="@dimen/space_4"
+                        android:paddingBottom="@dimen/space_4"
+                        android:visibility="gone" />
+                    <LinearLayout
+                        android:id="@+id/settings_paired_card"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_card_subtle"
@@ -348,6 +358,17 @@
                                 android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
                         </LinearLayout>
                     </LinearLayout>
+                    <Button
+                        android:id="@+id/btn_sheet_pair_phone"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_8"
+                        android:background="@drawable/bg_segmented_inactive"
+                        android:text="@string/pair_new_phone"
+                        android:textAllCaps="false"
+                        android:textAppearance="@style/TextAppearance.DirectVC.Status"
+                        style="@style/Widget.DirectVC.Secondary"
+                        android:visibility="gone" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

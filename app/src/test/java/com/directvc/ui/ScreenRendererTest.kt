@@ -28,6 +28,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
 
+private val PHONE = com.directvc.pairing.PeerKey.of(ByteArray(91) { 1 })
+private val OTHER_PHONE = com.directvc.pairing.PeerKey.of(ByteArray(91) { 2 })
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScreenRendererTest {
@@ -74,11 +77,15 @@ class ScreenRendererTest {
         UiState.Pairing.ServerUnreachable, UiState.Pairing.CompareCode("12345678", "pair"),
         UiState.Pairing.AwaitingApproval("12345678"), UiState.Pairing.AwaitingApproval(""),
         UiState.Pairing.Failed("Failed"), UiState.Pairing.SaveFailed, UiState.Pairing.DamagedRecord,
-        UiState.Pairing.ServerRejected, UiState.Pairing.InternalError,
+        UiState.Pairing.ServerRejected(), UiState.Pairing.InternalError,
         UiState.ConnectingToServer(0, "wss://example.test"), UiState.ConnectingToServer(5, "wss://example.test"),
         UiState.Standby(), UiState.Standby("Call Interrupted", "Try again", PeerPresence.READY, "Rejoin"),
         UiState.Standby("On another call", "Try again when the call is over.", PeerPresence.BUSY),
         UiState.OutgoingCall(attemptId = "call"), UiState.IncomingCall(attemptId = "call"),
+        UiState.OutgoingCall("Bea", "call"), UiState.IncomingCall("Bea", "call"), UiState.Standby(phoneName = "Bea"),
+        UiState.Pairing.ServerRejected("Bea"), UiState.Pairing.AwaitingApproval("12345678", phoneName = "Bea"), UiState.NamePhone(PHONE, "Phone 2"), UiState.NamePhone(PHONE, "Phone 3"),
+        UiState.PhoneList(listOf(PhoneRow(PHONE, "Bea", PhoneStatus.READY), PhoneRow(OTHER_PHONE, "Cal", PhoneStatus.WAITING))),
+        UiState.PhoneList(listOf(PhoneRow(PHONE, "Bea", PhoneStatus.OFFLINE), PhoneRow(OTHER_PHONE, "Cal", PhoneStatus.BUSY))),
         UiState.Connecting(), UiState.InCall(),
         UiState.InCall(isReconnecting = true, isMicMuted = true, isCameraOff = true,
             isScreenSharing = true, isRemoteCameraOff = true, isRemoteMicMuted = true,
@@ -113,6 +120,30 @@ class ScreenRendererTest {
             }
         }
         assertTrue("Rendering must not dispatch workflow actions", actions.isEmpty())
+    }
+
+    @Test fun aChangedDotKeepsTheRowsAndIsSpoken() {
+        fun list(status: PhoneStatus) = UiState.PhoneList(listOf(PhoneRow(PHONE, "Bea", status), PhoneRow(OTHER_PHONE, "Cal", PhoneStatus.OFFLINE)))
+        render(list(PhoneStatus.READY))
+        val row = views.phoneList.getChildAt(0)
+        assertEquals("Bea, ready", row.contentDescription)
+        render(list(PhoneStatus.BUSY))
+        assertSame(row, views.phoneList.getChildAt(0))
+        assertEquals("Bea, on another call", row.contentDescription)
+        assertEquals(View.GONE, views.viewDotPeer.visibility)
+        row.performClick()
+        assertEquals(listOf<UiAction>(UiAction.OpenPhone(PHONE)), actions)
+    }
+
+    @Test fun drawingTheNameScreenAgainKeepsWhatWasTyped() {
+        render(UiState.NamePhone(PHONE, "Phone 2"))
+        views.inputPhoneName.setText(" ")
+        views.btnStateAction.performClick()
+        assertTrue("An empty name is refused", actions.isEmpty())
+        views.inputPhoneName.setText("Bea")
+        render(UiState.NamePhone(PHONE, "Phone 2"))
+        views.btnStateAction.performClick()
+        assertEquals(listOf<UiAction>(UiAction.RenamePhone(PHONE, "Bea")), actions)
     }
 
     @Test fun pairingControlsBindAttemptIdsAndAreClearedOnExit() {
@@ -219,7 +250,7 @@ class ScreenRendererTest {
         views.btnStateAction.performClick()
         render(UiState.Pairing.DamagedRecord)
         views.btnStateAction.performClick()
-        render(UiState.Pairing.ServerRejected)
+        render(UiState.Pairing.ServerRejected())
         views.btnStateAction.performClick()
         assertEquals(listOf(UiAction.RequestPermissions(false), UiAction.RequestPermissions(true),
             UiAction.RetryPairingSave, UiAction.ResetPairing, UiAction.Reconnect), actions)

@@ -25,6 +25,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private val PHONE = com.directvc.pairing.PeerKey.of(ByteArray(91) { 1 })
+private val OTHER_PHONE = com.directvc.pairing.PeerKey.of(ByteArray(91) { 2 })
+
 /**
  * Renders every screen state from the real layout and renderers to PNG files, plus an index.html.
  * Not a regression test: it only runs when Gradle is given -Pscreenshots, for example
@@ -51,7 +54,7 @@ class ScreenGalleryTest {
         "pairing_failed" to UiState.Pairing.Failed("Codes didn't match – pairing cancelled"),
         "pairing_save_failed" to UiState.Pairing.SaveFailed,
         "pairing_damaged_record" to UiState.Pairing.DamagedRecord,
-        "pairing_server_rejected" to UiState.Pairing.ServerRejected,
+        "pairing_server_rejected" to UiState.Pairing.ServerRejected(),
         "pairing_internal_error" to UiState.Pairing.InternalError,
         "connecting_to_server" to UiState.ConnectingToServer(0, "wss://example.test"),
         "connecting_to_server_retry" to UiState.ConnectingToServer(5, "wss://example.test"),
@@ -61,6 +64,11 @@ class ScreenGalleryTest {
         "standby_no_answer" to UiState.Standby("No Answer", "User didn't answer", PeerPresence.READY),
         "standby_call_interrupted" to UiState.Standby("Call Interrupted", "Try again", PeerPresence.READY, "Rejoin"),
         "standby_on_another_call" to UiState.Standby("On another call", "Try again when the call is over.", PeerPresence.BUSY),
+        "standby_named" to UiState.Standby("User is Online", "Ready to call", PeerPresence.READY, phoneName = "Bea"),
+        "incoming_call_named" to UiState.IncomingCall("Bea", "call"),
+        "phone_list" to UiState.PhoneList(PhoneStatus.values().mapIndexed { i, status ->
+            PhoneRow(if (i % 2 == 0) PHONE else OTHER_PHONE, listOf("Bea", "Cal at home", "Phone 3", "A name of 24 characters")[i], status) }),
+        "name_phone" to UiState.NamePhone(PHONE, "Phone 2"),
         "outgoing_call" to UiState.OutgoingCall(attemptId = "call"),
         "incoming_call" to UiState.IncomingCall(attemptId = "call"),
         "connecting_call" to UiState.Connecting(),
@@ -80,6 +88,7 @@ class ScreenGalleryTest {
         "call_ended" to UiState.CallEnded(durationText = "01:23", attemptId = "call"),
         "call_ended_permission_removed" to UiState.CallEnded("Call Ended", "Permission removed", "00:42", "call"),
         "settings_standby" to UiState.Standby(),
+        "settings_phones" to UiState.Standby(),
         "settings_call" to UiState.InCall(),
         "error" to UiState.Error("Something went wrong", "Message", "Retry", UiAction.RetryIdentity)
     )
@@ -132,6 +141,9 @@ class ScreenGalleryTest {
             views.settingsInCallSection.visibility = if (name == "settings_call") View.VISIBLE else View.GONE
             views.settingsStandbySection.visibility = if (name == "settings_call") View.GONE else View.VISIBLE
             views.drawerSheetVideoQuality.visibility = if (name.startsWith("settings_")) View.VISIBLE else View.GONE
+            com.directvc.ui.screens.SettingsPhonesRenderer(views) {}.render(if (name != "settings_phones") emptyList() else listOf(
+                com.directvc.pairing.PeerRecord(PHONE, "Bea", true, null),
+                com.directvc.pairing.PeerRecord(OTHER_PHONE, "A name of 24 characters", true, null)), canManage = true, canPair = true)
             chrome.detach()  // stop animations and auto-hide timers so every frame is final
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))

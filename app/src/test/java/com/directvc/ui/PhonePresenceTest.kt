@@ -33,7 +33,7 @@ class PhonePresenceTest {
         rig.list(mum to PeerPresence.READY)
         val before = rig.graph.pairingManager.book()
         rig.close(4403)
-        assertEquals(UiState.Pairing.ServerRejected, rig.screen)
+        assertEquals(UiState.Pairing.ServerRejected(), rig.screen)
         assertEquals(before, rig.graph.pairingManager.book())
         rig.graph.dispatchUiAction(UiAction.Reconnect)
         rig.receive(org.json.JSONObject().put("t", "auth_ok"))

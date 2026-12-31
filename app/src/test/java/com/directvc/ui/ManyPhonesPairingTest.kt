@@ -77,6 +77,9 @@ class ManyPhonesPairingTest {
         rig.pair(c, finish = false)
         rig.graph.dispatchUiAction(UiAction.RejectCode(rig.graph.pairingController.state.attemptId!!))
         assertTrue(rig.screen is UiState.Pairing.Failed)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY)
+        assertTrue("Reachable again, with the reason still on screen", rig.screen is UiState.Pairing.Failed)
         val before = rig.sockets.size
         rig.graph.leavePairing()
         assertEquals(before + 1, rig.sockets.size)
@@ -111,6 +114,40 @@ class ManyPhonesPairingTest {
         rig.graph.removePhone(c.key)
         assertEquals(listOf(c.key), rig.unpairs())
         assertEquals(listOf(recordB), rig.book.peers)
+        assertEquals(PeerPresence.READY, (rig.screen as UiState.Standby).presence)
+    }
+
+    @Test fun removingAWaitingPhoneWhileReconnectingStillReachesTheServer() {
+        val rig = PhoneRig(b, waiting = listOf(c))
+        rig.login() // back from the screen lock, before the first list
+        rig.graph.removePhone(c.key)
+        rig.list(b to PeerPresence.READY)
+        assertEquals(listOf(c.key), rig.unpairs())
+        // Pairing it again before the server heard of the removal must not undo the new pair.
+        rig.graph.signalingClient!!.disconnect()
+        rig.pair(c)
+        rig.graph.removePhone(c.key)
+        rig.pair(c)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY)
+        assertTrue(rig.unpairs().isEmpty())
+    }
+
+    @Test fun aLostConnectionKeepsTheApprovalCodeOnScreen() {
+        val rig = PhoneRig(b, waiting = listOf(c))
+        rig.login()
+        rig.list(b to PeerPresence.READY)
+        rig.graph.navigation.open(c.key)
+        rig.graph.dispatchUiAction(UiAction.ShowIdle)
+        val code = rig.screen
+        assertTrue(code is UiState.Pairing.AwaitingApproval)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"), null)
+        assertEquals(code, rig.screen)
+        // Approval that arrives behind an error is not hidden by the old screen.
+        rig.login()
+        rig.graph.showErrorState("Screen Lock Required", "", "Back", UiAction.RestoreScreen(code))
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        rig.graph.dispatchUiAction(UiAction.RestoreScreen(code))
         assertEquals(PeerPresence.READY, (rig.screen as UiState.Standby).presence)
     }
 

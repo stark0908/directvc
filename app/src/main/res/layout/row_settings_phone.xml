@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="@dimen/touch_target"
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/space_16"
+    android:paddingEnd="@dimen/space_4">
+    <TextView
+        android:id="@+id/tv_settings_phone_name"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:textAppearance="@style/TextAppearance.DirectVC.Status" />
+    <Button
+        android:id="@+id/btn_settings_phone_rename"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="0dp"
+        android:paddingStart="@dimen/space_12"
+        android:paddingEnd="@dimen/space_12"
+        android:text="@string/rename"
+        android:textAppearance="@style/TextAppearance.DirectVC.Status"
+        style="@style/Widget.DirectVC.Text" />
+    <Button
+        android:id="@+id/btn_settings_phone_remove"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="0dp"
+        android:paddingStart="@dimen/space_12"
+        android:paddingEnd="@dimen/space_12"
+        android:text="@string/remove"
+        android:textAppearance="@style/TextAppearance.DirectVC.Status"
+        style="@style/Widget.DirectVC.Text"
+        android:textColor="@color/danger" />
+</LinearLayout>

@@ -18,4 +18,7 @@ class PhoneNavigation(private val book: () -> PeerBook?) {
     }
 
     fun open(key: PeerKey) { opened = key }
+
+    /** Back to the list. Has no effect with one phone. */
+    fun close() { opened = null }
 }

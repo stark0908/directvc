@@ -15,6 +15,8 @@ sealed class UiAction {
     data class RenamePhone(val key: PeerKey, val name: String) : UiAction()
     /** The phone whose screen is shown when [key] is null. */
     data class RemovePhone(val key: PeerKey? = null) : UiAction()
+    data class EditPhoneName(val key: PeerKey) : UiAction()
+    data class OpenPhone(val key: PeerKey) : UiAction()
     object ShowIdle : UiAction()
     object RetryIdentity : UiAction()
     object Close : UiAction()

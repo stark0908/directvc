@@ -8,6 +8,9 @@ import com.directvc.pairing.AppStorage
 import com.directvc.pairing.PairingConnectionController
 import com.directvc.pairing.PairingManager
 import com.directvc.pairing.PeerKey
+import com.directvc.pairing.PeerRecord
+import com.directvc.ui.PhoneRow
+import com.directvc.ui.PhoneStatus
 import com.directvc.ui.UiState
 
 /** Works out the screen to show while no call is running. It only reads facts that others own. */
@@ -28,10 +31,11 @@ class IdleScreens(
     fun onPeers() { if (connection().presence(lastCallPeer) == PeerPresence.READY) lastCallPeer = null }
 
     fun current(title: String, message: String): UiState {
-        val peer = navigation.viewed ?: pairingManager.book()?.peers?.firstOrNull()
-            ?: return pairing.blockingState() ?: UiState.Pairing.EnterAddress
-        if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "")
-        if (connection().rejects(peer.key)) return UiState.Pairing.ServerRejected
+        val peers = pairingManager.book()?.peers.orEmpty()
+        if (peers.isEmpty()) return pairing.blockingState() ?: UiState.Pairing.EnterAddress
+        val peer = navigation.viewed ?: return UiState.PhoneList(peers.map { PhoneRow(it.key, it.name, status(it)) })
+        if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "", phoneName = nameOf(peer.key))
+        if (connection().rejects(peer.key)) return UiState.Pairing.ServerRejected(nameOf(peer.key))
         val interrupted = isInterrupted(peer.key)
         val canCall = canCall(peer.key)
         val presentation = presenter.standby(peer.key, connection().presence(peer.key), title, message)
@@ -43,8 +47,40 @@ class IdleScreens(
             presence = presentation.presence,
             canCall = canCall,
             actionText = if (interrupted) "Rejoin" else "Start Call",
+            phoneName = nameOf(peer.key)
         )
     }
+
+    /** Opens the phone that pairing just saved and asks for its name. Null when no name is needed. */
+    fun afterSaving(): UiState? {
+        val paired = pairingManager.pairedPhone()?.takeIf { !it.approved } ?: return null
+        navigation.open(paired.key)
+        return nameOf(paired.key)?.let { UiState.NamePhone(paired.key, it) }
+    }
+
+    /** Screens that [current] makes. An old copy may be out of date, so they are made again instead of restored. */
+    fun isIdle(screen: UiState): Boolean = screen is UiState.Standby || screen is UiState.PhoneList ||
+        screen is UiState.Pairing.AwaitingApproval || screen is UiState.Pairing.ServerRejected
+
+    /** Screens the user is reading or typing in. Coming online behind them must not replace them. */
+    fun mustStay(screen: UiState): Boolean = screen is UiState.NamePhone || screen is UiState.Pairing.Failed ||
+        screen is UiState.Pairing.WindowClosed || screen is UiState.Pairing.InternalError
+
+    /** Names only tell several phones apart, so with one phone there is none to show. */
+    fun nameOf(peer: PeerKey?): String? =
+        pairingManager.book()?.takeIf { it.peers.size > 1 && peer != null }?.find(peer!!)?.name
+
+    /** Goes back to the list. False when [screen] is not one phone's screen or there is no list. */
+    fun back(screen: UiState): Boolean = (pairingManager.book()?.peers.orEmpty().size > 1 && navigation.viewed != null &&
+        (screen is UiState.Standby || screen is UiState.Pairing.AwaitingApproval || screen is UiState.Pairing.ServerRejected))
+        .also { if (it) navigation.close() }
+
+    private fun status(peer: PeerRecord): PhoneStatus = if (!peer.approved) PhoneStatus.WAITING else
+        when (connection().presence(peer.key)) {
+            PeerPresence.READY -> PhoneStatus.READY
+            PeerPresence.BUSY -> PhoneStatus.BUSY
+            PeerPresence.OFFLINE -> PhoneStatus.OFFLINE
+        }
 
     /** After a broken call the other phone may still be in it, so it can be called while busy. */
     fun canCall(peer: PeerKey): Boolean = when (connection().presence(peer)) {

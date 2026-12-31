@@ -3,7 +3,20 @@ package com.directvc.ui
 import com.directvc.net.PeerPresence
 import com.directvc.pairing.PeerKey
 
+enum class PhoneStatus { READY, BUSY, OFFLINE, WAITING }
+
+data class PhoneRow(val key: PeerKey, val name: String, val status: PhoneStatus)
+
 sealed class UiState {
+    /** Shown above the title. Null with one saved phone, or where it does not matter. */
+    val shownPhoneName: String? get() = when (this) {
+        is Standby -> phoneName
+        is OutgoingCall -> peerName
+        is IncomingCall -> peerName
+        is Pairing.AwaitingApproval -> phoneName
+        is Pairing.ServerRejected -> phoneName
+        else -> null
+    }
 
     // 1. Android OS Permission Gate
     data class PermissionRequired(
@@ -22,10 +35,10 @@ sealed class UiState {
         object ServerUnreachable : Pairing()
         object SaveFailed : Pairing()
         object DamagedRecord : Pairing()
-        object ServerRejected : Pairing()
         object InternalError : Pairing()
         data class CompareCode(val code: String, val attemptId: String? = null) : Pairing()
-        data class AwaitingApproval(val code: String, val checking: Boolean = false) : Pairing()
+        data class AwaitingApproval(val code: String, val checking: Boolean = false, val phoneName: String? = null) : Pairing()
+        data class ServerRejected(val phoneName: String? = null) : Pairing()
         data class Failed(val reason: String) : Pairing()
     }
 
@@ -38,23 +51,27 @@ sealed class UiState {
         val serverUrl: String
     ) : UiState()
 
+    /** The opening screen with two or more saved phones. */
+    data class PhoneList(val phones: List<PhoneRow>) : UiState()
+
     // 4. Standby & Rendezvous (Paired & Ready)
     data class Standby(
         val peerLabel: String = "Waiting for User…",
         val substatus: String = "DirectVC will notify when User opens the app.",
         val presence: PeerPresence = PeerPresence.OFFLINE,
         val actionText: String = "Start Call",
-        val canCall: Boolean = presence == PeerPresence.READY
+        val canCall: Boolean = presence == PeerPresence.READY,
+        val phoneName: String? = null
     ) : UiState()
 
     // 4B. Explicit Call Invitations (In-App)
     data class OutgoingCall(
-        val peerName: String = "User",
+        val peerName: String? = null,
         val attemptId: String
     ) : UiState()
 
     data class IncomingCall(
-        val peerName: String = "User",
+        val peerName: String? = null,
         val attemptId: String
     ) : UiState()
 

@@ -141,6 +141,8 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
                 views.tvPairingInstructions.visibility = View.GONE
                 views.pairingActions.visibility = View.GONE
 
+                // Among several phones, one that never gets approved must be removable by itself.
+                views.btnResetPairing.visibility = if (state.phoneName != null) View.VISIBLE else View.GONE
                 views.terminalApprovalCard.visibility = if (hasCode) View.VISIBLE else View.GONE
                 views.tvApprovalCommand.text = if (hasCode) views.string(R.string.approval_command, state.code) else ""
                 views.tvAwaitingApproval.visibility = View.VISIBLE
@@ -149,7 +151,7 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
             }
 
             is UiState.Pairing.Failed, UiState.Pairing.SaveFailed,
-            UiState.Pairing.DamagedRecord, UiState.Pairing.ServerRejected, UiState.Pairing.InternalError -> {
+            UiState.Pairing.DamagedRecord, is UiState.Pairing.ServerRejected, UiState.Pairing.InternalError -> {
                 views.waitingLayout.visibility = View.VISIBLE
                 views.btnServerSettings.visibility = View.VISIBLE
                 views.peerAvatarContainer.visibility = View.GONE
@@ -165,7 +167,7 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
                 views.tvWaitingText.text = when (state) {
                     UiState.Pairing.SaveFailed -> views.string(R.string.pairing_couldn_t_be_saved)
                     UiState.Pairing.DamagedRecord -> views.string(R.string.pairing_data_is_damaged)
-                    UiState.Pairing.ServerRejected -> views.string(R.string.server_no_longer_recognises_this_device)
+                    is UiState.Pairing.ServerRejected -> views.string(R.string.server_no_longer_recognises_this_device)
                     UiState.Pairing.InternalError -> views.string(R.string.pairing_couldn_t_continue)
                     else -> views.string(R.string.pairing_failed)
                 }
@@ -181,7 +183,7 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
                 views.btnStateAction.text = when (state) {
                     UiState.Pairing.SaveFailed -> views.string(R.string.retry_saving)
                     UiState.Pairing.DamagedRecord -> views.string(R.string.reset_and_pair_again)
-                    UiState.Pairing.ServerRejected -> views.string(R.string.check_again)
+                    is UiState.Pairing.ServerRejected -> views.string(R.string.check_again)
                     UiState.Pairing.InternalError -> views.string(R.string.back_to_setup)
                     else -> views.string(R.string.try_pairing_again)
                 }
@@ -189,12 +191,12 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
                     when (state) {
                         UiState.Pairing.SaveFailed -> dispatch(UiAction.RetryPairingSave)
                         UiState.Pairing.DamagedRecord -> dispatch(UiAction.ResetPairing)
-                        UiState.Pairing.ServerRejected -> dispatch(UiAction.Reconnect)
+                        is UiState.Pairing.ServerRejected -> dispatch(UiAction.Reconnect)
                         UiState.Pairing.InternalError -> dispatch(UiAction.LeavePairing)
                         else -> dispatch(UiAction.StartPairing)
                     }
                 }
-                views.btnResetPairing.visibility = if (state == UiState.Pairing.ServerRejected) View.VISIBLE else View.GONE
+                views.btnResetPairing.visibility = if (state is UiState.Pairing.ServerRejected) View.VISIBLE else View.GONE
             }
 
         }

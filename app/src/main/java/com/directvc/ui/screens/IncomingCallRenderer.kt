@@ -18,7 +18,7 @@ internal class IncomingCallRenderer(private val views: ScreenViews, private val 
         views.peerAvatarContainer.visibility = View.VISIBLE
         views.peerPresenceRing.setBackgroundResource(R.drawable.bg_presence_badge_green)
 
-        views.tvWaitingText.text = views.string(R.string.label_1_s_is_calling, state.peerName)
+        views.tvWaitingText.text = views.string(R.string.label_1_s_is_calling)
         views.tvWaitingSubtext.text = views.string(R.string.incoming_encrypted_1080p_video_call)
 
         views.btnStartCall.visibility = View.GONE

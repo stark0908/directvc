@@ -18,7 +18,9 @@ class PairingConnectionController(
     }
 
     fun requiresScreenLockForPairAgain(): Boolean =
-        pairingManager.recordStatus() == PairingRecordStatus.DAMAGED || pairingManager.book()?.peers.orEmpty().any { it.approved }
+        pairingManager.recordStatus() == PairingRecordStatus.DAMAGED || hasApprovedPhone()
+
+    fun hasApprovedPhone(): Boolean = pairingManager.book()?.peers.orEmpty().any { it.approved }
 
     fun beginReset(): Boolean {
         if (pairingManager.hasSaveFailure() || resetRequest != null || removeRequest != null) return false
@@ -56,12 +58,19 @@ class PairingConnectionController(
         return if (pairingManager.saveServerApproval(listed)) null else UiState.Pairing.SaveFailed
     }
 
+    /** Removed since the server's last list. A waiting phone is never listed, so it must be remembered here. */
+    private val justRemoved = mutableSetOf<PeerKey>()
+
+    fun removePhone(key: PeerKey): Boolean = pairingManager.removePhone(key).also { if (it) justRemoved += key }
+
     /**
-     * Listed phones that are not saved here: removed while offline, or approved after their
-     * removal. The saved list is the truth, so the server is told to drop them.
+     * Phones the server must drop: just removed, or listed although not saved here, because
+     * they were removed while offline or approved after their removal. The saved list is the truth.
      */
-    fun removedPhones(listed: Set<PeerKey>): Set<PeerKey> =
-        pairingManager.book()?.let { book -> listed.filter { book.find(it) == null }.toSet() }.orEmpty()
+    fun takeRemovedPhones(listed: Set<PeerKey>): Set<PeerKey> {
+        val book = pairingManager.book() ?: return emptySet()
+        return (listed + justRemoved).filter { book.find(it) == null }.toSet().also { justRemoved.clear() }
+    }
 
     fun hasWaitingPhone(): Boolean = pairingManager.book()?.peers.orEmpty().any { !it.approved }
 

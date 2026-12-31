@@ -67,6 +67,15 @@
                 app:tint="@color/text_primary"
                 android:visibility="gone" />
             <TextView
+                android:id="@+id/tv_phone_name"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/space_8"
+                android:gravity="center"
+                android:textColor="@color/text_secondary"
+                android:visibility="gone"
+                android:textAppearance="@style/TextAppearance.DirectVC.Title" />
+            <TextView
                 android:id="@+id/tv_waiting_text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -98,6 +107,13 @@
                 android:textColor="@color/text_primary"
                 android:visibility="gone"
                 android:textAppearance="@style/TextAppearance.DirectVC.Caption" />
+            <LinearLayout
+                android:id="@+id/phone_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_24"
+                android:orientation="vertical"
+                android:visibility="gone" />
             <include
                 layout="@layout/environment_setup" />
             <Button
