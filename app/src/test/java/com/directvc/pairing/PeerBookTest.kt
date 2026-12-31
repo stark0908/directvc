@@ -147,7 +147,7 @@ class PeerBookTest {
             assertTrue(storage(preferences).clearPairingRecord())
             val restarted = storage(Preferences(preferences.disk))
             assertEquals(PeerBook(), book(restarted))
-            assertNull(restarted.getCallAttemptId())
+            assertNull(restarted.getCallAttempt())
         }
     }
 }

@@ -125,7 +125,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     @Volatile private var engineCallbackToken: CallCallbackScope.Engine? = null
     private var resourceAttemptId: String? = null
     private var pendingCallCleanup: CallCleanup? = null
-    private val invitationProtocol = InvitationProtocol(storage::getPinnedPeerKey, storage::getCallAttemptId)
+    private val invitationProtocol = InvitationProtocol({ identitySigner.publicKeyDer }, storage::getCallAttempt)
     private val iceCandidateCounts = mutableMapOf<Pair<Int, String>, Int>()
     private var callVideoQuality: CallVideoQuality? = null
     @Volatile private var cameraStatsGeneration = 0L
@@ -136,8 +136,11 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     @Volatile private var statsGeneration = 0
     private var approvalCheckRunnable: Runnable? = null
     private var callTimerRunnable: Runnable? = null
-    /** The phone whose idle screen is shown. Never used to decide where a call goes. */
-    private val viewedPeer: PeerRecord? get() = pairingManager.book()?.peers?.firstOrNull()
+    /** The phone whose idle screen is shown. Never used to route a running call. */
+    private val viewedPeer: PeerRecord? get() = navigation.viewed ?: pairingManager.book()?.peers?.firstOrNull()
+    val navigation = PhoneNavigation { pairingManager.book() }
+    /** The phone of the running call, or null. */
+    private val callPeer: PeerKey? get() = callController.state.takeIf { it.isLive }?.peer
     /** The other side of the last call, until the server shows it free: it may not know yet that the call ended. */
     private var lastCallPeer: PeerKey? = null
     private val connection: ConnectionModel get() = signalingClient?.state ?: ConnectionModel()
@@ -185,7 +188,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         screen.set(if (state is UiState.InCall) mediaController.state.applyTo(state) else state)
     }
     private fun updatePresenceDots(serverConnected: Boolean) {
-        presence.set(serverConnected to connection.presence(viewedPeer?.key))
+        presence.set(serverConnected to connection.presence(callPeer ?: viewedPeer?.key))
     }
     fun onCallServiceStopped(expectedId: String?) {
         if (expectedId != null && activeCallAttemptId == expectedId && callController.state.phase in
@@ -245,15 +248,14 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     /** The viewed phone's screen while no call is running, worked out from current facts each time. */
     fun idleState(title: String = "User is Online", message: String = "Ready for a new direct call."): UiState {
-        appPresenter.recordOutcome(title, message)
         val peer = viewedPeer ?: return pairingConnectionController.blockingState() ?: UiState.Pairing.EnterAddress
         if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "")
         if (connection.rejects(peer.key)) return UiState.Pairing.ServerRejected
         val interrupted = isInterrupted(peer.key)
-        val presentation = appPresenter.standby(connection.presence(peer.key), title, message)
+        val presentation = appPresenter.standby(peer.key, connection.presence(peer.key), title, message)
         return UiState.Standby(
             peerLabel = presentation.title,
-            substatus = if (canCall(peer.key) && interrupted && !appPresenter.hasOutcome) {
+            substatus = if (canCall(peer.key) && interrupted && !appPresenter.hasOutcome(peer.key)) {
                 "Previous call was interrupted. Rejoin to start a fresh secure session."
             } else presentation.message,
             presence = presentation.presence,
@@ -263,8 +265,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     /** This app died during a call with that phone. */
-    private fun isInterrupted(peer: PeerKey): Boolean = storage.getCallAttemptId() != null &&
-        callController.state.outcome == null && callController.state.phase == CallPhase.IDLE
+    private fun isInterrupted(peer: PeerKey): Boolean = storage.getCallAttempt()?.peer == peer &&
+        callController.state.let { it.phase == CallPhase.IDLE && (it.outcome == null || it.peer != peer) }
 
     /** After a broken call the other phone may still be in it, so it can be called while busy. */
     private fun canCall(peer: PeerKey): Boolean = when (connection.presence(peer)) {
@@ -468,8 +470,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             )
             return
         }
-        val pinnedKey = storage.getPinnedPeerKey()
-        if (pinnedKey == null) {
+        if (viewedPeer == null) {
             showPairingUi()
             return
         }
@@ -486,7 +487,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         signalingClient?.connect()
     }
 
-    fun setupSessionRouter(pinnedKey: ByteArray) {
+    fun setupSessionRouter(peer: PeerKey) {
         sessionRouter?.reset()
         resetIceCandidateCounts()
         val attempt = callCallbacks.begin(requireNotNull(activeCallAttemptId))
@@ -513,7 +514,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
         val router = SessionRouter(
             localSigner = identitySigner,
-            pinnedPeerPublicKey = pinnedKey,
+            pinnedPeerPublicKey = peer.bytes(),
             listener = object : SessionRouterListener {
                 override fun sendRelayMessage(json: JSONObject) = callCallbacks.post(attempt) {
                     coordinator.sendRelayOrRecoveryPayload(json)
@@ -596,7 +597,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             dataChannelController = dataChannelController,
             sendDaemonRelay = { json ->
                 val correlated = CallAttemptCorrelation.tag(json, attempt.id)
-                relayTo(viewedPeer?.key, correlated)
+                relayTo(peer, correlated) // captured: messages never follow the viewed phone
             },
             isDaemonAuthenticated = { signalingClient?.isAuthenticated == true },
             connectDaemon = { signalingClient?.connect() },
@@ -713,7 +714,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             scheduleApprovalCheck()
             return
         }
-        if (callController.state.phase in setOf(CallPhase.ENDED, CallPhase.TERMINATING)) return
+        // A ringing call keeps its buttons: the connection may be back in a moment.
+        if (callController.state.phase in setOf(CallPhase.OUTGOING, CallPhase.INCOMING, CallPhase.ENDED, CallPhase.TERMINATING)) return
         if (recoveryCoordinator?.onServerUnreachable(error) != false) {
             setUiState(UiState.ConnectingToServer(retryCount = 10, serverUrl = storage.getServerUrl()))
         }
@@ -758,7 +760,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             if (wasWaiting && viewedPeer?.approved == true) {
                 Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
             }
-            if (viewedPeer?.key in connection.peers?.left.orEmpty()) onCallPeerLeft()
+            if (callPeer?.let { it in connection.peers?.left.orEmpty() } == true) onCallPeerLeft()
             refreshIdleScreen()
         }
     }
@@ -842,40 +844,30 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             val rawBytes = CryptoUtils.fromBase64Url(dataBase64)
             val json = JSONObject(String(rawBytes, Charsets.UTF_8))
 
-            // In-app call invitations
-            when (json.optString("t")) {
-                "call_request" -> handleIncomingCallRequest(json)
-                "call_accepted" -> handleCallAccepted(json)
-                "call_declined" -> handleCallDeclined(json)
-                "call_cancelled" -> handleCallCancelled(json)
-                else -> {
-                    // Tier 2: Consent gating - drop unsolicited handshake/media packets in Standby
-                    if (callController.state.phase in setOf(CallPhase.SETUP, CallPhase.ACTIVE, CallPhase.RECOVERING)) {
-                        if (!CallAttemptCorrelation.matches(json, activeCallAttemptId)) {
-                            com.directvc.log.DeviceLog.logError("CallAttempt", "StaleOrUncorrelatedRelayDropped")
-                            return
-                        }
-                        json.remove(CallAttemptCorrelation.FIELD)
-                        sessionRouter?.onRelayMessageReceived(json)
-                    }
+            if (from == null) return
+            if (InvitationKind.of(json) != null) {
+                handleInvitation(json, from)
+                return
+            }
+            // Tier 2: Consent gating - drop unsolicited handshake/media packets in Standby
+            if (callController.state.phase in setOf(CallPhase.SETUP, CallPhase.ACTIVE, CallPhase.RECOVERING)) {
+                if (from != callPeer || !CallAttemptCorrelation.matches(json, activeCallAttemptId)) {
+                    com.directvc.log.DeviceLog.logError("CallAttempt", "StaleOrUncorrelatedRelayDropped")
+                    return
                 }
+                json.remove(CallAttemptCorrelation.FIELD)
+                sessionRouter?.onRelayMessageReceived(json)
             }
         } catch (_: Exception) {}
-    }
-
-    fun setCallAttemptId(callId: String) { storage.setCallAttemptId(callId) }
-
-    fun clearCallAttemptId(expectedCallId: String? = null) {
-        if (expectedCallId != null && storage.getCallAttemptId() != expectedCallId) return
-        storage.setCallAttemptId(null)
     }
 
     fun sendCallRequest() {
         if (!requireCallPermissions()) return
         if (showPairingProblem()) return
-        val allowed = viewedPeer?.let { canCall(it.key) } == true
+        val peer = viewedPeer ?: return
+        val allowed = canCall(peer.key)
         if (allowed && callController.state.phase in setOf(CallPhase.IDLE, CallPhase.ENDED)) beginCallOwners()
-        callController.dispatch(CallEvent.Start(CryptoUtils.toBase64Url(CryptoUtils.generateRandomNonce(16)), allowed))
+        callController.dispatch(CallEvent.Start(CryptoUtils.toBase64Url(CryptoUtils.generateRandomNonce(16)), peer.key, allowed))
     }
 
     fun dispatchUiAction(action: UiAction) {
@@ -899,7 +891,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             UiAction.RetryConnection -> if (pairingManager.isPairedAndLocked()) startCallFlow() else startPairingFlow()
             UiAction.PairAgain -> pairAgainAfterAuthFailure()
             UiAction.DismissOutcome -> if (screen.value is UiState.Standby) {
-                appPresenter.dismissOutcome()
+                viewedPeer?.let { appPresenter.dismissOutcome(it.key) }
                 setUiState(idleState())
             }
             is UiAction.RetryCleanup -> action.attemptId?.let { callController.dispatch(CallEvent.RetryCleanup(it)) }
@@ -935,21 +927,22 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     fun executeCallEffect(effect: CallEffect) {
         when (effect.kind) {
-            CallEffectKind.PERSIST_ID -> setCallAttemptId(effect.id)
+            CallEffectKind.PERSIST_ID -> storage.setCallAttempt(CallAttempt(requireNotNull(effect.peer), effect.id))
             CallEffectKind.CLEAR_ID -> {
-                clearCallAttemptId(effect.id)
+                if (storage.getCallAttempt()?.callId == effect.id) storage.setCallAttempt(null)
                 if (callController.state.phase == CallPhase.IDLE) mediaController.end(effect.id)
             }
             CallEffectKind.NEW_CALL -> {
-                appPresenter.dismissOutcome()
+                effect.peer?.let(appPresenter::dismissOutcome)
                 mediaController.begin(effect.id, newCall = true)
             }
             CallEffectKind.RING -> audioRouter.playConnectChime()
-            CallEffectKind.SEND_REQUEST -> sendSignedInvitation("call_request", "DirectVC-invite-v1", effect.id)
-            CallEffectKind.SEND_ACCEPT -> sendSignedInvitation("call_accepted", "DirectVC-invite-accept-v1", effect.id)
-            CallEffectKind.SEND_DECLINE -> sendSignedInvitation("call_declined", "DirectVC-invite-decline-v1", effect.id)
+            CallEffectKind.SEND_REQUEST -> sendInvitation(InvitationKind.REQUEST, effect)
+            CallEffectKind.SEND_ACCEPT -> sendInvitation(InvitationKind.ACCEPT, effect)
+            CallEffectKind.SEND_DECLINE -> sendInvitation(InvitationKind.DECLINE, effect)
+            CallEffectKind.SEND_BUSY -> sendInvitation(InvitationKind.BUSY, effect)
             CallEffectKind.SEND_CANCEL -> {
-                sendSignedCallCancellation(effect.id)
+                sendInvitation(InvitationKind.CANCEL, effect)
                 if (callController.state.phase == CallPhase.TERMINATING && callController.state.attemptId == effect.id) {
                     sessionRouter?.sendEndCall()
                     dataChannelController.sendEndCall()
@@ -974,8 +967,13 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     fun renderCallModel(model: CallModel) {
-        if (model.phase == CallPhase.ENDED) lastCallPeer = viewedPeer?.key
-        signalingClient?.busy = model.phase !in setOf(CallPhase.IDLE, CallPhase.ENDED)
+        if (model.phase == CallPhase.ENDED) lastCallPeer = model.peer
+        signalingClient?.busy = model.isLive
+        if (!model.isLive && model.outcome != null) model.peer?.let { peer ->
+            navigation.open(peer) // after a call, its phone's screen
+            if (model.phase == CallPhase.IDLE) appPresenter.recordOutcome(peer, model.outcome.title, model.outcome.message)
+        }
+        updatePresenceDots(serverConnected = presence.value.first) // the call phone may have changed
         if (model.phase in setOf(CallPhase.INCOMING, CallPhase.OUTGOING)) {
             model.attemptId?.let { mediaController.begin(it, newCall = true) }
         }
@@ -994,48 +992,40 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         }
     }
 
-    fun sendSignedInvitation(type: String, label: String, callId: String) {
-        val kind = InvitationKind.entries.single { it.wireName == type && it.signatureLabel == label }
-        val json = InvitationProtocol.message(kind, callId, System.currentTimeMillis(), identitySigner)
-        relayTo(viewedPeer?.key, json)
+    private fun sendInvitation(kind: InvitationKind, effect: CallEffect) {
+        val peer = requireNotNull(effect.peer)
+        relayTo(peer, InvitationProtocol.message(kind, peer, effect.id, System.currentTimeMillis(), identitySigner))
     }
 
-    private fun relayTo(peer: PeerKey?, json: JSONObject) {
-        if (peer != null) signalingClient?.sendRelay(peer, CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8)))
+    private fun relayTo(peer: PeerKey, json: JSONObject) {
+        signalingClient?.sendRelay(peer, CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8)))
     }
 
     fun beginAcceptedCallHandshake() {
         if (!requireCallPermissions()) return
         check(!showPairingProblem()) { "C_PAIRING" }
         callStateMachine.transitionTo(CallState.HANDSHAKE)
-        val pinnedKey = requireNotNull(storage.getPinnedPeerKey())
-        setupSessionRouter(pinnedKey)
+        val peer = requireNotNull(callPeer)
+        checkNotNull(pairingManager.book()?.find(peer)) { "C_PAIRING" }
+        setupSessionRouter(peer)
         recoveryCoordinator?.onPeerPresent()
     }
 
-    fun handleIncomingCallRequest(json: JSONObject) = handleInvitation(json, InvitationKind.REQUEST)
-
-    fun handleCallAccepted(json: JSONObject) = handleInvitation(json, InvitationKind.ACCEPT)
-
-    fun handleCallDeclined(json: JSONObject) = handleInvitation(json, InvitationKind.DECLINE)
-
-    fun handleCallCancelled(json: JSONObject) = handleInvitation(json, InvitationKind.CANCEL)
-
-    fun handleInvitation(json: JSONObject, expected: InvitationKind) {
-        val invitation = invitationProtocol.verify(json, System.currentTimeMillis()) ?: return
-        if (invitation.kind != expected) return
+    fun handleInvitation(json: JSONObject, from: PeerKey) {
+        if (pairingManager.book()?.find(from)?.approved != true) return
+        val invitation = invitationProtocol.verify(json, from, System.currentTimeMillis()) ?: return
         runOnUiThread {
             if (showPairingProblem()) return@runOnUiThread
             val event = when (invitation.kind) {
                 InvitationKind.REQUEST -> {
-                    if (!pairingManager.isPairedAndLocked() || signalingClient?.isAuthenticated != true ||
-                        !requireCallPermissions()) return@runOnUiThread
-                    if (callController.state.phase in setOf(CallPhase.IDLE, CallPhase.ENDED)) beginCallOwners()
-                    CallEvent.Incoming(invitation.callId, invitation.timestampMs)
+                    if (signalingClient?.isAuthenticated != true || !requireCallPermissions()) return@runOnUiThread
+                    if (!callController.state.isLive) beginCallOwners()
+                    CallEvent.Incoming(invitation.callId, invitation.peer, invitation.timestampMs)
                 }
-                InvitationKind.ACCEPT -> CallEvent.Accepted(invitation.callId)
-                InvitationKind.DECLINE -> CallEvent.Declined(invitation.callId)
-                InvitationKind.CANCEL -> CallEvent.Cancelled(invitation.callId)
+                InvitationKind.ACCEPT -> CallEvent.Accepted(invitation.callId, invitation.peer)
+                InvitationKind.DECLINE -> CallEvent.Declined(invitation.callId, invitation.peer)
+                InvitationKind.CANCEL -> CallEvent.Cancelled(invitation.callId, invitation.peer)
+                InvitationKind.BUSY -> CallEvent.Busy(invitation.callId, invitation.peer)
             }
             callController.dispatch(event)
         }
@@ -1336,10 +1326,6 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun stopScreenSharing() {
         mediaAction { activeCallAttemptId?.let { mediaController.stopShare(it) } }
         sendEffectiveVideoState()
-    }
-
-    fun sendSignedCallCancellation(callId: String) {
-        sendSignedInvitation("call_cancelled", "DirectVC-invite-cancel-v1", callId)
     }
 
     fun terminateCallLocally(expectedId: String? = callController.state.attemptId, rejoining: Boolean = false) {

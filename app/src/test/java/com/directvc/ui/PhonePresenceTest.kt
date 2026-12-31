@@ -79,7 +79,7 @@ class PhonePresenceTest {
 
     @Test fun anInterruptedCallCanBeRejoinedWhileTheOtherPhoneIsStillInIt() {
         val rig = PhoneRig(mum)
-        rig.graph.storage.setCallAttemptId("interrupted")
+        rig.graph.storage.setCallAttempt(com.directvc.call.CallAttempt(mum.key, "interrupted"))
         rig.login()
         rig.list(mum to PeerPresence.BUSY)
         val screen = rig.screen as UiState.Standby
@@ -94,7 +94,7 @@ class PhonePresenceTest {
         rig.list(mum to PeerPresence.READY)
         rig.graph.sendCallRequest()
         val id = rig.graph.callController.state.attemptId!!
-        rig.graph.callController.dispatch(com.directvc.call.CallEvent.Accepted(id))
+        rig.graph.callController.dispatch(com.directvc.call.CallEvent.Accepted(id, mum.key))
         rig.graph.dispatchUiAction(UiAction.CancelCall(id))
         assertEquals(CallPhase.ENDED, rig.graph.callController.state.phase)
         rig.list(mum to PeerPresence.BUSY)

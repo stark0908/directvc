@@ -9,6 +9,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.webrtc.VideoSink
 
+private val PEER = com.directvc.pairing.PeerKey.of(byteArrayOf(1))
+
 class WorkflowLifetimeTest {
     private class Scheduler : SessionScheduler {
         val tasks = mutableMapOf<Any, () -> Unit>()
@@ -39,8 +41,8 @@ class WorkflowLifetimeTest {
         var engines = 0
         fun active(): CallOwners {
             val owner = store.begin()
-            owner.call.dispatch(CallEvent.Start("a", true))
-            owner.call.dispatch(CallEvent.Accepted("a"))
+            owner.call.dispatch(CallEvent.Start("a", PEER, true))
+            owner.call.dispatch(CallEvent.Accepted("a", PEER))
             owner.call.dispatch(CallEvent.Connecting("a"))
             owner.call.dispatch(CallEvent.PhaseChanged("a", CallPhase.ACTIVE, 1000))
             owner.media.begin("a", true)
@@ -202,7 +204,7 @@ class WorkflowLifetimeTest {
         owner.media.mute("a", true)
         owner.media.peer("a", PeerMediaFacts(micMuted = true))
         owner.call.dispatch(CallEvent.PhaseChanged("a", CallPhase.RECOVERING, 1500))
-        owner.call.dispatch(CallEvent.Incoming("b", 2000))
+        owner.call.dispatch(CallEvent.Incoming("b", PEER, 2000))
         owner.media.begin("b", false)
         assertSame(owner, rig.store.current)
         assertEquals(1000L, owner.call.state.startedAtMs)

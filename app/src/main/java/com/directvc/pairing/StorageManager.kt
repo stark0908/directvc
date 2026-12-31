@@ -2,6 +2,7 @@ package com.directvc.pairing
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.directvc.call.CallAttempt
 import com.directvc.crypto.CryptoUtils
 import com.directvc.media.VideoQualityMode
 
@@ -22,8 +23,8 @@ interface AppStorage {
     fun setServerUrl(url: String)
     fun getVideoQualityMode(): VideoQualityMode
     fun setVideoQualityMode(mode: VideoQualityMode)
-    fun getCallAttemptId(): String?
-    fun setCallAttemptId(callId: String?)
+    fun getCallAttempt(): CallAttempt?
+    fun setCallAttempt(attempt: CallAttempt?)
     fun clearPinnedPeer()
     fun clearAll(): Boolean
 }
@@ -49,6 +50,7 @@ class SharedPreferencesAppStorage internal constructor(
         private const val KEY_HD_VIDEO_ENABLED = "hd_video_enabled"
         private const val KEY_VIDEO_QUALITY_MODE = "video_quality_mode"
         private const val KEY_CALL_ATTEMPT_ID = "call_attempt_id"
+        private const val KEY_CALL_ATTEMPT_PEER = "call_attempt_peer"
         private const val DEFAULT_SERVER_URL = ""
     }
 
@@ -78,6 +80,10 @@ class SharedPreferencesAppStorage internal constructor(
         .remove(KEY_PAIRING_LOCKED)
         .remove(KEY_SERVER_APPROVED)
         .remove(KEY_PENDING_APPROVAL_CODE)
+        .apply { if (getCallAttempt()?.let { book.find(it.peer) } == null) clearCallAttempt() }
+
+    private fun SharedPreferences.Editor.clearCallAttempt(): SharedPreferences.Editor =
+        remove(KEY_CALL_ATTEMPT_ID).remove(KEY_CALL_ATTEMPT_PEER)
 
     override fun writePairingRecord(record: PairingRecord): Boolean {
         val current = getPeerBook() as? PeerBookRead.Ok ?: return false
@@ -85,7 +91,7 @@ class SharedPreferencesAppStorage internal constructor(
     }
 
     override fun clearPairingRecord(): Boolean =
-        prefs.edit().putBook(PeerBook()).remove(KEY_CALL_ATTEMPT_ID).commit()
+        prefs.edit().putBook(PeerBook()).commit()
 
     override fun getPinnedPeerKey(): ByteArray? = getPairingRecord().pinnedPeerKey
 
@@ -113,16 +119,25 @@ class SharedPreferencesAppStorage internal constructor(
         prefs.edit().putString(KEY_VIDEO_QUALITY_MODE, mode.name).remove(KEY_HD_VIDEO_ENABLED).apply()
     }
 
-    override fun getCallAttemptId(): String? = prefs.getString(KEY_CALL_ATTEMPT_ID, null)
+    /** An ID saved before 2.2 names no phone, so it is ignored. */
+    override fun getCallAttempt(): CallAttempt? = try {
+        val id = prefs.getString(KEY_CALL_ATTEMPT_ID, null)
+        val peer = prefs.getString(KEY_CALL_ATTEMPT_PEER, null)
+        if (id == null || peer == null) null else CallAttempt(PeerKey.of(CryptoUtils.fromBase64Url(peer)), id)
+    } catch (e: Exception) {
+        com.directvc.log.DeviceLog.logError("CallAttemptStorage", e.javaClass.simpleName)
+        null
+    }
 
-    override fun setCallAttemptId(callId: String?) {
+    override fun setCallAttempt(attempt: CallAttempt?) {
         prefs.edit().apply {
-            if (callId == null) remove(KEY_CALL_ATTEMPT_ID) else putString(KEY_CALL_ATTEMPT_ID, callId)
+            if (attempt == null) clearCallAttempt()
+            else putString(KEY_CALL_ATTEMPT_ID, attempt.callId).putString(KEY_CALL_ATTEMPT_PEER, attempt.peer.encoded)
         }.apply()
     }
 
     override fun clearPinnedPeer() {
-        prefs.edit().putBook(PeerBook()).remove(KEY_CALL_ATTEMPT_ID).apply()
+        prefs.edit().putBook(PeerBook()).apply()
     }
 
     override fun clearAll(): Boolean = prefs.edit().clear().commit()
@@ -141,7 +156,7 @@ class InMemoryAppStorage(
     private var pendingCode: String? = null
     private var book: PeerBook? = null
     private var videoQualityMode = VideoQualityMode.SD
-    private var callAttemptId: String? = null
+    private var callAttempt: CallAttempt? = null
 
     override fun getPeerBook(): PeerBookRead = book?.let { PeerBookRead.Ok(it) }
         ?: PeerBookCodec.fromSingleRecord(getPairingRecord())
@@ -149,6 +164,7 @@ class InMemoryAppStorage(
     override fun writePeerBook(book: PeerBook): Boolean {
         require(book.isValid()) { "Invalid phone list" }
         this.book = book
+        if (callAttempt?.let { book.find(it.peer) } == null) callAttempt = null
         val first = PeerBookRead.Ok(book).firstRecord()
         pinnedKey = first.pinnedPeerKey
         locked = first.locked
@@ -186,15 +202,15 @@ class InMemoryAppStorage(
     override fun setServerUrl(url: String) { serverUrl = url }
     override fun getVideoQualityMode(): VideoQualityMode = videoQualityMode
     override fun setVideoQualityMode(mode: VideoQualityMode) { videoQualityMode = mode }
-    override fun getCallAttemptId(): String? = callAttemptId
-    override fun setCallAttemptId(callId: String?) { callAttemptId = callId }
+    override fun getCallAttempt(): CallAttempt? = callAttempt
+    override fun setCallAttempt(attempt: CallAttempt?) { callAttempt = attempt }
     override fun clearPinnedPeer() {
         book = null
         pinnedKey = null
         locked = false
         approved = false
         pendingCode = null
-        callAttemptId = null
+        callAttempt = null
     }
     override fun clearAll(): Boolean {
         book = null
@@ -204,7 +220,7 @@ class InMemoryAppStorage(
         pendingCode = null
         serverUrl = ""
         videoQualityMode = VideoQualityMode.SD
-        callAttemptId = null
+        callAttempt = null
         return true
     }
 }

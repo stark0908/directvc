@@ -12,6 +12,7 @@ import com.directvc.net.ConnectionController
 import com.directvc.net.MockWebSocket
 import com.directvc.net.SignalingClient
 import com.directvc.pairing.PairingRecord
+import com.directvc.pairing.PeerKey
 import com.directvc.session.TestWebRtcEngine
 import okhttp3.Protocol
 import okhttp3.Response
@@ -33,6 +34,7 @@ class CallRejoinLifetimeTest {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
         val peer = SoftwareIdentitySigner()
+        val peerKey = PeerKey.of(peer.publicKeyDer)
         init {
             shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.POST_NOTIFICATIONS)
@@ -40,9 +42,9 @@ class CallRejoinLifetimeTest {
             // Substitute only native media boundaries. Controllers, cleanup, handshake and services are real.
             graph.webRtcEngineFactory = { _, _, _, _ -> TestWebRtcEngine() }
             graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
-            graph.callController.dispatch(CallEvent.AttachLive("old", 1))
+            graph.callController.dispatch(CallEvent.AttachLive("old", peerKey, 1))
             graph.mediaController.begin("old", true)
-            graph.setupSessionRouter(peer.publicKeyDer)
+            graph.setupSessionRouter(peerKey)
             graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
                 override val isCipherVerified = true
             }
@@ -88,8 +90,8 @@ class CallRejoinLifetimeTest {
         assertFalse(rig.graph.foreground)
         assertFalse(socket.isClosed)
         socket.sentMessages.clear()
-        rig.graph.handleIncomingCallRequest(InvitationProtocol.message(InvitationKind.REQUEST,
-            "new", System.currentTimeMillis(), rig.peer))
+        rig.graph.handleInvitation(InvitationProtocol.message(InvitationKind.REQUEST, PeerKey.of(rig.graph.identitySigner.publicKeyDer),
+            "new", System.currentTimeMillis(), rig.peer), rig.peerKey)
         assertEquals(CallPhase.SETUP, rig.graph.callController.state.phase)
         val sentTypes = socket.sentMessages.map { JSONObject(it) }.filter { it.optString("t") == "relay" }
             .map { JSONObject(String(CryptoUtils.fromBase64Url(it.getString("data")), Charsets.UTF_8)) }
@@ -107,10 +109,10 @@ class CallRejoinLifetimeTest {
         val lock = CallService::class.java.getDeclaredField("wakeLock").apply { isAccessible = true }
             .get(service) as PowerManager.WakeLock
         assertTrue(lock.isHeld)
-        rig.graph.callController.dispatch(CallEvent.Incoming("new", 2))
+        rig.graph.callController.dispatch(CallEvent.Incoming("new", rig.peerKey, 2))
         assertEquals(rig.graph.debugStatus.value, CallPhase.SETUP, rig.graph.callController.state.phase)
         rig.deliverCommands(service)
-        rig.graph.callController.dispatch(CallEvent.Cancelled("new"))
+        rig.graph.callController.dispatch(CallEvent.Cancelled("new", rig.peerKey))
         assertEquals(CallPhase.ENDED, rig.graph.callController.state.phase)
         rig.deliverCommands(service)
         assertTrue("Failed rejoin must release the retained service", shadowOf(service).isStoppedBySelf)
@@ -122,7 +124,7 @@ class CallRejoinLifetimeTest {
         val rig = Rig()
         val service = Robolectric.buildService(CallService::class.java).create().get()
         service.onStartCommand(rig.command(CallService.ACTION_START_CALL, "old"), 0, 1)
-        rig.graph.callController.dispatch(CallEvent.Incoming("new", 2))
+        rig.graph.callController.dispatch(CallEvent.Incoming("new", rig.peerKey, 2))
         rig.deliverCommands(service)
         val scope = CallService::class.java.getDeclaredField("callScope").apply { isAccessible = true }
             .get(service) as ForegroundCallScope
@@ -152,7 +154,7 @@ class CallRejoinLifetimeTest {
         val service = Robolectric.buildService(CallService::class.java).create().get()
         service.onStartCommand(rig.command(CallService.ACTION_START_CALL, "old"), 0, 1)
         val shown = shadowOf(service).lastForegroundNotification.`when`
-        rig.graph.callController.dispatch(CallEvent.Incoming("new", 2))
+        rig.graph.callController.dispatch(CallEvent.Incoming("new", rig.peerKey, 2))
         rig.deliverCommands(service)
         // A rejoin keeps the original start (CallController), so the in-app timer keeps counting.
         assertEquals(1L, rig.graph.callController.state.startedAtMs)

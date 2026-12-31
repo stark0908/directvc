@@ -1,6 +1,10 @@
 package com.directvc.call
 
+import com.directvc.pairing.PeerKey
 import org.json.JSONObject
+
+/** One call with one phone. Stored while a call runs, so an interrupted one can be rejoined. */
+data class CallAttempt(val peer: PeerKey, val callId: String)
 
 /** Correlates relayed signaling with one authenticated call invitation. */
 object CallAttemptCorrelation {

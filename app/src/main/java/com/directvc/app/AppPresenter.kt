@@ -3,15 +3,16 @@ package com.directvc.app
 import com.directvc.net.PeerPresence
 import com.directvc.call.CallModel
 import com.directvc.call.CallPhase
+import com.directvc.pairing.PeerKey
 import com.directvc.ui.ScreenModel
 import com.directvc.ui.UiState
 
 data class StandbyPresentation(val title: String, val message: String, val presence: PeerPresence)
 
-/** Outcome is presentation memory, independent of connection and peer observations. */
+/** Outcomes are presentation memory for each phone, independent of connection and peer observations. */
 class AppPresenter {
-    private var outcome: Pair<String, String>? = null
-    val hasOutcome: Boolean get() = outcome != null
+    private val outcomes = mutableMapOf<PeerKey, Pair<String, String>>()
+    fun hasOutcome(peer: PeerKey): Boolean = peer in outcomes
 
     fun screen(state: UiState, call: CallModel): ScreenModel = ScreenModel(
         state = state,
@@ -20,14 +21,14 @@ class AppPresenter {
             (state is UiState.Connecting && call.phase == CallPhase.SETUP)
     )
 
-    fun recordOutcome(title: String, message: String) {
-        if (title in setOf("No Answer", "Missed Call", "Call Declined", "Call Cancelled")) outcome = title to message
+    fun recordOutcome(peer: PeerKey, title: String, message: String) {
+        if (title in setOf("No Answer", "Missed Call", "Call Declined", "Call Cancelled")) outcomes[peer] = title to message
     }
 
-    fun dismissOutcome() { outcome = null }
+    fun dismissOutcome(peer: PeerKey) { outcomes.remove(peer) }
 
-    fun standby(presence: PeerPresence, defaultTitle: String, defaultMessage: String): StandbyPresentation {
-        val pending = outcome
+    fun standby(peer: PeerKey, presence: PeerPresence, defaultTitle: String, defaultMessage: String): StandbyPresentation {
+        val pending = outcomes[peer]
         val title = if (defaultTitle in setOf("User is Online", "Waiting for User…")) {
             when (presence) {
                 PeerPresence.READY -> "User is Online"

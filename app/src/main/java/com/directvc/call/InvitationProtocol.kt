@@ -3,25 +3,33 @@ package com.directvc.call
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.IdentitySigner
 import com.directvc.log.DeviceLog
+import com.directvc.pairing.PeerKey
 import org.json.JSONObject
+import java.nio.ByteBuffer
 
 enum class InvitationKind(val wireName: String, val signatureLabel: String, val requiresFreshness: Boolean) {
-    REQUEST("call_request", "DirectVC-invite-v1", true),
-    ACCEPT("call_accepted", "DirectVC-invite-accept-v1", true),
-    DECLINE("call_declined", "DirectVC-invite-decline-v1", false),
-    CANCEL("call_cancelled", "DirectVC-invite-cancel-v1", true)
+    REQUEST("call_request", "DirectVC-invite-v2", true),
+    ACCEPT("call_accepted", "DirectVC-invite-accept-v2", true),
+    DECLINE("call_declined", "DirectVC-invite-decline-v2", false),
+    CANCEL("call_cancelled", "DirectVC-invite-cancel-v2", true),
+    BUSY("call_busy", "DirectVC-invite-busy-v2", true);
+
+    companion object {
+        fun of(message: JSONObject): InvitationKind? = entries.firstOrNull { it.wireName == message.optString("t") }
+    }
 }
 
-data class VerifiedInvitation(val kind: InvitationKind, val callId: String, val timestampMs: Long)
+data class VerifiedInvitation(val kind: InvitationKind, val peer: PeerKey, val callId: String, val timestampMs: Long)
 
-/** Preserves existing wire labels, freshness rules and bounded request replay protection. */
-class InvitationProtocol(private val peerKey: () -> ByteArray?, private val previousAttempt: () -> String?) {
-    private val seen = LinkedHashSet<String>()
+/** Signatures name both phones, so a message made for one phone is worthless to any other. */
+class InvitationProtocol(private val localKey: () -> ByteArray, private val previousAttempt: () -> CallAttempt?) {
+    private val seen = mutableMapOf<PeerKey, LinkedHashSet<String>>()
 
+    /** [from] says whose pinned key to check with; only the signature proves who sent the message. */
     @Synchronized
-    fun verify(json: JSONObject, nowMs: Long): VerifiedInvitation? {
+    fun verify(json: JSONObject, from: PeerKey, nowMs: Long): VerifiedInvitation? {
         try {
-            val kind = InvitationKind.entries.firstOrNull { it.wireName == json.optString("t") } ?: return null
+            val kind = InvitationKind.of(json) ?: return null
             val id = json.optString("call_id", "")
             val timestamp = json.optLong("ts", 0L)
             val signature = json.optString("sig", "")
@@ -30,19 +38,20 @@ class InvitationProtocol(private val peerKey: () -> ByteArray?, private val prev
                 DeviceLog.logError("InvitationSecurity", "StaleInvitationDropped")
                 return null
             }
-            val key = peerKey() ?: return null
-            if (!CryptoUtils.verifyEcdsaSignature(key, bytes(kind, id, timestamp), CryptoUtils.fromBase64Url(signature))) {
+            if (!CryptoUtils.verifyEcdsaSignature(from.bytes(), bytes(kind, from.bytes(), localKey(), id, timestamp),
+                    CryptoUtils.fromBase64Url(signature))) {
                 DeviceLog.logError("InvitationSecurity", "SignatureVerificationFailed")
                 return null
             }
             if (kind == InvitationKind.REQUEST) {
-                if (id == previousAttempt() || !seen.add(id)) {
+                val known = seen.getOrPut(from) { LinkedHashSet() }
+                if (CallAttempt(from, id) == previousAttempt() || !known.add(id)) {
                     DeviceLog.logError("InvitationSecurity", "ReplayedInvitationDropped")
                     return null
                 }
-                if (seen.size > 50) seen.remove(seen.first())
+                if (known.size > 50) known.remove(known.first())
             }
-            return VerifiedInvitation(kind, id, timestamp)
+            return VerifiedInvitation(kind, from, id, timestamp)
         } catch (e: Exception) {
             DeviceLog.logError("InvitationSecurity", e.javaClass.simpleName)
             return null
@@ -50,11 +59,17 @@ class InvitationProtocol(private val peerKey: () -> ByteArray?, private val prev
     }
 
     companion object {
-        private fun bytes(kind: InvitationKind, id: String, timestamp: Long) =
-            kind.signatureLabel.toByteArray(Charsets.UTF_8) + id.toByteArray(Charsets.UTF_8) + timestamp.toString().toByteArray(Charsets.UTF_8)
+        /** Fixed-size parts and a length before the ID, so no two messages share the same bytes. */
+        internal fun bytes(kind: InvitationKind, sender: ByteArray, receiver: ByteArray, id: String, timestamp: Long): ByteArray {
+            val label = kind.signatureLabel.toByteArray(Charsets.UTF_8)
+            val callId = id.toByteArray(Charsets.UTF_8)
+            return ByteBuffer.allocate(label.size + 32 + 32 + Int.SIZE_BYTES + callId.size + Long.SIZE_BYTES)
+                .put(label).put(CryptoUtils.computeSha256(sender)).put(CryptoUtils.computeSha256(receiver))
+                .putInt(callId.size).put(callId).putLong(timestamp).array()
+        }
 
-        fun message(kind: InvitationKind, id: String, timestamp: Long, signer: IdentitySigner): JSONObject =
+        fun message(kind: InvitationKind, to: PeerKey, id: String, timestamp: Long, signer: IdentitySigner): JSONObject =
             JSONObject().put("t", kind.wireName).put("call_id", id).put("ts", timestamp)
-                .put("sig", CryptoUtils.toBase64Url(signer.sign(bytes(kind, id, timestamp))))
+                .put("sig", CryptoUtils.toBase64Url(signer.sign(bytes(kind, signer.publicKeyDer, to.bytes(), id, timestamp))))
     }
 }

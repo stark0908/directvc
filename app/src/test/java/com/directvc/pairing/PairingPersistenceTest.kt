@@ -1,5 +1,6 @@
 package com.directvc.pairing
 
+import com.directvc.call.CallAttempt
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.media.VideoQualityMode
 import com.directvc.ui.UiState
@@ -113,7 +114,7 @@ class PairingPersistenceTest {
         val phone = Phone()
         phone.confirm()
         phone.controller.onPairingDone()
-        phone.storage.setCallAttemptId("old-call")
+        phone.storage.setCallAttempt(CallAttempt(phone.manager.book()!!.peers.single().key, "old-call"))
         phone.preferences.succeeds = false
         assertFalse(phone.manager.resetPairing())
         assertNull(phone.storage.getPinnedPeerKey())
@@ -122,7 +123,7 @@ class PairingPersistenceTest {
         assertNull(phone.manager.retrySave())
         phone.preferences.succeeds = true
         assertEquals(PairingWrite.Clear, phone.manager.retrySave())
-        assertNull(phone.storage.getCallAttemptId())
+        assertNull(phone.storage.getCallAttempt())
         assertFalse(phone.storage.isPairingLocked())
         phone.manager.startPairing()
         assertEquals(PairingState.AWAITING_PEER_COMMIT, phone.manager.state)

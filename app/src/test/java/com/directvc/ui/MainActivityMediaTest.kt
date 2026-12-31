@@ -42,6 +42,8 @@ import org.webrtc.RTCStats
 import org.webrtc.RTCStatsReport
 import org.webrtc.VideoSink
 
+private val OTHER = com.directvc.pairing.PeerKey.of(SoftwareIdentitySigner().publicKeyDer)
+
 /** Only the hardware keystore is substituted; lifecycle callbacks and media/status code are real. */
 @Implements(AndroidKeystoreIdentitySigner::class, isInAndroidSdk = false)
 class ShadowIdentitySigner {
@@ -109,8 +111,8 @@ class MainActivityMediaTest {
         val graph = app.graph
         graph.storage.setVideoQualityMode(VideoQualityMode.HD)
         graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
-        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
-        graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
+        graph.setupSessionRouter(OTHER)
         val attempt = graph.callCallbacks.begin("call")
         val token = graph.callCallbacks.newEngine(attempt)
         val engineToken = graph.javaClass.getDeclaredField("engineCallbackToken").apply { isAccessible = true }
@@ -200,8 +202,8 @@ class MainActivityMediaTest {
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
         graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
-        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
-        graph.setupSessionRouter(SoftwareIdentitySigner().publicKeyDer)
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
+        graph.setupSessionRouter(OTHER)
         val outputs = mutableListOf<Pair<VideoQualityMode, QualityRung>>()
         graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
             override fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int?) {
@@ -249,7 +251,7 @@ class MainActivityMediaTest {
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
         graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
-        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         graph.mediaController.begin("call", true)
         var localSink: VideoSink? = null
         var peerSink: VideoSink? = null
@@ -310,7 +312,7 @@ class MainActivityMediaTest {
         })
         graph.mediaController.focus("call", true)
         // Lifecycle code obtains the call ID from the real controller.
-        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
         MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
             .set(activity, UiState.InCall())
@@ -344,7 +346,7 @@ class MainActivityMediaTest {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
         graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
-        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         val media = graph.mediaController
         media.begin("call", true)
         media.attachEngine("call", object : IWebRtcEngine by TestWebRtcEngine() {
@@ -385,7 +387,7 @@ class MainActivityMediaTest {
             .setIsWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, true)
         val graph = app.graph
         graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
-        graph.callController.dispatch(CallEvent.AttachLive("call", 1))
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         graph.mediaController.begin("call", true)
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
         activity.setTheme(R.style.Theme_DirectVC)

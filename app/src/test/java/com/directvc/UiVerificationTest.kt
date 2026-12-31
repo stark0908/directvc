@@ -124,7 +124,7 @@ class UiVerificationTest {
             .substringBefore("private fun refreshIdleScreen(")
         val standbyRenderBlock = File("src/main/java/com/directvc/ui/screens/StandbyRenderer.kt").readText()
 
-        assertTrue(standbyBlock.contains("storage.getCallAttemptId() != null"))
+        assertTrue(standbyBlock.contains("storage.getCallAttempt()?.peer == peer &&"))
         assertTrue(standbyBlock.contains("\"Rejoin\" else \"Start Call\""))
         assertTrue(standbyRenderBlock.contains("btnStartCall.text = views.copy(state.actionText)"))
         // Rejoin decisions are exercised through CallControllerTest sequences.

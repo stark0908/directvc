@@ -2,6 +2,7 @@ package com.directvc.call
 
 import com.directvc.common.Observable
 import com.directvc.log.DeviceLog
+import com.directvc.pairing.PeerKey
 import com.directvc.session.SessionScheduler
 
 enum class CallPhase { IDLE, OUTGOING, INCOMING, SETUP, ACTIVE, RECOVERING, TERMINATING, ENDED }
@@ -13,6 +14,7 @@ enum class CallOutcome(val title: String, val message: String) {
     MISSED("Missed Call", "Incoming call timed out."),
     DECLINED("Call Declined", "User is unable to talk right now."),
     CANCELLED("Call Cancelled", "Call invitation cancelled."),
+    BUSY("On another call", "Try again when the call is over."),
     OFFLINE("User went offline", "DirectVC will notify when User opens the app."),
     ENDED("Call Ended", "The call has ended."),
     FAILED("Call Failed", "The call couldn't continue."),
@@ -25,6 +27,8 @@ enum class CallOutcome(val title: String, val message: String) {
 data class CallModel(
     val phase: CallPhase = CallPhase.IDLE,
     val attemptId: String? = null,
+    /** Fixed when the call starts. Every message, key and outcome of the call belongs to this phone. */
+    val peer: PeerKey? = null,
     val startedAtMs: Long? = null,
     val outcome: CallOutcome? = null,
     val invitationAtMs: Long? = null,
@@ -32,17 +36,22 @@ data class CallModel(
     val endedAtMs: Long? = null,
     val cleanupFailed: Boolean = false,
     val failureReason: String? = null
-)
+) {
+    /** From the first ring until cleanup has finished: this phone counts as busy. */
+    val isLive: Boolean get() = phase != CallPhase.IDLE && phase != CallPhase.ENDED
+}
 
-sealed class CallEvent(open val id: String) {
-    data class Start(override val id: String, val allowed: Boolean) : CallEvent(id)
-    data class Incoming(override val id: String, val timestampMs: Long) : CallEvent(id)
+/** [peer] is set on events that came from, or name, another phone. */
+sealed class CallEvent(open val id: String, open val peer: PeerKey? = null) {
+    data class Start(override val id: String, override val peer: PeerKey, val allowed: Boolean) : CallEvent(id, peer)
+    data class Incoming(override val id: String, override val peer: PeerKey, val timestampMs: Long) : CallEvent(id, peer)
     data class Accept(override val id: String) : CallEvent(id)
     data class Decline(override val id: String) : CallEvent(id)
     data class Cancel(override val id: String) : CallEvent(id)
-    data class Accepted(override val id: String) : CallEvent(id)
-    data class Declined(override val id: String) : CallEvent(id)
-    data class Cancelled(override val id: String) : CallEvent(id)
+    data class Accepted(override val id: String, override val peer: PeerKey) : CallEvent(id, peer)
+    data class Declined(override val id: String, override val peer: PeerKey) : CallEvent(id, peer)
+    data class Busy(override val id: String, override val peer: PeerKey) : CallEvent(id, peer)
+    data class Cancelled(override val id: String, override val peer: PeerKey) : CallEvent(id, peer)
     data class Timeout(override val id: String) : CallEvent(id)
     data class PeerUnavailable(override val id: String) : CallEvent(id)
     data class PhaseChanged(override val id: String, val phase: CallPhase, val nowMs: Long) : CallEvent(id)
@@ -53,24 +62,24 @@ sealed class CallEvent(open val id: String) {
     data class Failed(override val id: String, val outcome: CallOutcome = CallOutcome.FAILED, val reason: String? = null) : CallEvent(id)
     data class CleanupFailed(override val id: String) : CallEvent(id)
     data class RetryCleanup(override val id: String) : CallEvent(id)
-    data class AttachLive(override val id: String, val startedAtMs: Long?) : CallEvent(id)
+    data class AttachLive(override val id: String, override val peer: PeerKey, val startedAtMs: Long?) : CallEvent(id, peer)
     data class Dismiss(override val id: String) : CallEvent(id)
 }
 
 enum class CallEffectKind {
-    SEND_REQUEST, SEND_ACCEPT, SEND_DECLINE, SEND_CANCEL, START_TIMER, CANCEL_TIMER,
+    SEND_REQUEST, SEND_ACCEPT, SEND_DECLINE, SEND_CANCEL, SEND_BUSY, START_TIMER, CANCEL_TIMER,
     PERSIST_ID, CLEAR_ID, BEGIN_HANDSHAKE, CLEANUP_REJOIN, CLEANUP_END, NEW_CALL, RING,
     START_HANDSHAKE_TIMER, START_CONNECTING_TIMER, START_RECOVERY_TIMER
 }
-data class CallEffect(val kind: CallEffectKind, val id: String)
+data class CallEffect(val kind: CallEffectKind, val id: String, val peer: PeerKey?)
 data class CallTransition(val state: CallModel, val effects: List<CallEffect> = emptyList())
 
 /** Incoming/accepted/declined/cancelled events have already passed protocol validation. */
 fun reduceCall(state: CallModel, event: CallEvent): CallTransition {
-    fun effect(kind: CallEffectKind, id: String = event.id) = CallEffect(kind, id)
+    fun effect(kind: CallEffectKind, id: String = event.id) = CallEffect(kind, id, event.peer ?: state.peer)
     fun unchanged(vararg effects: CallEffect) = CallTransition(state, effects.toList())
     fun outcome(value: CallOutcome, vararg extra: CallEffect) = CallTransition(
-        CallModel(outcome = value), listOf(effect(CallEffectKind.CANCEL_TIMER), effect(CallEffectKind.CLEAR_ID)) + extra
+        CallModel(peer = state.peer, outcome = value), listOf(effect(CallEffectKind.CANCEL_TIMER), effect(CallEffectKind.CLEAR_ID)) + extra
     )
     fun setup(vararg extra: CallEffect) = CallTransition(
         state.copy(phase = CallPhase.SETUP, attemptId = event.id, outcome = null, setupDeadline = CallDeadline.HANDSHAKE),
@@ -84,25 +93,28 @@ fun reduceCall(state: CallModel, event: CallEvent): CallTransition {
             outcome = result, setupDeadline = null, failureReason = (event as? CallEvent.Failed)?.reason), effects)
     }
     if (event is CallEvent.AttachLive) return if (state.phase == CallPhase.IDLE)
-        CallTransition(CallModel(CallPhase.ACTIVE, event.id, event.startedAtMs)) else unchanged()
+        CallTransition(CallModel(CallPhase.ACTIVE, event.id, event.peer, event.startedAtMs)) else unchanged()
     if (event is CallEvent.Start) return if (event.allowed && state.phase in setOf(CallPhase.IDLE, CallPhase.ENDED)) {
-        CallTransition(CallModel(CallPhase.OUTGOING, event.id), listOf(
+        CallTransition(CallModel(CallPhase.OUTGOING, event.id, event.peer), listOf(
             effect(CallEffectKind.NEW_CALL), effect(CallEffectKind.PERSIST_ID),
             effect(CallEffectKind.START_TIMER), effect(CallEffectKind.SEND_REQUEST)
         ))
     } else unchanged()
     if (event is CallEvent.Incoming) {
-        if (event.id == state.attemptId) return unchanged()
+        if (event.peer != state.peer && state.phase != CallPhase.IDLE && state.phase != CallPhase.ENDED) {
+            return unchanged(effect(CallEffectKind.SEND_BUSY)) // another phone can never touch this call
+        }
+        if (event.id == state.attemptId && event.peer == state.peer) return unchanged()
         return when (state.phase) {
-            CallPhase.IDLE, CallPhase.ENDED -> CallTransition(CallModel(CallPhase.INCOMING, event.id, invitationAtMs = event.timestampMs), listOf(
+            CallPhase.IDLE, CallPhase.ENDED -> CallTransition(CallModel(CallPhase.INCOMING, event.id, event.peer, invitationAtMs = event.timestampMs), listOf(
                 effect(CallEffectKind.NEW_CALL), effect(CallEffectKind.START_TIMER), effect(CallEffectKind.RING)
             ))
             CallPhase.INCOMING -> if (event.timestampMs > (state.invitationAtMs ?: 0L)) CallTransition(CallModel(
-                CallPhase.INCOMING, event.id, invitationAtMs = event.timestampMs), listOf(
+                CallPhase.INCOMING, event.id, event.peer, invitationAtMs = event.timestampMs), listOf(
                 effect(CallEffectKind.CANCEL_TIMER, state.attemptId!!), effect(CallEffectKind.START_TIMER)
             )) else unchanged()
             CallPhase.OUTGOING -> if (CallAttemptCorrelation.acceptIncomingOnGlare(state.attemptId!!, event.id)) {
-                CallTransition(CallModel(CallPhase.SETUP, event.id, setupDeadline = CallDeadline.HANDSHAKE), listOf(
+                CallTransition(CallModel(CallPhase.SETUP, event.id, event.peer, setupDeadline = CallDeadline.HANDSHAKE), listOf(
                     effect(CallEffectKind.CANCEL_TIMER, state.attemptId), effect(CallEffectKind.SEND_CANCEL, state.attemptId),
                     effect(CallEffectKind.PERSIST_ID), effect(CallEffectKind.START_HANDSHAKE_TIMER), effect(CallEffectKind.SEND_ACCEPT), effect(CallEffectKind.BEGIN_HANDSHAKE)
                 ))
@@ -116,13 +128,14 @@ fun reduceCall(state: CallModel, event: CallEvent): CallTransition {
             CallPhase.SETUP, CallPhase.TERMINATING -> unchanged(effect(CallEffectKind.SEND_DECLINE))
         }
     }
-    if (event.id != state.attemptId) return unchanged()
+    if (event.id != state.attemptId || event.peer != null && event.peer != state.peer) return unchanged()
     return when (event) {
         is CallEvent.Accept -> if (state.phase == CallPhase.INCOMING) setup(effect(CallEffectKind.SEND_ACCEPT)) else unchanged()
         is CallEvent.Accepted -> if (state.phase == CallPhase.OUTGOING) setup() else unchanged()
         is CallEvent.Decline -> if (state.phase == CallPhase.INCOMING)
             outcome(CallOutcome.DECLINED, effect(CallEffectKind.SEND_DECLINE)) else unchanged()
         is CallEvent.Declined -> if (state.phase == CallPhase.OUTGOING) outcome(CallOutcome.DECLINED) else unchanged()
+        is CallEvent.Busy -> if (state.phase == CallPhase.OUTGOING) outcome(CallOutcome.BUSY) else unchanged()
         is CallEvent.Cancel -> when (state.phase) {
             CallPhase.OUTGOING -> outcome(CallOutcome.CANCELLED, effect(CallEffectKind.SEND_CANCEL))
             CallPhase.SETUP, CallPhase.ACTIVE, CallPhase.RECOVERING -> end(CallOutcome.ENDED, notify = true)
@@ -200,7 +213,8 @@ class CallController(
                 if (transition.state.phase == CallPhase.TERMINATING && previous.phase != CallPhase.TERMINATING)
                     transition = transition.copy(state = transition.state.copy(endedAtMs = nowMs()))
                 if (transition.state == previous && transition.effects.isEmpty()) continue
-                check(transition.state.phase == CallPhase.IDLE || !transition.state.attemptId.isNullOrBlank()) { "C_ATTEMPT" }
+                check(transition.state.phase == CallPhase.IDLE ||
+                    !transition.state.attemptId.isNullOrBlank() && transition.state.peer != null) { "C_ATTEMPT" }
                 DeviceLog.logTransition("CALL", previous.phase.name, current.javaClass.simpleName,
                     transition.state.phase.name, current.id, transition.effects.map { it.kind.name })
                 model.set(transition.state)
@@ -231,6 +245,8 @@ class CallController(
                         }
                     } catch (e: Exception) {
                         DeviceLog.logError("CallEffect", e.javaClass.simpleName)
+                        // Answering another phone is not part of this call and must not end it.
+                        if (effect.kind == CallEffectKind.SEND_BUSY) continue
                         val id = state.attemptId ?: effect.id
                         if (effect.kind == CallEffectKind.CLEANUP_END) dispatch(CallEvent.CleanupFailed(id))
                         else dispatch(CallEvent.Failed(id))
