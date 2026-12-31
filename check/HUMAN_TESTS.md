@@ -243,3 +243,15 @@ This document tracks all test procedures that require physical devices (OnePlus 
     - Tap "Reset Identity / Pairing" after authenticating with lock screen:
       - Confirm `directvc.log` and `directvc.log.1` are completely deleted from device storage.
       - Confirm tapping "Share Logs" shows an empty or freshly reset log.
+
+### Several Paired Phones (2.2)
+Needs three phones, and four for test 5. None of these have been run yet.
+1. Update the server, then both current phones: no new pairing is needed, the app opens on the phone screen with no list, and calls work.
+2. Pair a third phone: the list appears on the phone that now has two, and the first pair keeps working before, during, and after approval.
+3. A calls B, ends the call, then calls C.
+4. During an A-B call, C sees A as amber and has no Start Call button. Then let C tap Start Call at the same moment as A calls B: C gets "On another call" and the A-B call is not disturbed.
+5. A-B and C-D calls at the same time.
+6. An A-B call survives a switch from Wi-Fi to mobile while C opens and closes the app.
+7. Force-stop A during a call with B: Rejoin appears only for B.
+8. Remove C: A returns to B's screen with no list, A and B still work, and C can no longer see or call A.
+9. A ringing call and a call longer than 11 minutes: no dot flickers and nothing drops.

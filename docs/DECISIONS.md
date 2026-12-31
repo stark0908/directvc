@@ -196,3 +196,12 @@ This document records technical and design decisions made during the implementat
   5. **Zero-Pairing-Trap Settings Dialog:** Integrated an always-accessible Settings dialog featuring a peer fingerprint badge, in-app server URL configuration (allowing immediate Azure VM switching without unpairing), Developer Diagnostics launcher, and a biometric/PIN-secured "Reset & Pair Again" button.
   6. **7-Level Back-Gesture Hierarchy:** Prioritized closing overlays $\rightarrow$ dismissing settings $\rightarrow$ entering PiP $\rightarrow$ cancelling invites $\rightarrow$ minimizing to home, preventing accidental call termination.
 * **Rationale:** Fulfills `ui.md` and Phase 16 requirements. Guarantees deterministic screen rendering, eliminates invasive camera auto-connects, prevents pairing lockouts, and provides instant telemetry without degrading call quality or security.
+
+### 35. Several Paired Phones, One Call at a Time
+* **Decision:** A phone can be paired with several others. Each pair is approved, listed, and removed on its own.
+  1. **Pairs, not a Group:** The server stores pairs. Phones paired with the same phone never see or reach each other.
+  2. **Approval From the List Only:** A phone is approved when the server lists it, not when login succeeds, because login also succeeds through any other pair.
+  3. **Saved Phones Are the Truth:** The app asks the server to drop any listed phone that it has not saved. This makes an offline removal reach the server later without storing a separate to-do list.
+  4. **Invitations Name Both Phones:** The signature covers sender and receiver. This breaks calls between 2.2 and older apps, which was accepted because all phones are updated together.
+  5. **No List for One Phone:** The number of saved phones decides the opening screen, so people with one pair see no change.
+* **Rationale:** Keeps every fact with one owner and makes sure that adding, removing, or calling one phone cannot affect another. Group calls remain out of scope.

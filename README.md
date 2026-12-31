@@ -1,6 +1,6 @@
 # DirectVC
 
-DirectVC is a native Android app for encrypted, peer-to-peer calls between two paired devices. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
+DirectVC is a native Android app for encrypted, peer-to-peer calls between paired devices. A phone can be paired with several others and calls them one at a time. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
 Current release: **2.1.1** (Android version code **17**).
 
@@ -10,6 +10,8 @@ The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requir
 
 - Both users open the app and connect to the signaling server.
 - One user taps **Start Call**; the other accepts or declines in the app. Opening the app alone does not start a call.
+- With two or more paired phones, the app opens on a list that shows who is ready, on another call, or not available. With one phone there is no list.
+- Someone who calls a phone that is already on a call sees **On another call**; the running call is not disturbed.
 - During calls the authenticated signaling socket stays connected for encrypted hangup and recovery messages. Hangup is sent over both signaling and the data channel; audio and video remain direct P2P.
 - Video quality has three modes in settings: **SD** (up to 540p, default), **HD** (up to 720p), and **FHD** (up to 1080p). The lower choice of the two phones applies.
 - The camera steps down along the mode's ladder when the last ten seconds average below the current rung's threshold. An average below 120 kbps for five seconds drops directly to 144p at 15 fps. Recovery goes straight to the mode's top after a five-second window, with longer waits after quick repeat drops. A separate ten-second window can bring a call off 144p on a medium connection.
@@ -140,7 +142,7 @@ sudo journalctl -u directvc -n 50 --no-pager
 sudo systemctl status caddy --no-pager
 ```
 
-Replacing the binary preserves pairing data. The daemon stores approved keys under its service user's `~/.config/directvc/` and pending pairing state under `~/.local/state/directvc/`. Run pairing commands as the same user configured in the service, so the CLI and daemon use the same files.
+Replacing the binary preserves pairing data. The daemon stores approved pairs under its service user's `~/.config/directvc/` and pending pairing state under `~/.local/state/directvc/`. Run pairing commands as the same user configured in the service, so the CLI and daemon use the same files.
 
 ## Pair the phones and make a call
 
@@ -150,7 +152,13 @@ Replacing the binary preserves pairing data. The daemon stores approved keys und
 4. On the server, run `directvc pending`, then `directvc approve <8-digit-code>` using the matching code.
 5. Wait for both phones to recognize approval. Tap **Start Call** on one phone and accept on the other.
 
+To add another phone later, open settings on a paired phone and tap **Pair new phone**, then follow the same steps. The existing pairs keep working before, during, and after approval, although a phone looks offline to the others while it is pairing. To remove a phone, use **Remove** in settings (shown with two or more phones), or on the server run `directvc list` and `directvc revoke <pair-id>`.
+
 A closed pairing window shows **Pairing Is Closed**. After admission, a lone phone shows **Waiting for the Other Phone**. Tapping **Match** shows **Waiting for Peer Confirmation**; **Codes Matched** appears after the server verifies both confirmations.
+
+### Updating from 2.1.1 to several phones
+
+Update the server first, then every phone. Paired phones stay paired. Until both phones of a pair are updated they cannot call each other: the call ends with **No Answer**. An updated phone on an old server shows everyone as not available. See [the server notes](server/DEPLOYMENT.md#7-updating-to-22-and-rolling-back) for the backup and rollback.
 
 Both phones pin their peer when pairing completes and wait for server approval before normal calls. A routine APK update with the same application ID and signing key, or a server binary update, does not require re-pairing. Resetting identity, clearing app data, or changing app variants does.
 
@@ -187,7 +195,9 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The latest recorded verification on 2026-11-19 (v2.1.1) passed 332 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
+The `multi-phone` branch passed 389 Android unit tests (four skipped) and the server's race tests on 2027-01-01. It has not been tested on real phones yet.
+
+The latest recorded release verification on 2026-11-19 (v2.1.1) passed 332 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
 
 Device acceptance procedures:
 

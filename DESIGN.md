@@ -8,12 +8,12 @@
 
 ---
 
-> **Status:** Re-verified against the code on the `quality` branch (v2.0.1 plus the call quality ladder, planned for v2.0.2; 2026-11-18). It describes what the app does today; verification targets and future work are labelled explicitly. Background and calibration for the quality ladder live in `docs/CALL_QUALITY_LADDER.md`. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
+> **Status:** Re-verified against the code on the `quality` branch (v2.0.1 plus the call quality ladder, planned for v2.0.2; 2026-11-18). Support for several paired phones was added on the `multi-phone` branch (planned for v2.2.0; 2027-01-01), checked by automated tests but not yet on real phones. It describes what the app does today; verification targets and future work are labelled explicitly. Background and calibration for the quality ladder live in `docs/CALL_QUALITY_LADDER.md`. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
 
 ## 1. System Philosophy & Scope
 
 ### 1.1 In-Scope Capabilities
-* **Remote Pairing via the Signaling Daemon:** Public-key exchange through the daemon, verified by comparing a short code, pinning exactly one peer device per phone. Users do not need to meet in person.
+* **Remote Pairing via the Signaling Daemon:** Public-key exchange through the daemon, verified by comparing a short code, pinning each peer device. A phone can be paired with several others and calls them one at a time. Users do not need to meet in person.
 * **Calm Standby & Explicit Mutual Call Consent:** Opening the app establishes an authenticated signaling session and enters calm standby (*"Waiting for the other person…"*) with subtle ambient micro-dots. When both devices are online, the UI displays `[ Start Call ]`. Calls connect only after mutual consent via in-app invitations (`call_request` / `call_accepted`), preventing unexpected camera/mic exposure. If both peers tap `[ Start Call ]` simultaneously, glare handling accepts the incoming invitation and begins the handshake without an extra confirmation.
 * **Adaptive Video:** Hardware-accelerated H.265 (HEVC) direct peer-to-peer streaming. The user picks SD (up to 540p30, the default), HD (up to 720p30), or FHD (up to 1080p30); the lower choice of the two phones applies. Within that limit an app-level quality ladder picks the camera resolution from 144p to the top (section 4.3). Hardware H.264 is the fallback.
 * **Low-Latency Screen Share:** Hardware-encoded display streaming maintaining native aspect ratios.
@@ -92,12 +92,12 @@ sequenceDiagram
 1. **Out-of-Band Agreement:** Users confirm they are ready on an existing messaging channel.
 2. **Launch & Rendezvous:** DirectVC opens. Both phones establish an authenticated TLS WebSocket (`wss://`) connection to the signaling daemon.
 3. **Deterministic Asymmetric Role Pinning:** The peer whose public key sorts lower in byte order ($PK_{\text{low}}$) acts as the dedicated WebRTC Offerer for both initial handshake and ICE restarts; the other ($PK_{\text{high}}$) acts as the Answerer.
-4. **Connected & Control Path:** When WebRTC reports the peer connection as connected, the app verifies the negotiated ciphers (section 3.3) and enters Connected. The signaling WebSocket is **kept open** during the call as a second control path for hang-up and recovery messages; media never touches it. (The daemon closes call-room connections after 11 minutes; the client reconnects.) When a call attempt is cleaned up, the shared signaling connection is kept for rejoin and closed only if the app is no longer in the foreground.
-5. **Infinite Calm Standby:** Waiting states have no 10-minute client timeout. The app waits calmly and indefinitely (*"Waiting for the other person…"*) without prompting "Try Again". (The daemon closes each call-room connection after 11 minutes, including active connections; the client can reconnect.)
+4. **Connected & Control Path:** When WebRTC reports the peer connection as connected, the app verifies the negotiated ciphers (section 3.3) and enters Connected. The signaling WebSocket is **kept open** during the call as a second control path for hang-up and recovery messages; media never touches it. (The daemon closes the connections of apps before 2.2 after 11 minutes; newer apps stay connected.) When a call attempt is cleaned up, the shared signaling connection is kept for rejoin and closed only if the app is no longer in the foreground.
+5. **Infinite Calm Standby:** Waiting states have no 10-minute client timeout. The app waits calmly and indefinitely (*"Waiting for the other person…"*) without prompting "Try Again". (The daemon closes only the connections of apps before 2.2 after 11 minutes; they can reconnect.)
 6. **Network Recovery:** Section 2.2 defines how calls recover without user action.
 7. **Call End:** A small encrypted WebRTC data channel carries End Call, camera-state, and recovery messages. If a phone disappears without sending End Call, recovery times out and the call ends.
 8. **Signaling Server:** The signaling daemon can run on-demand on a laptop via Tailscale Funnel or continuously 24/7 as a systemd service on an independent cloud VPS.
-9. **Explicit Mutual Consent:** Pairing happens once. Subsequent sessions enter Standby and connect when both users initiate/accept a call via the UI.
+9. **Explicit Mutual Consent:** Pairing happens once for each pair of phones. Subsequent sessions enter Standby and connect when both users initiate/accept a call via the UI.
 
 ### 2.1 Phone State Machine
 `CallStateMachine` tracks the connection state; `CallController` owns the attempt-scoped deadlines for production calls (`CallDeadline`: invitation 45 s, handshake 15 s, connecting 20 s, recovery 60 s) and maps failures to a call outcome screen. Runtime recovery and liveness still require validation.
@@ -204,16 +204,17 @@ sequenceDiagram
 2. **Commit:** Each phone sends `Commit = SHA-256("DirectVC-commit-v1" || PublicKey || PairingNonce)`, with a random 32-byte nonce.
 3. **Reveal:** Each phone reveals its public key and nonce only after receiving the other phone's commitment, then verifies the commitment it received.
 4. **Compare:** Both phones compute `SHA-256("DirectVC-code-v1" || PK_low || PK_high || Nonce_low || Nonce_high)`, read the first 8 bytes as an unsigned big-endian integer, and display it modulo 100,000,000 as 8 digits with leading zeros. The users compare it on a live voice call and each taps Match.
-5. **Pin:** Each phone writes exactly one trusted public key to protected storage and locks pairing.
-6. **Approve:** The laptop owner runs `directvc approve <code>` with the same 8-digit code. Existing keys remain active until then.
-7. **Revoke:** To invalidate paired keys on the server (e.g. following a lost/compromised phone or local reset), the administrator runs `directvc revoke`, which atomically replaces `approved_keys.json` with an empty key list and separately attempts to remove `pending.json` and the pairing-window state. These file operations are not one atomic transaction.
+5. **Pin:** Each phone adds the other's public key to its phone list in protected storage, as "Phone N", waiting for approval. The other phones in the list do not change. When it is not the first phone, the app then asks for a name.
+6. **Approve:** The laptop owner runs `directvc approve <code>` with the same 8-digit code. This adds one pair and leaves every other pair alone. A phone treats another as approved only when the daemon lists it, never because login succeeded.
+7. **Revoke:** To remove a pair on the server (for example after losing a phone), the administrator runs `directvc list` and then `directvc revoke <pair-id>`. `directvc revoke` alone removes every pair, `pending.json`, and the pairing-window state. These file operations are not one atomic transaction. This stops signaling and new calls within about 2 seconds. It does not end a call already in progress, because its media does not pass through the daemon.
 
 **Pairing Rules:**
 * **No Shared Secret:** The code is compared, not used as a key, so seeing it does not help an attacker after pairing.
 * **Attack Limit:** Commitments stop the laptop from choosing keys after seeing the other phone's values, so one forgery attempt has about a 1 in 100 million chance of matching.
 * **Rate Limit:** Invalid server-side confirmations count as failures; three recorded failures close the pairing window. A peer disconnect or pairing timeout aborts the attempt without counting as a failure.
-* **Locked Phones:** A paired phone refuses new pairing until reset.
-* **Reset:** Reset requires the phone's screen lock, then deletes the identity key and pinned peer. Reset instructs the user to run `directvc revoke` on the server host to evict the daemon's approved keys. To replace a lost phone, revoke on the daemon, reset the remaining phone, pair the replacement remotely, and approve the new keys.
+* **Several Phones:** Pairing can start with phones already paired, but not during a call or while another phone waits for approval. The exception is a first pairing that is still waiting: starting again from the setup screen replaces it. The call connection closes while pairing runs, so the other phones see this one as offline, and it reconnects afterwards. Pairing a saved phone again keeps its name.
+* **Remove One Phone:** Requires the screen lock. The phone's record is deleted and the daemon is told to end that pair (`unpair`). The saved list is the truth: whenever the daemon lists a phone that is not saved, the app sends `unpair` for it, so a removal made offline takes effect at the next connection.
+* **Reset:** Reset requires the phone's screen lock, then deletes the identity key and every paired phone, so all of them must pair again. The old pairs stay on the daemon until the owner removes them. To replace a lost phone, run `directvc revoke <pair-id>` for each of its pairs and then pair the replacement. With two or more saved phones, the lost one can be removed in settings; a single saved phone has a Remove button only once the server has dropped the pair.
 
 ### 3.2 Session Handshake & Replay Defense
 The laptop, Tailscale Funnel, and the network are treated as untrusted during every handshake.
@@ -226,7 +227,7 @@ $$\text{Signature} = \text{Sign}_{K_{\text{private}}}\big(\text{"DirectVC-sessio
 4. **Session Keys:** HKDF over the X25519 shared secret and transcript derives one AES-256-GCM key per direction.
 5. **Encrypted Signaling:** All SDP, DTLS fingerprints, and ICE candidates are encrypted end-to-end under these keys. For these session messages, the laptop and Tailscale Funnel see encrypted payloads, sizes, and timing; pairing and signed invitation payloads are separate.
 
-* **Freshness:** Each phone's nonce binds the peer signature to the current handshake without using device clocks. Invitations are separate: each signs `Label || call_id || ts` (decimal milliseconds) with the identity key. `call_request`, `call_accepted`, and `call_cancelled` must be within ±10 minutes of the receiver's clock; `call_declined` has no freshness check. A `call_request` whose ID equals the previous attempt or is in a process-local cache of the last 50 request IDs is dropped. Replays after eviction or process restart are not prevented by that cache.
+* **Freshness:** Each phone's nonce binds the peer signature to the current handshake without using device clocks. Invitations are separate: each signs the label, the hashes of the sender's and receiver's keys, the call ID and the time (section 7.3) with the identity key, so an invitation to one phone is worthless to another. `call_request`, `call_accepted`, `call_cancelled`, and `call_busy` must be within ±10 minutes of the receiver's clock; `call_declined` has no freshness check. A `call_request` whose ID equals the previous attempt or is in a process-local cache of that phone's last 50 request IDs is dropped. Replays after eviction or process restart are not prevented by that cache.
 * **Message Ordering:** AES-GCM nonces come from a per-direction counter, never from the time. A counter value is never used twice, even when several threads send messages. Section 7.3 defines how repeated, late, and invalid messages are handled. None of them can end a session.
 * **Offer Binding:** Every offer carries an ICE generation number, and every answer includes the hash of the offer it answers. This is checked for every answer, including ICE restarts, and an answer for an older `gen` is dropped.
 * **Verify Before Parsing:** Signatures and AES-GCM tags are verified **before** any SDP or ICE candidate string reaches the WebRTC parser.
@@ -435,7 +436,7 @@ Add these only if measurements show a need:
   * The server address is entered on the Pair screen and stored locally, and can be updated anytime via the in-app settings gear without unpairing or wiping identity keys.
 * **Availability:** With Option A, the laptop must be awake during call initiation and network recovery. With Option B, signaling is available 24/7. An established direct P2P call continues even if signaling is momentarily unreachable.
 * **State & Authentication:**
-  * Stores only the two approved public keys in a static configuration file, updated only by the local approval command.
+  * Stores only the approved pairs of public keys in a static configuration file. Pairs are added only by the local approval command, and removed by the revoke command or by a phone in that pair.
   * Holds no databases, user registries, call logs, or message history.
   * Issues a random challenge to authenticate each phone connection.
   * Provides one pairing slot and relays pairing messages without being able to approve them.
@@ -477,18 +478,21 @@ Add these only if measurements show a need:
 | `directvc pair` | Opens the pairing slot for 10 minutes |
 | `directvc serve` | Runs the daemon, used by the service |
 | `directvc pending` | Shows any completed pairing waiting for approval, with its code and key fingerprints |
-| `directvc approve <code>` | Replaces the approved keys with the pending pair, only if the code matches |
-| `directvc revoke` | Replaces the approved keys with an empty list and removes pending pairing and pairing-window state |
+| `directvc approve <code>` | Adds the pending pair to the approved pairs, only if the code matches |
+| `directvc list` | Shows the approved pairs with their IDs and key fingerprints |
+| `directvc revoke <pair-id>` | Removes one pair |
+| `directvc revoke` | Removes every pair, and removes pending pairing and pairing-window state |
 
 #### Files
 Directories use mode `0700` and files use mode `0600`. Writes use a temporary file and atomic rename.
 
 | File | Contents |
 | :--- | :--- |
-| `~/.config/directvc/approved_keys.json` | `{"keys": ["<key>", "<key>"]}` |
+| `~/.config/directvc/approved_pairs.json` | `{"version": 1, "pairs": [["<key>", "<key>"]]}` |
+| `~/.config/directvc/approved_keys.json` | Only from versions before 2.2: `{"keys": ["<key>", "<key>"]}`. Copied into the pairs file at first start and kept for a rollback until a pair is removed |
 | `~/.local/state/directvc/pending.json` | `{"keys": ["<key>", "<key>"], "code": "12345678", "expires_unix": 1790000000}` |
 
-The daemon reads `approved_keys.json` on each authentication, so approval needs no restart. A pending pair expires after 30 minutes.
+The daemon notices a changed pairs file within about 2 seconds and applies it to connected phones, so approval and removal need no restart. Every change takes a file lock. A pending pair expires after 30 minutes.
 
 #### Encoding
 * **Public Keys:** X.509 SubjectPublicKeyInfo DER (the Android `PublicKey.getEncoded()` format).
@@ -505,7 +509,7 @@ Every identity signature starts with a unique label, so a signature made for one
 | Daemon access | `"DirectVC-daemon-v1" \|\| Challenge` |
 | Pairing confirmation | `"DirectVC-pair-confirm-v1" \|\| PK_low \|\| PK_high \|\| Nonce_low \|\| Nonce_high` |
 | Session handshake | `"DirectVC-session-v1" \|\| Role \|\| Transcript` |
-| Call invitation | `"DirectVC-invite-v1"`, `"DirectVC-invite-accept-v1"`, `"DirectVC-invite-decline-v1"`, or `"DirectVC-invite-cancel-v1"` `\|\| call_id \|\| ts` |
+| Call invitation | `"DirectVC-invite-v2"`, `"DirectVC-invite-accept-v2"`, `"DirectVC-invite-decline-v2"`, `"DirectVC-invite-cancel-v2"`, or `"DirectVC-invite-busy-v2"` `\|\| SHA-256(PK_sender) \|\| SHA-256(PK_receiver) \|\| int32(length) \|\| call_id \|\| int64(ts)` |
 
 #### Daemon Messages
 Each WebSocket message is one JSON text frame with `"v": 1` and a type field `"t"`.
@@ -513,12 +517,14 @@ Each WebSocket message is one JSON text frame with `"v": 1` and a type field `"t
 | Type | Direction | Fields | Meaning |
 | :--- | :--- | :--- | :--- |
 | `challenge` | Daemon to phone | `nonce` | Random 32 bytes, sent on connection |
-| `auth` | Phone to daemon | `mode`, `key`, `sig` | `mode` is `call` or `pair` |
+| `auth` | Phone to daemon | `mode`, `key`, `sig`, `proto`, `busy` | `mode` is `call` or `pair`. `proto` is 2 from version 2.2; without it the phone is treated as an older app |
 | `auth_ok` | Daemon to phone | None | Authentication succeeded |
-| `peer_present` | Daemon to phone | None | Both approved phones are connected |
-| `peer_left` | Daemon to phone | None | The other phone disconnected |
+| `peers` | Daemon to phone | `rev`, `peers` | Every phone paired with this one, each with `key` and `state` (`ready`, `busy`, or `offline`). Sent after login and at every change; an older `rev` is ignored |
+| `status` | Phone to daemon | `busy` | Whether this phone is on a call |
+| `unpair` | Phone to daemon | `key` | Ends this phone's pair with that key. Safe to repeat |
+| `peer_present`, `peer_left` | Daemon to phone | None | Sent only to apps before 2.2, while they are in exactly one pair |
 | `pair_ready` | Daemon to phone | None | Both pairing phones are connected |
-| `relay` | Both | `data` | Opaque payload forwarded unchanged to the other authenticated phone |
+| `relay` | Both | `data`, `to` or `from` | Opaque payload forwarded unchanged. In call mode it goes only to the phone named in `to`, only within an approved pair, and arrives with `from` |
 | `pair_confirm` | Phone to daemon | `keys`, `nonces`, `sig` | Sent after Match, with values in low then high order |
 | `pair_done` | Daemon to phone | None | Pairing is pending laptop approval |
 | `pair_failed` | Daemon to phone | `reason` | Pairing was aborted |
@@ -532,7 +538,7 @@ These travel inside `relay.data` as JSON, encoded as UTF-8 and then base64url. T
 | `reveal` | `key`, `nonce` | Checked against the commitment |
 | `hello` | `n`, `e`, `proto`, `app` | `n` and `e` are covered by the session signature. A `proto` mismatch fails the handshake (Call Setup Failed) |
 | `sig` | `s` | Verified against the pinned key |
-| `call_request`, `call_accepted`, `call_declined`, `call_cancelled` | `call_id`, `ts`, `sig` | Signed by the sender; visible to the signaling daemon |
+| `call_request`, `call_accepted`, `call_declined`, `call_cancelled`, `call_busy` | `call_id`, `ts`, `sig` | Signed by the sender; visible to the signaling daemon |
 | `enc` | `ctr`, `ct` | AES-256-GCM |
 
 An `enc` payload decrypts to one of these messages:
@@ -557,9 +563,9 @@ An `enc` payload decrypts to one of these messages:
 #### Connection Rules
 1. The daemon sends `challenge` as soon as a phone connects. The phone must send `auth` within 5 seconds.
 2. A connection joins the call room or pairing slot only after its signature is verified.
-3. `mode: call` requires the key to be in `approved_keys.json`. If the file is empty or missing, every call authentication is rejected.
+3. `mode: call` requires the key to be in an approved pair. Without any pairs, every call authentication is rejected.
 4. `mode: pair` accepts any valid P-256 key, but only while the pairing window is open and its single slot is free. Otherwise the connection is rejected.
-5. Only the two authenticated phones in the same room or slot can exchange `relay` messages. Unauthenticated connections receive nothing except `challenge`. Pre-auth connections are tracked in a dedicated rate-limiter bucket with a 5-second authentication timeout, and pairing rooms strictly enforce a two-client cap (`len(room) < 2`) to prevent slot-exhaustion DoS.
+5. Only two authenticated phones in an approved pair, or in the same pairing slot, can exchange `relay` messages. Phones never see each other through a shared third phone. Unauthenticated connections receive nothing except `challenge`. Pre-auth connections are tracked in a dedicated rate-limiter bucket with a 5-second authentication timeout, and pairing rooms strictly enforce a two-client cap (`len(room) < 2`) to prevent slot-exhaustion DoS.
 6. Relay messages are never queued. If the other phone is absent, they are dropped.
 7. A new connection with the same key replaces the old one, which is closed with code `4409`.
 
@@ -573,7 +579,7 @@ An `enc` payload decrypts to one of these messages:
 * During network recovery, the phones send `enc` messages with the existing session keys, a higher `gen`, and continuing counters. Both paths share one counter sequence per direction.
 * If a `hello` arrives during a session, the peer has restarted. The phone runs a new handshake, and replaces the old session only after the signature verifies.
 * If the daemon is unreachable, the app shows calm waiting status and retries automatically with exponential backoff (1, 2, 4, 8, then every 10 seconds), waiting indefinitely while open without terminal lockout. Call recovery retries for up to 60 seconds before resetting cleanly to standby.
-* The daemon closes each authenticated call-room connection after 11 minutes, regardless of activity.
+* The daemon closes each authenticated call connection of an app before 2.2 after 11 minutes, regardless of activity. Newer apps stay connected; pings find the dead ones.
 * Each retry is a new connection with a new daemon challenge.
 * A pairing interrupted by a daemon restart fails and must be started again. Approved keys are unaffected.
 
@@ -591,7 +597,7 @@ Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap
 | Messages per connection | 50 per second |
 | WebSocket ping interval | 20 seconds; an individual ping has a 5-second timeout |
 | HTTP read timeout | 60 seconds |
-| Call-room connection lifetime | 11 minutes, regardless of activity |
+| Call connection lifetime, apps before 2.2 only | 11 minutes, regardless of activity |
 | Pairing window | 10 minutes |
 | Failed pairing attempts | 3 per window, then the window closes |
 
@@ -600,7 +606,7 @@ Pre-auth connection limits use a per-IP bucket and a global aggregate safety cap
 | `4400` | Invalid message |
 | `4401` | Authentication failed |
 | `4403` | Key is not approved |
-| `4404` | Room is full (already 2 devices connected) |
+| `4404` | Pairing slot is full (already 2 devices connected) |
 | `4408` | Timed out |
 | `4409` | Replaced by a newer connection |
 | `4429` | Rate limit reached |
@@ -687,6 +693,16 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 * **In-App Call Invitations:** Initiating a call sends `call_request`, transitioning to `UiState.OutgoingCall` with a 45-second timeout. The callee receives `UiState.IncomingCall` with `[ Accept ]` and `[ Decline ]`.
 * **Glare Auto-Accept:** If both peers tap `[ Start Call ]` simultaneously, an incoming invitation is auto-accepted while an outgoing invitation is pending; the signaling and media handshake still follow.
 
+* **One Call, One Phone:** A call keeps the phone it started with, whatever is shown meanwhile. Accept, decline, cancel, busy, and session messages must come from that phone and carry that call's ID.
+* **Second Caller:** While a call is ringing, being set up, active, or ending, another phone gets a signed `call_busy` and sees "On another call". Nothing changes on the phone that sends it.
+
+### 10.2.1 Several Phones
+* **Opening Screen:** Without saved phones, the setup screen. With one, that phone's screen, with no list and no name. With two or more, including one waiting for approval, a list. This is worked out from the saved phones each time and is never a setting.
+* **List:** Each row is a name and a dot: green ready, amber on another call, red not available, grey waiting for approval. The dot's meaning is also spoken. The app's own right dot is hidden there.
+* **After a Call:** The app shows the screen of the phone it was with. Back leads from a phone's screen to the list.
+* **Names:** Up to 24 characters. They stay on the phone and are never sent to the server or written to logs.
+* **Owners:** `PeerBook` holds the saved phones, `ConnectionController` the server's list, `CallController` the call's phone, `PhoneNavigation` the opened phone. `IdleScreens` only reads them.
+
 ### 10.3 Non-Disruptive Developer Diagnostics Overlay
 * **Available in All Builds:** Opened from "Developer diagnostics" in settings, in debug and release builds.
 * **Zero Lifecycle Disruption:** Operates as an in-activity overlay (`diagnostics_container`). Opening, closing, copying, or sharing telemetry never triggers Activity lifecycle pauses, never stops camera capture, and never interrupts active WebRTC streams.
@@ -703,21 +719,22 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 ### 10.4 Ambient Reachability Micro-Dots
 * **Minimalist Dual-Dot Indicator:** In the top-left corner, a subtle translucent dock displays two 8dp micro-dots (`●  ●`):
   * Left Dot: Server WebSocket connection (🟢 Green / 🔴 Red).
-  * Right Dot: Peer online presence (🟢 Green / 🔴 Red).
+  * Right Dot: The call's phone, otherwise the phone shown (🟢 ready / 🟠 on another call / 🔴 not available). Hidden on the list.
 * **Zero Jargon:** Technical labels (`SVR`, `PEER`) are omitted from the UI to preserve complete visual camouflage as a clean "Reminder" app.
 
 ### 10.5 Settings Bottom Sheet (Zero-Pairing-Trap)
 * Opened from the settings button; a bottom sheet that closes on swipe-down from its header (beyond 25 % of its height or a fast flick), on back, or on tap outside.
-* Displays paired status and peer key fingerprint, server WebSocket URL editor (switch servers without unpairing; locked during an active call), audio output route, video quality (section 10.8), "Developer diagnostics" launcher, and a screen-lock-secured "Reset pairing" button.
+* With one phone, displays paired status and peer key fingerprint; with several, the phones with Rename and Remove. "Pair new phone" appears when no phone is waiting for approval and no call is running. Also has the server WebSocket URL editor (switch servers without unpairing; locked during an active call), audio output route, video quality (section 10.8), "Developer diagnostics" launcher, and a screen-lock-secured "Reset pairing" button, which affects every phone.
 
-### 10.6 7-Level Back-Gesture Hierarchy
+### 10.6 8-Level Back-Gesture Hierarchy
 * Priority 1: Close Developer Diagnostics Overlay.
 * Priority 2: Dismiss Settings Bottom Sheet.
 * Priority 3: Active Call $\rightarrow$ Try Picture-in-Picture (PiP), including while screen sharing starts or is active. If Android refuses PiP, Back moves the call to the background. Home also requests PiP during a call.
 * Priority 4: Outgoing Call Ringing $\rightarrow$ Cancel Call.
 * Priority 5: Incoming Call Ringing $\rightarrow$ Decline Call.
-* Priority 6: Pairing Steps in Progress $\rightarrow$ Return to Step 1.
-* Priority 7: Standby, Permissions, or Idle $\rightarrow$ Minimize to Home (`moveTaskToBack`).
+* Priority 6: One Phone's Screen $\rightarrow$ Phone List, with two or more saved phones.
+* Priority 7: Naming or Pairing $\rightarrow$ Back to the saved phones, or to setup when none is approved.
+* Priority 8: Standby, Permissions, or Idle $\rightarrow$ Minimize to Home (`moveTaskToBack`).
 
 ### 10.7 Call Screen (v2.0.0)
 Full UI rules live in `docs/ui/ui.md`; the implemented behaviour is:

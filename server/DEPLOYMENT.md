@@ -182,9 +182,15 @@ directvc pending
 # Approve the pairing:
 directvc approve <8-digit-code>
 ```
-*Output: `Approved keys updated successfully`*
+The pair is added to `~/.config/directvc/approved_pairs.json` with strict `0600` permissions. Other pairs are not changed.
 
-The two identity public keys are now permanently pinned to `~/.config/directvc/approved_keys.json` with strict `0600` permissions.
+### 5.4 List and Remove Pairs
+```bash
+directvc list                 # approved pairs with their IDs
+directvc revoke <pair-id>     # remove one pair
+directvc revoke               # remove every pair
+```
+This stops signaling and new calls within about 2 seconds. It does not end a call already in progress, because its media does not pass through the daemon.
 
 ---
 
@@ -219,3 +225,26 @@ From your local machine:
 curl -i https://your-dns-label.<region>.cloudapp.azure.com/ws
 ```
 *(Should return HTTP 400 or WebSocket upgrade response, confirming TLS and routing are active).*
+
+---
+
+## 7. Updating to 2.2 and Rolling Back
+
+Version 2.2 lets one phone have several pairs. Update the server first, then every phone.
+
+### Update
+```bash
+cp -a ~/.config/directvc ~/directvc-config-backup    # before installing the new binary
+```
+Then replace the binary as in section 6. The first start copies the existing pair from `approved_keys.json` into `approved_pairs.json`. Check it with `directvc list`.
+
+* An old app keeps working with another old app while it is in only one pair.
+* An old and an updated phone cannot call each other. Update both.
+
+### Roll Back
+Install the old binary again. It reads `approved_keys.json`, so it knows only the original pair, and none if a pair was removed under 2.2.
+
+This helps only phones that still have the old app. A 2.2 app shows everyone as not available on the old server and cannot call. Going back to the old app on such a phone means pairing again. So check calls after updating the server and before updating the phones.
+
+### Update Again After a Rollback
+If the old version changed the pair, its file replaces the pairs saved earlier, and the server prints a message. If the old version ended up with the same pair as before, 2.2 cannot tell that anything was removed. So **if you revoked a phone during the rollback, run `directvc list` and revoke its pairs again.**
