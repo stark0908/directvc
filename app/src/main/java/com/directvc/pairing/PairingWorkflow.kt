@@ -11,7 +11,11 @@ data class PairingModel(
     val code: String? = null,
     val reason: String? = null,
     val retrying: Boolean = false
-)
+) {
+    /** The pairing connection is in use, so the call connection must stay closed. */
+    val running: Boolean get() = phase !in setOf(PairingPhase.IDLE, PairingPhase.APPROVAL, PairingPhase.SAVE_FAILED,
+        PairingPhase.CLOSED, PairingPhase.FAILED, PairingPhase.INTERNAL_ERROR)
+}
 
 sealed class PairingEvent(open val id: String) {
     data class Start(override val id: String, val address: String) : PairingEvent(id)
@@ -60,10 +64,7 @@ fun reducePairing(state: PairingModel, event: PairingEvent): PairingTransition {
         phase = if (event.mismatch) PairingPhase.FAILED else PairingPhase.IDLE,
         reason = if (event.mismatch) "Codes didn't match – pairing cancelled" else null
     ), listOf(PairingEffect.Abort, PairingEffect.Disconnect))
-    if (state.phase in setOf(
-            PairingPhase.IDLE, PairingPhase.APPROVAL, PairingPhase.SAVE_FAILED,
-            PairingPhase.FAILED, PairingPhase.CLOSED, PairingPhase.INTERNAL_ERROR
-        )) return unchanged()
+    if (!state.running) return unchanged()
     return when (event) {
         is PairingEvent.Start -> unchanged()
         is PairingEvent.Authenticated -> PairingTransition(state.copy(

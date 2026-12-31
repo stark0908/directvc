@@ -1,6 +1,7 @@
 package com.directvc.ui
 
 import com.directvc.net.PeerPresence
+import com.directvc.pairing.PeerKey
 
 sealed class UiState {
 
@@ -27,6 +28,9 @@ sealed class UiState {
         data class AwaitingApproval(val code: String, val checking: Boolean = false) : Pairing()
         data class Failed(val reason: String) : Pairing()
     }
+
+    /** The phone is already saved as [name]. Leaving keeps that name. */
+    data class NamePhone(val key: PeerKey, val name: String) : UiState()
 
     // 3. Signaling Server Connection Gate
     data class ConnectingToServer(

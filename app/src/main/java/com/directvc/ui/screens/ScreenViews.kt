@@ -43,6 +43,7 @@ class ScreenViews(root: View) {
     val pairingActions: LinearLayout = root.findViewById(R.id.pairing_actions)
     val btnMatchCode: Button = root.findViewById(R.id.btn_match_code)
     val btnRejectCode: Button = root.findViewById(R.id.btn_reject_code)
+    val inputPhoneName: EditText = root.findViewById(R.id.input_phone_name)
     val terminalApprovalCard: LinearLayout = root.findViewById(R.id.terminal_approval_card)
     val tvApprovalCommand: TextView = root.findViewById(R.id.tv_approval_command)
     val btnCopyApproval: Button = root.findViewById(R.id.btn_copy_approval)

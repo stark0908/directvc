@@ -114,10 +114,15 @@ class ConnectionController(
         }
     }
 
-    fun sendRelay(to: PeerKey, data: String) {
+    fun sendRelay(to: PeerKey, data: String) = send { it.sendRelay(data, to) }
+
+    /** Only once the server has sent its list: servers before 2.2 refuse this message. */
+    fun sendUnpair(key: PeerKey) { if (state.peers != null) send { it.sendUnpair(key) } }
+
+    private fun send(message: (SignalingClient) -> Unit) {
         val expected = generation
         try {
-            client?.sendRelay(data, to)
+            client?.let(message)
         } catch (e: Exception) {
             failed(expected, e)
         }

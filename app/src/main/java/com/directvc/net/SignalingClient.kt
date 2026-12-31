@@ -173,6 +173,11 @@ class SignalingClient(
         webSocket?.send(JSONObject().put("v", 1).put("t", "status").put("busy", busy).toString())
     }
 
+    /** Ends this phone's pair with [key] on the server, approved or not. Safe to repeat. */
+    fun sendUnpair(key: PeerKey) {
+        webSocket?.send(JSONObject().put("v", 1).put("t", "unpair").put("key", key.encoded).toString())
+    }
+
     fun sendPairConfirm(keys: List<String>, nonces: List<String>, sig: String) {
         val json = JSONObject().apply {
             put("v", 1)

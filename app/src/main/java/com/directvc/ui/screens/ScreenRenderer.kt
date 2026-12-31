@@ -21,6 +21,7 @@ class ScreenRenderer(
 ) {
     private val permission = PermissionRequiredRenderer(views, dispatch)
     private val pairing = PairingRenderer(views, dispatch)
+    private val naming = NamePhoneRenderer(views, dispatch)
     private val server = ConnectingToServerRenderer(views, dispatch)
     private val standby = StandbyRenderer(views, dispatch)
     private val outgoing = OutgoingCallRenderer(views, dispatch, chrome)
@@ -59,6 +60,7 @@ class ScreenRenderer(
             is UiState.Connecting -> connecting.render(model)
             is UiState.InCall -> call.render(model)
             is UiState.CallEnded -> ended.render(model)
+            is UiState.NamePhone -> naming.render(model)
             is UiState.Error -> error.render(model)
         }
         if (enteringCall && views.rootContainer.isLaidOut && !(model.state as UiState.InCall).isInPictureInPicture && views.rootContainer.motionEnabled()) {
@@ -128,7 +130,7 @@ class ScreenRenderer(
         callStatusContainer.visibility = if (inCall == null) View.GONE else View.VISIBLE
         // pbConnecting is set by each screen: hiding and re-showing it here restarted its spin on every render.
         listOf(peerAvatarContainer, ivStatusIcon, pairingContainer,
-            btnStartPairing, tvPairingCode, tvPairingInstructions, pairingActions,
+            btnStartPairing, inputPhoneName, tvPairingCode, tvPairingInstructions, pairingActions,
             terminalApprovalCard, tvAwaitingApproval, btnStateAction, btnStartCall,
             btnResetPairing, btnCancelOutgoingCall, incomingCallActions, controlsLayout,
             tvCallTimer, ivRemoteMuteIndicator, pbNetworkDrop,
@@ -151,6 +153,10 @@ class ScreenRenderer(
         tvWaitingText.text = ""
         tvWaitingSubtext.text = ""
         tvPairingCode.text = ""
+        if (state !is UiState.NamePhone) {
+            inputPhoneName.tag = null
+            inputPhoneName.setText("")
+        }
         tvApprovalCommand.text = ""
         tvAwaitingApproval.text = ""
         tvCallEndedDuration.text = ""

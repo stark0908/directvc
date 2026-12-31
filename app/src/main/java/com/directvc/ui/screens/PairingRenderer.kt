@@ -190,7 +190,7 @@ internal class PairingRenderer(private val views: ScreenViews, private val dispa
                         UiState.Pairing.SaveFailed -> dispatch(UiAction.RetryPairingSave)
                         UiState.Pairing.DamagedRecord -> dispatch(UiAction.ResetPairing)
                         UiState.Pairing.ServerRejected -> dispatch(UiAction.Reconnect)
-                        UiState.Pairing.InternalError -> dispatch(UiAction.ShowPairing)
+                        UiState.Pairing.InternalError -> dispatch(UiAction.LeavePairing)
                         else -> dispatch(UiAction.StartPairing)
                     }
                 }

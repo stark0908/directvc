@@ -1,5 +1,7 @@
 package com.directvc.ui
 
+import com.directvc.pairing.PeerKey
+
 sealed class UiAction {
     data class RequestPermissions(val openSettings: Boolean) : UiAction()
     object StartPairing : UiAction()
@@ -9,6 +11,11 @@ sealed class UiAction {
     object RetryPairingSave : UiAction()
     object ResetPairing : UiAction()
     object ShowPairing : UiAction()
+    object LeavePairing : UiAction()
+    data class RenamePhone(val key: PeerKey, val name: String) : UiAction()
+    /** The phone whose screen is shown when [key] is null. */
+    data class RemovePhone(val key: PeerKey? = null) : UiAction()
+    object ShowIdle : UiAction()
     object RetryIdentity : UiAction()
     object Close : UiAction()
     object Reconnect : UiAction()

@@ -133,7 +133,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_12"
                 android:background="@drawable/bg_secondary_button"
-                android:text="@string/reset_pairing_2"
+                android:text="@string/remove_phone"
                 android:visibility="gone"
                 android:textAppearance="@style/TextAppearance.DirectVC.Status"
                 style="@style/Widget.DirectVC.Secondary"

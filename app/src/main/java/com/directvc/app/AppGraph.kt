@@ -139,10 +139,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     /** The phone whose idle screen is shown. Never used to route a running call. */
     private val viewedPeer: PeerRecord? get() = navigation.viewed ?: pairingManager.book()?.peers?.firstOrNull()
     val navigation = PhoneNavigation { pairingManager.book() }
+    private val idleScreens = IdleScreens(pairingManager, pairingConnectionController, navigation, appPresenter, storage,
+        { connection }, { callController.state })
     /** The phone of the running call, or null. */
     private val callPeer: PeerKey? get() = callController.state.takeIf { it.isLive }?.peer
-    /** The other side of the last call, until the server shows it free: it may not know yet that the call ended. */
-    private var lastCallPeer: PeerKey? = null
     private val connection: ConnectionModel get() = signalingClient?.state ?: ConnectionModel()
     private val activeCallAttemptId: String? get() = callController.state.attemptId
     private val currentUiState: UiState get() = screen.value
@@ -167,11 +167,22 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             runOnUiThread { debugStatus.set(status) }
         }
         pairingController.observe { model ->
-            if (model.phase != PairingPhase.IDLE || currentUiState is UiState.Pairing) {
-                setUiState(model.screen())
-                if (model.phase == PairingPhase.APPROVAL) startCallFlow()
+            when (model.phase) {
+                PairingPhase.APPROVAL -> {
+                    showSavedPhone()
+                    startCallFlow()
+                }
+                PairingPhase.IDLE -> if (currentUiState is UiState.Pairing) setUiState(idleState())
+                else -> setUiState(model.screen())
             }
         }
+    }
+    /** After saving. A name only tells several phones apart, so the first one is not asked for. */
+    private fun showSavedPhone() {
+        val paired = pairingManager.pairedPhone()?.takeIf { !it.approved }
+        paired?.let { navigation.open(it.key) }
+        setUiState(if (paired != null && pairingManager.book()?.peers.orEmpty().size > 1)
+            UiState.NamePhone(paired.key, paired.name) else idleState())
     }
     fun requestUi(request: UiRequest) { uiRequest.set(request) }
     fun consumeUiRequest(request: UiRequest): Boolean {
@@ -217,7 +228,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         foreground = visible
         if (visible) {
             refreshMediaPermissions()
-            if (pairingManager.isPairedAndLocked()) signalingClient?.connect()
+            if (pairingManager.isPairedAndLocked() && !pairingController.state.running) signalingClient?.connect()
         } else if (!replacing && callController.state.phase in setOf(CallPhase.IDLE, CallPhase.ENDED)) {
             pairingController.cancel()
             signalingClient?.disconnect()
@@ -246,36 +257,13 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         return String.format(java.util.Locale.ROOT, "%02d:%02d", total / 60, total % 60)
     }
 
-    /** The viewed phone's screen while no call is running, worked out from current facts each time. */
-    fun idleState(title: String = "User is Online", message: String = "Ready for a new direct call."): UiState {
-        val peer = viewedPeer ?: return pairingConnectionController.blockingState() ?: UiState.Pairing.EnterAddress
-        if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "")
-        if (connection.rejects(peer.key)) return UiState.Pairing.ServerRejected
-        val interrupted = isInterrupted(peer.key)
-        val presentation = appPresenter.standby(peer.key, connection.presence(peer.key), title, message)
-        return UiState.Standby(
-            peerLabel = presentation.title,
-            substatus = if (canCall(peer.key) && interrupted && !appPresenter.hasOutcome(peer.key)) {
-                "Previous call was interrupted. Rejoin to start a fresh secure session."
-            } else presentation.message,
-            presence = presentation.presence,
-            canCall = canCall(peer.key),
-            actionText = if (interrupted) "Rejoin" else "Start Call",
-        )
-    }
-
-    /** This app died during a call with that phone. */
-    private fun isInterrupted(peer: PeerKey): Boolean = storage.getCallAttempt()?.peer == peer &&
-        callController.state.let { it.phase == CallPhase.IDLE && (it.outcome == null || it.peer != peer) }
-
-    /** After a broken call the other phone may still be in it, so it can be called while busy. */
-    private fun canCall(peer: PeerKey): Boolean = when (connection.presence(peer)) {
-        PeerPresence.READY -> true
-        PeerPresence.BUSY -> isInterrupted(peer) || peer == lastCallPeer
-        PeerPresence.OFFLINE -> false
-    }
+    /** The screen while no call is running, worked out from current facts each time. */
+    fun idleState(title: String = "User is Online", message: String = "Ready for a new direct call."): UiState =
+        idleScreens.current(title, message)
 
     /** Only idle and connecting screens follow the server; a call, an error or a pairing step stays. */
+    private fun showIdle() { if (currentUiState !is UiState.NamePhone) setUiState(idleState()) }
+
     private fun refreshIdleScreen() {
         if (callController.state.phase == CallPhase.IDLE && (currentUiState is UiState.Standby ||
                 currentUiState is UiState.ConnectingToServer || currentUiState is UiState.Connecting ||
@@ -311,10 +299,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
     fun onPermissionsReady() {
         if (showPairingProblem()) return
-        if (pairingController.state.phase in setOf(PairingPhase.CONNECTING, PairingPhase.WAITING,
-                PairingPhase.STARTING, PairingPhase.COMMIT, PairingPhase.CHECKING_COMMIT,
-                PairingPhase.REVEAL, PairingPhase.CHECKING_REVEAL, PairingPhase.COMPARE,
-                PairingPhase.SIGNING, PairingPhase.CONFIRMING, PairingPhase.SAVING)) {
+        if (pairingController.state.running) {
             setUiState(pairingController.state.screen())
             return
         }
@@ -393,20 +378,20 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun startPairingFlow() {
         if (!requireCallPermissions()) return
         if (showPairingProblem()) return
+        if (callController.state.isLive) return
+        val waiting = pairingManager.book()?.peers.orEmpty().filter { !it.approved }
+        if (waiting.isNotEmpty() && pairingConnectionController.pendingApproval() == null) {
+            navigation.open(waiting.first().key) // finish or remove that one first
+            setUiState(idleState())
+            return
+        }
         cancelApprovalCheck()
         requestUi(UiRequest.BATTERY)
         if (!ensureIdentityKeyOrHandleMissing()) return
 
-        if (pairingManager.isPairedAndLocked()) {
-            if (!storage.isServerApproved()) {
-                if (!pairingManager.resetPairing()) {
-                    showPairingProblem()
-                    return
-                }
-            } else {
-                requestUi(UiRequest.RESET)
-                return
-            }
+        if (waiting.isNotEmpty() && !pairingManager.resetPairing()) {
+            showPairingProblem()
+            return
         }
 
         val serverUrl = storage.getServerUrl()
@@ -415,15 +400,38 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             return
         }
 
-        signalingClient?.disconnect()
-        signalingClient = null
+        leaveEndedCall()
+        signalingClient?.disconnect() // other phones see this one as offline until pairing is over
         pairingController.start(java.util.UUID.randomUUID().toString(), serverUrl)
     }
 
-    fun cancelPairing() {
+    /** Back to the saved phones, or to the setup screen when none is approved. */
+    fun leavePairing() {
         cancelApprovalCheck()
         pairingController.cancel()
         signalingClient?.disconnect()
+        if (showPairingProblem()) return
+        if (pairingManager.isPairedAndLocked() && pairingConnectionController.pendingApproval() == null) startCallFlow()
+        else setUiState(UiState.Pairing.EnterAddress)
+    }
+
+    private fun leaveEndedCall() {
+        val ended = callController.state.takeIf { it.phase == CallPhase.ENDED } ?: return
+        ended.attemptId?.let { callController.dispatch(CallEvent.Dismiss(it)) }
+        releaseCallOwners()
+    }
+
+    fun removePhone(key: PeerKey) {
+        if (callController.state.isLive) return
+        if (!pairingManager.removePhone(key)) {
+            showPairingProblem()
+            return
+        }
+        appPresenter.dismissOutcome(key)
+        signalingClient?.sendUnpair(key)
+        if (!pairingConnectionController.hasWaitingPhone()) cancelApprovalCheck()
+        leaveEndedCall()
+        setUiState(idleState())
     }
 
     fun showPairingProblem(): Boolean {
@@ -438,7 +446,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         when (pairingManager.retrySave()) {
             PairingWrite.Clear -> startPairingFlow()
             PairingWrite.ResetIdentity -> finishIdentityReset()
-            is PairingWrite.Save -> onPermissionsReady()
+            is PairingWrite.Save -> {
+                showSavedPhone()
+                onPermissionsReady()
+            }
             null -> showPairingProblem()
         }
     }
@@ -475,7 +486,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             return
         }
 
-        if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+        if (pairingController.state.running) pairingController.cancel()
+        if (currentUiState !is UiState.Pairing.AwaitingApproval && currentUiState !is UiState.NamePhone) {
             setUiState(UiState.Connecting("Connecting to server…"))
         }
         callStateMachine.transitionTo(CallState.WAITING_FOR_SERVER)
@@ -656,12 +668,12 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
             when (newState) {
                 CallState.WAITING_FOR_SERVER -> {
-                    if (currentUiState !is UiState.Pairing.AwaitingApproval) {
+                    if (currentUiState !is UiState.Pairing.AwaitingApproval && currentUiState !is UiState.NamePhone) {
                         setUiState(pairingConnectionController.pendingApproval() ?: UiState.ConnectingToServer(0, storage.getServerUrl()))
                     }
                 }
                 CallState.WAITING_FOR_PEER -> {
-                    if (currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) setUiState(idleState())
+                    if (currentUiState !is UiState.OutgoingCall && currentUiState !is UiState.IncomingCall) showIdle()
                 }
                 CallState.HANDSHAKE -> {
                     setUiState(UiState.Connecting("Authenticating with User…"))
@@ -714,6 +726,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             scheduleApprovalCheck()
             return
         }
+        if (viewedPeer == null || currentUiState is UiState.NamePhone) return
         // A ringing call keeps its buttons: the connection may be back in a moment.
         if (callController.state.phase in setOf(CallPhase.OUTGOING, CallPhase.INCOMING, CallPhase.ENDED, CallPhase.TERMINATING)) return
         if (recoveryCoordinator?.onServerUnreachable(error) != false) {
@@ -745,19 +758,20 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             recoveryCoordinator?.flushPendingRecoveryPayloadsIfReady()
             if (callStateMachine.currentState in setOf(CallState.WAITING_FOR_SERVER, CallState.WAITING_FOR_PEER)) {
                 callStateMachine.transitionTo(CallState.WAITING_FOR_PEER)
-                if (callController.state.phase == CallPhase.IDLE) setUiState(idleState())
+                if (callController.state.phase == CallPhase.IDLE) showIdle()
             }
         }
     }
 
     override fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) {
         runOnUiThread {
-            val wasWaiting = viewedPeer?.approved == false
+            val wasWaiting = pairingConnectionController.hasWaitingPhone()
             pairingConnectionController.onPeersListed(peers.keys)
             if (showPairingProblem()) return@runOnUiThread
             updatePresenceDots(serverConnected = true)
-            if (connection.presence(lastCallPeer) == PeerPresence.READY) lastCallPeer = null
-            if (wasWaiting && viewedPeer?.approved == true) {
+            idleScreens.onPeers()
+            pairingConnectionController.removedPhones(peers.keys).forEach { signalingClient?.sendUnpair(it) }
+            if (wasWaiting && !pairingConnectionController.hasWaitingPhone()) {
                 Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
             }
             if (callPeer?.let { it in connection.peers?.left.orEmpty() } == true) onCallPeerLeft()
@@ -809,11 +823,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 if (call.phase in setOf(CallPhase.OUTGOING, CallPhase.INCOMING)) {
                     call.attemptId?.let { callController.dispatch(CallEvent.PeerUnavailable(it)) }
                 }
-                if (viewedPeer != null) {
-                    if (callController.state.phase == CallPhase.IDLE) setUiState(idleState())
-                    return@runOnUiThread
-                }
-                showErrorState("Key Not Approved", "This device is not approved by server.", "Pair Again", UiAction.PairAgain)
+                if (callController.state.phase == CallPhase.IDLE) showIdle()
                 return@runOnUiThread
             }
             showErrorState("Authentication Failed", reason, "Pair Again", UiAction.PairAgain)
@@ -865,7 +875,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         if (!requireCallPermissions()) return
         if (showPairingProblem()) return
         val peer = viewedPeer ?: return
-        val allowed = canCall(peer.key)
+        val allowed = idleScreens.canCall(peer.key)
         if (allowed && callController.state.phase in setOf(CallPhase.IDLE, CallPhase.ENDED)) beginCallOwners()
         callController.dispatch(CallEvent.Start(CryptoUtils.toBase64Url(CryptoUtils.generateRandomNonce(16)), peer.key, allowed))
     }
@@ -885,6 +895,13 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             }
             UiAction.RetryPairingSave -> retryPairingSave()
             UiAction.ShowPairing -> showPairingUi()
+            UiAction.LeavePairing -> leavePairing()
+            UiAction.ShowIdle -> setUiState(idleState())
+            is UiAction.RenamePhone -> {
+                pairingManager.renamePhone(action.key, action.name)
+                if (!showPairingProblem()) setUiState(idleState())
+            }
+            is UiAction.RemovePhone -> Unit // the activity asks for the screen lock first
             UiAction.RetryIdentity -> if (ensureIdentityKeyOrHandleMissing()) onPermissionsReady()
             UiAction.Close -> requestUi(UiRequest.CLOSE)
             UiAction.Reconnect -> startCallFlow()
@@ -920,7 +937,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 callController.state.attemptId == action.attemptId) {
                 action.attemptId?.let { callController.dispatch(CallEvent.Dismiss(it)) }
                 releaseCallOwners()
-                if (viewedPeer?.let { canCall(it.key) } == true) sendCallRequest() else startCallFlow()
+                if (viewedPeer?.let { idleScreens.canCall(it.key) } == true) sendCallRequest() else startCallFlow()
             }
         }
     }
@@ -967,7 +984,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     }
 
     fun renderCallModel(model: CallModel) {
-        if (model.phase == CallPhase.ENDED) lastCallPeer = model.peer
+        idleScreens.onCallChanged(model)
         signalingClient?.busy = model.isLive
         if (!model.isLive && model.outcome != null) model.peer?.let { peer ->
             navigation.open(peer) // after a call, its phone's screen

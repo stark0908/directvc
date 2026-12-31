@@ -39,7 +39,11 @@
     <string name="duration_00_00_user">Duration: 00:00</string>
     <string name="action_continue">Continue</string>
     <string name="start_call">Start call</string>
-    <string name="reset_pairing_2">Reset pairing</string>
+    <string name="remove_phone">Remove phone</string>
+    <string name="phone_name">Phone name</string>
+    <string name="name_this_phone">Name this phone</string>
+    <string name="name_this_phone_detail">The name stays on this phone and is never sent.</string>
+    <string name="save_name">Save name</string>
     <string name="cancel_call">Cancel call</string>
     <string name="decline_call">Decline call</string>
     <string name="accept_call">Accept call</string>
@@ -92,7 +96,7 @@
     <string name="retry_saving_before_continuing">Retry saving before continuing.</string>
     <string name="confirm_your_screen_lock_to_reset_and_pair_again">Confirm your screen lock to reset and pair again.</string>
     <string name="an_internal_pairing_error_occurred_return_to_setup_to_recover">Return to setup and try again.</string>
-    <string name="check_again_or_confirm_your_screen_lock_to_reset_pairing">Check again, or confirm your screen lock to reset pairing.</string>
+    <string name="check_again_or_confirm_your_screen_lock_to_reset_pairing">Check again, or remove this phone and pair it again.</string>
     <string name="retry_saving">Retry saving</string>
     <string name="reset_and_pair_again">Reset and pair again</string>
     <string name="check_again">Check again</string>

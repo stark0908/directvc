@@ -24,7 +24,7 @@ class PairingController(
     fun observe(observer: (PairingModel) -> Unit): () -> Unit = model.observe(observer)
 
     fun start(id: String, address: String): Boolean {
-        if (manager.hasSaveFailure() || manager.recordStatus() != PairingRecordStatus.UNPAIRED) return false
+        if (!manager.canStartPairing()) return false
         dispatch(PairingEvent.Start(id, address))
         return true
     }
@@ -42,7 +42,7 @@ class PairingController(
                 val nextEvent = events.removeFirst()
                 val previous = state
                 if (nextEvent is PairingEvent.Start) {
-                    if (manager.hasSaveFailure() || manager.recordStatus() != PairingRecordStatus.UNPAIRED) continue
+                    if (!manager.canStartPairing()) continue
                     previous.attemptId?.let { cleanup(it) }
                 }
                 val transition = reducePairing(previous, nextEvent)
@@ -50,7 +50,7 @@ class PairingController(
                 val violation = pairingInvariant(transition.state) ?: when {
                     transition.state.phase == PairingPhase.COMPARE && manager.state != PairingState.COMPARE_CODE -> "P_PROTOCOL"
                     transition.state.phase == PairingPhase.CONFIRMING && manager.state != PairingState.CONFIRMING -> "P_PROTOCOL"
-                    transition.state.phase == PairingPhase.APPROVAL && !manager.isPairedAndLocked() -> "P_RECORD"
+                    transition.state.phase == PairingPhase.APPROVAL && manager.pairedPhone() == null -> "P_RECORD"
                     transition.state.phase == PairingPhase.SAVE_FAILED && !manager.hasSaveFailure() -> "P_SAVE"
                     else -> null
                 }

@@ -59,9 +59,10 @@ class UiVerificationTest {
         val code = mainActivityFile!!.readText()
 
         // Button click must invoke requestResetWithScreenLock
-        assertTrue(code.contains("btnResetPairing.setOnClickListener { requestResetWithScreenLock() }"))
+        assertTrue(code.contains("UiAction.ResetPairing -> requestResetWithScreenLock()"))
+        assertTrue("Removing one phone is protected too", code.contains("?.let(::requestRemoveWithScreenLock)"))
 
-        val resetBlock = code.substringAfter("private fun requestResetWithScreenLock() {")
+        val resetBlock = code.substringAfter("private fun requestScreenLock(")
             .substringBefore("fun executeReset()")
 
         assertTrue("Must query isDeviceSecure", resetBlock.contains("keyguardManager?.isDeviceSecure"))
@@ -119,9 +120,7 @@ class UiVerificationTest {
 
     @Test
     fun testInterruptedCallHintIsPresented() {
-        val owner = File("src/main/java/com/directvc/app/AppGraph.kt").readText()
-        val standbyBlock = owner.substringAfter("fun idleState(")
-            .substringBefore("private fun refreshIdleScreen(")
+        val standbyBlock = File("src/main/java/com/directvc/app/IdleScreens.kt").readText()
         val standbyRenderBlock = File("src/main/java/com/directvc/ui/screens/StandbyRenderer.kt").readText()
 
         assertTrue(standbyBlock.contains("storage.getCallAttempt()?.peer == peer &&"))

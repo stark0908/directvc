@@ -74,6 +74,24 @@ class PairingManager(
     /** Every saved phone, or null while the data is damaged or a save has not finished. */
     fun book(): PeerBook? = if (hasSaveFailure()) null else (storage.getPeerBook() as? PeerBookRead.Ok)?.book
 
+    /** Other phones may be paired already, but only one can wait for approval at a time. */
+    fun canStartPairing(): Boolean = book()?.peers?.all { it.approved } == true
+
+    /** The phone that the last completed pairing saved. */
+    fun pairedPhone(): PeerRecord? = peerPublicKey?.let { book()?.find(PeerKey.of(it)) }
+
+    fun renamePhone(key: PeerKey, name: String): Boolean {
+        val book = book() ?: return false
+        val renamed = book.renamed(key, name) ?: return false
+        return renamed == book || persist(PairingWrite.Save(renamed))
+    }
+
+    /** Every other phone stays as it is. True unless saving failed. */
+    fun removePhone(key: PeerKey): Boolean {
+        val book = book() ?: return false
+        return book.find(key) == null || persist(PairingWrite.Save(book.removed(key)))
+    }
+
     /** Approves the waiting phones that the server lists. True unless saving failed. */
     fun saveServerApproval(listed: Set<PeerKey>): Boolean {
         val book = book() ?: return false
@@ -83,14 +101,14 @@ class PairingManager(
 
     /**
      * Start the pairing procedure. Generates fresh random 32-byte nonce and commit.
-     * Refuses pairing if already paired.
+     * Refuses while another phone still waits for approval.
      */
     fun startPairing(): ByteArray {
         check(!hasSaveFailure()) { "Pairing couldn't be saved" }
         check(recordStatus() != PairingRecordStatus.DAMAGED) { "Pairing data is damaged" }
-        if (isPairedAndLocked()) {
+        if (!canStartPairing()) {
             state = PairingState.FAILED
-            failureReason = "Device is already paired. Reset required before pairing."
+            failureReason = "Another phone is waiting for approval."
             throw IllegalStateException(failureReason)
         }
 

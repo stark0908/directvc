@@ -7,8 +7,9 @@ class PairingConnectionController(
     private val pairingManager: PairingManager,
     private val storage: AppStorage
 ) {
-    private data class ResetRequest(val record: PairingRecord, val phase: PairingState, val nonce: ByteArray)
+    private class ResetRequest(val book: PeerBookRead, val phase: PairingState, val nonce: ByteArray)
     private var resetRequest: ResetRequest? = null
+    private var removeRequest: PeerKey? = null
 
     fun blockingState(): UiState.Pairing? = when {
         pairingManager.hasSaveFailure() -> UiState.Pairing.SaveFailed
@@ -16,21 +17,29 @@ class PairingConnectionController(
         else -> null
     }
 
-    fun requiresScreenLockForPairAgain(): Boolean = pairingManager.recordStatus() in
-        setOf(PairingRecordStatus.APPROVED, PairingRecordStatus.DAMAGED)
+    fun requiresScreenLockForPairAgain(): Boolean =
+        pairingManager.recordStatus() == PairingRecordStatus.DAMAGED || pairingManager.book()?.peers.orEmpty().any { it.approved }
 
     fun beginReset(): Boolean {
-        if (pairingManager.hasSaveFailure() || resetRequest != null) return false
-        val record = storage.getPairingRecord()
-        resetRequest = ResetRequest(record.copy(pinnedPeerKey = record.pinnedPeerKey?.copyOf()),
-            pairingManager.state, pairingManager.localNonce.copyOf())
+        if (pairingManager.hasSaveFailure() || resetRequest != null || removeRequest != null) return false
+        resetRequest = ResetRequest(storage.getPeerBook(), pairingManager.state, pairingManager.localNonce.copyOf())
         return true
     }
+
+    /** Asks to remove one phone. It happens only if the screen lock is confirmed. */
+    fun beginRemove(key: PeerKey): Boolean {
+        if (resetRequest != null || removeRequest != null || pairingManager.book()?.find(key) == null) return false
+        removeRequest = key
+        return true
+    }
+
+    /** The phone to remove, once. Null when the request was not a removal or was not confirmed. */
+    fun completeRemove(confirmed: Boolean): PeerKey? = removeRequest.also { removeRequest = null }.takeIf { confirmed }
 
     fun completeReset(confirmed: Boolean): Boolean {
         val request = resetRequest ?: return false
         resetRequest = null
-        if (!confirmed || !request.record.matches(storage.getPairingRecord()) ||
+        if (!confirmed || request.book != storage.getPeerBook() ||
             request.phase != pairingManager.state || !request.nonce.contentEquals(pairingManager.localNonce)) return false
         return pairingManager.resetIdentityAndPairing()
     }
@@ -38,9 +47,6 @@ class PairingConnectionController(
     fun onAuthenticated(mode: String): UiState.Pairing? {
         blockingState()?.let { return it }
         if (mode == "pair") return UiState.Pairing.WaitingForPeer
-        if (mode == "call" && !pairingManager.isPairedAndLocked()) {
-            return UiState.Pairing.Failed("Pairing is required before server approval.")
-        }
         return null
     }
 
@@ -49,6 +55,13 @@ class PairingConnectionController(
         blockingState()?.let { return it }
         return if (pairingManager.saveServerApproval(listed)) null else UiState.Pairing.SaveFailed
     }
+
+    /**
+     * Listed phones that are not saved here: removed while offline, or approved after their
+     * removal. The saved list is the truth, so the server is told to drop them.
+     */
+    fun removedPhones(listed: Set<PeerKey>): Set<PeerKey> =
+        pairingManager.book()?.let { book -> listed.filter { book.find(it) == null }.toSet() }.orEmpty()
 
     fun hasWaitingPhone(): Boolean = pairingManager.book()?.peers.orEmpty().any { !it.approved }
 
@@ -71,6 +84,6 @@ class PairingConnectionController(
 
     fun onPairingDone(): UiState.Pairing {
         if (!pairingManager.onPairingDone()) return UiState.Pairing.SaveFailed
-        return pendingApproval()!!
+        return UiState.Pairing.AwaitingApproval(pairingManager.derivedCode ?: "")
     }
 }

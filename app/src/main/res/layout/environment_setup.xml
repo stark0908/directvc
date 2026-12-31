@@ -20,6 +20,22 @@
         android:textAppearance="@style/TextAppearance.DirectVC.Body"
         style="@style/Widget.DirectVC.Primary"
         android:textAllCaps="false" />
+    <EditText
+        android:id="@+id/input_phone_name"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/primary_height"
+        android:background="@drawable/bg_card_subtle"
+        android:hint="@string/phone_name"
+        android:imeOptions="actionDone"
+        android:importantForAutofill="no"
+        android:inputType="textPersonName|textCapWords"
+        android:maxLength="24"
+        android:paddingStart="@dimen/space_16"
+        android:paddingEnd="@dimen/space_16"
+        android:singleLine="true"
+        android:textColor="@color/text_primary"
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.DirectVC.Body" />
     <TextView
         android:id="@+id/tv_pairing_code"
         android:layout_width="wrap_content"

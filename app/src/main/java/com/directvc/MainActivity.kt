@@ -77,7 +77,6 @@ class MainActivity : AppCompatActivity() {
     private fun onPermissionsReady() = graph.onPermissionsReady()
     private fun getFormattedCallDuration() = graph.getFormattedCallDuration()
     private fun startPairingFlow() = graph.startPairingFlow()
-    private fun cancelPairing() = graph.cancelPairing()
     private fun showPairingProblem() = graph.showPairingProblem()
     private fun finishIdentityReset() = graph.finishIdentityReset()
     private fun startCallFlow() = graph.startCallFlow()
@@ -98,6 +97,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {}
             } else checkPermissionsAndStart()
             UiAction.ResetPairing -> requestResetWithScreenLock()
+            is UiAction.RemovePhone -> (action.key ?: graph.navigation.viewed?.key)?.let(::requestRemoveWithScreenLock)
             else -> graph.dispatchUiAction(action)
         }
     }
@@ -147,8 +147,10 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            executeReset()
+            val removed = pairingConnectionController.completeRemove(confirmed = true)
+            if (removed != null) graph.removePhone(removed) else executeReset()
         } else {
+            pairingConnectionController.completeRemove(confirmed = false)
             pairingConnectionController.completeReset(confirmed = false)
         }
     }
@@ -236,7 +238,7 @@ class MainActivity : AppCompatActivity() {
             clipboard?.setPrimaryClip(clip)
             Toast.makeText(this, "Copied approval command to clipboard", Toast.LENGTH_SHORT).show()
         }
-        views.btnResetPairing.setOnClickListener { requestResetWithScreenLock() }
+        views.btnResetPairing.setOnClickListener { dispatchUiAction(UiAction.RemovePhone()) }
 
         views.btnMute.setOnClickListener {
             chrome.scheduleControlsAutoHide()
@@ -424,11 +426,15 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
-                // Priority 6: Pairing Steps in Progress -> Return to Step 1
-                if (currentUiState is UiState.Pairing && currentUiState != UiState.Pairing.EnterAddress) {
-                    cancelPairing()
-                    if (showPairingProblem()) return
-                    setUiState(UiState.Pairing.EnterAddress)
+                // Priority 6: Leave naming or pairing. A phone waiting among others, or refused, is not a pairing step.
+                if (currentUiState is UiState.NamePhone) {
+                    dispatchUiAction(UiAction.ShowIdle)
+                    return
+                }
+                if (currentUiState is UiState.Pairing && currentUiState != UiState.Pairing.EnterAddress &&
+                    currentUiState != UiState.Pairing.ServerRejected && !(currentUiState is UiState.Pairing.AwaitingApproval &&
+                        pairingConnectionController.pendingApproval() == null)) {
+                    graph.leavePairing()
                     return
                 }
 
@@ -688,13 +694,29 @@ class MainActivity : AppCompatActivity() {
             showPairingProblem()
             return
         }
+        requestScreenLock("Reset Identity & Pairing",
+            "Confirm screen lock to reset. This removes every paired phone, and each of them must pair with this one again.",
+            pairingConnectionController::beginReset)
+    }
+
+    private fun requestRemoveWithScreenLock(key: PeerKey) {
+        if (callController.state.isLive || showPairingProblem()) return
+        val phone = pairingManager.book()?.find(key) ?: return
+        val name = if (pairingManager.book()?.peers.orEmpty().size > 1) phone.name else "this phone"
+        requestScreenLock("Remove $name", "Confirm screen lock to remove $name. To call each other again, you must pair again.") {
+            pairingConnectionController.beginRemove(key)
+        }
+    }
+
+    /** [begin] records what the lock protects. Its result arrives in [resetLockLauncher]. */
+    private fun requestScreenLock(title: String, message: String, begin: () -> Boolean) {
         val previousState = currentUiState
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isSecure = keyguardManager?.isDeviceSecure ?: false
         if (!isSecure) {
             showErrorState(
                 "Screen Lock Required",
-                "DirectVC requires a device screen lock (PIN, pattern, or password) to reset identity keys. Set a screen lock in Android Settings before resetting.",
+                "DirectVC requires a device screen lock (PIN, pattern, or password) to remove phones or reset. Set one in Android Settings first.",
                 "Back",
                 UiAction.RestoreScreen(previousState)
             )
@@ -702,15 +724,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         val confirmIntent = keyguardManager?.createConfirmDeviceCredentialIntent(
-            "Reset Identity & Pairing",
-            "Confirm screen lock to reset. Both phones must reset their pairing to pair again."
+            title, message
         )
 
         if (confirmIntent != null) {
-            if (!pairingConnectionController.beginReset()) return
+            if (!begin()) return
             try {
                 resetLockLauncher.launch(confirmIntent)
             } catch (e: Exception) {
+                pairingConnectionController.completeRemove(confirmed = false)
                 pairingConnectionController.completeReset(confirmed = false)
                 com.directvc.log.DeviceLog.logError("ScreenLock", e.javaClass.simpleName)
                 showErrorState("Screen Lock Unavailable", "Unable to authenticate device screen lock.", "Back", UiAction.RestoreScreen(previousState))

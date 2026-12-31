@@ -49,6 +49,38 @@ class PhoneRig(vararg paired: OtherPhone, waiting: List<OtherPhone> = emptyList(
     val screen: UiState get() = graph.screen.value
     fun receive(json: JSONObject) = client.wsListener.onMessage(sockets.last(), json.put("v", 1).toString())
 
+    /** Runs a whole pairing with [phone] up to the point where the server says it is done. */
+    fun pair(phone: OtherPhone, finish: Boolean = true): MockWebSocket {
+        lateinit var listener: com.directvc.net.SignalingListener
+        val socket = MockWebSocket()
+        val factory: (String, com.directvc.net.SignalingListener) -> SignalingClient = { url, it ->
+            listener = it
+            SignalingClient(url, graph.identitySigner, "pair", it, postRunner = { run -> run.run() }).also { client ->
+                client.webSocketFactory = { _, _ -> socket }
+            }
+        }
+        graph.pairingController.javaClass.getDeclaredField("clientFactory").apply { isAccessible = true }
+            .set(graph.pairingController, factory)
+        graph.dispatchUiAction(UiAction.StartPairing)
+        listener.onAuthOk()
+        listener.onPairReady()
+        val other = com.directvc.pairing.PairingManager(phone.signer, com.directvc.pairing.InMemoryAppStorage())
+        val commit = other.startPairing()
+        val reveal = other.onPeerCommitmentReceived(graph.pairingManager.localCommitment)
+        fun relay(json: JSONObject) = listener.onRelayMessageReceived(CryptoUtils.toBase64Url(json.toString().toByteArray()))
+        relay(JSONObject().put("t", "commit").put("c", CryptoUtils.toBase64Url(commit)))
+        relay(JSONObject().put("t", "reveal").put("key", CryptoUtils.toBase64Url(reveal.first))
+            .put("nonce", CryptoUtils.toBase64Url(reveal.second)))
+        if (finish) {
+            graph.pairingController.dispatch(com.directvc.pairing.PairingEvent.Match(graph.pairingController.state.attemptId!!))
+            listener.onPairDone()
+        }
+        return socket
+    }
+
+    fun unpairs(): List<PeerKey> = sockets.last().sentMessages.map { JSONObject(it) }
+        .filter { it.getString("t") == "unpair" }.map { PeerKey.of(CryptoUtils.fromBase64Url(it.getString("key"))) }
+
     fun login() {
         graph.startCallFlow()
         receive(JSONObject().put("t", "auth_ok"))
