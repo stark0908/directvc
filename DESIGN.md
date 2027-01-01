@@ -4,11 +4,11 @@
 * **Device A:** OnePlus 12R (Qualcomm Snapdragon 8 Gen 2 / SM8550-AB)
 * **Device B:** Samsung Galaxy S24 (Qualcomm Snapdragon 8 Gen 3 / SM8650)
 
-**Operating Scope:** Strictly two known individuals. No multi-user support, no public accounts, no background services when idle, no incoming call ringing. A foreground service runs only during an active call.
+**Operating Scope:** A few people who know each other. Each pair of devices is approved on the server, and calls are always between two. No group calls, no public accounts, no background services when idle, no incoming call ringing. A foreground service runs only during an active call.
 
 ---
 
-> **Status:** Re-verified against the code on the `quality` branch (v2.0.1 plus the call quality ladder, planned for v2.0.2; 2026-11-18). Support for several paired phones was added on the `multi-phone` branch (planned for v2.2.0; 2027-01-01), checked by automated tests but not yet on real phones. It describes what the app does today; verification targets and future work are labelled explicitly. Background and calibration for the quality ladder live in `docs/CALL_QUALITY_LADDER.md`. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
+> **Status:** Re-verified against the code on the `quality` branch (v2.0.1 plus the call quality ladder, planned for v2.0.2; 2026-11-18). Support for several paired phones and the Linux app were added in v2.2 (2027-01-01), checked by automated tests and a first call between a phone and a laptop. It describes what the app does today; verification targets and future work are labelled explicitly. Background and calibration for the quality ladder live in `docs/CALL_QUALITY_LADDER.md`. Device-specific performance, security, and lifecycle behavior require the tests in section 8.
 
 ## 1. System Philosophy & Scope
 

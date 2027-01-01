@@ -1,16 +1,17 @@
 # DirectVC
 
-DirectVC is a native Android app for encrypted, peer-to-peer calls between paired devices. A phone can be paired with several others and calls them one at a time. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
+DirectVC is a native app for Android and Linux for encrypted, peer-to-peer calls between paired devices. A device can be paired with several others and calls them one at a time. A Go daemon exchanges call invitations and connection setup messages. Audio, video, and screen sharing use a direct WebRTC connection; no TURN or media relay is configured.
 
-Current release: **2.1.1** (Android version code **17**).
+Current release: **2.2.1** (Android version code **19**).
 
-The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
+The target devices are the OnePlus 12R and Snapdragon Galaxy S24. The Android app requires Android 13 or newer and currently packages only `arm64-v8a` native libraries.
 
 ## Call behavior
 
 - Both users open the app and connect to the signaling server.
-- One user taps **Start Call**; the other accepts or declines in the app. Opening the app alone does not start a call.
+- One user taps **Start call**; the other accepts or declines in the app. Opening the app alone does not start a call.
 - With two or more paired phones, the app opens on a list that shows who is ready, on another call, or not available. With one phone there is no list.
+- The two dots at the top show the connection to the server and the other person: green is ready, orange is in a call with someone else, red is not available.
 - Someone who calls a phone that is already on a call sees **On another call**; the running call is not disturbed.
 - During calls the authenticated signaling socket stays connected for encrypted hangup and recovery messages. Hangup is sent over both signaling and the data channel; audio and video remain direct P2P.
 - Video quality has three modes in settings: **SD** (up to 540p, default), **HD** (up to 720p), and **FHD** (up to 1080p). The lower choice of the two phones applies.
@@ -114,6 +115,10 @@ Requirements: JDK 17 and the Android SDK as above, CMake, Qt 6.5 or newer (Quick
 
 The identity key is kept in the desktop's keyring, everything else in `~/.local/share/reminder`. The app must be open to be called, as on the phone.
 
+During a call, a click on the video hides the controls or brings them back, and they hide by themselves after five seconds without the mouse. A double click switches full screen. **Developer diagnostics** in settings shows the same live numbers as on the phone.
+
+A call may fail when the laptop uses the hotspot of the very phone it calls. Use another network for it.
+
 Tests, in the debug build: `cmake -S linux -B linux/build/debug -DCMAKE_BUILD_TYPE=Debug && cmake --build linux/build/debug && ctest --test-dir linux/build/debug`. They start their own server and let two copies of the app call each other. The `window` test needs `kwin_wayland` and Python's GObject bindings.
 
 ## Build and update the Azure server
@@ -164,13 +169,13 @@ Replacing the binary preserves pairing data. The daemon stores approved pairs un
 
 1. On the server, run `directvc pair` to open a ten-minute pairing window.
 2. On both phones, enter the WSS endpoint above and start pairing.
-3. Compare the displayed 8-digit code over a separate trusted channel, then tap **Match** on both phones.
+3. Compare the displayed 8-digit code over a separate trusted channel, then tap **Codes match** on both phones.
 4. On the server, run `directvc pending`, then `directvc approve <8-digit-code>` using the matching code.
-5. Wait for both phones to recognize approval. Tap **Start Call** on one phone and accept on the other.
+5. Wait for both phones to recognize approval. Tap **Start call** on one phone and accept on the other.
 
 To add another phone later, open settings on a paired phone and tap **Pair new person**, then follow the same steps. The existing pairs keep working before, during, and after approval, although a phone looks offline to the others while it is pairing. To remove a phone, use **Remove** in settings (shown with two or more phones), or on the server run `directvc list` and `directvc revoke <pair-id>`.
 
-A closed pairing window shows **Pairing Is Closed**. After admission, a lone phone shows **Waiting for the Other Phone**. Tapping **Match** shows **Waiting for Peer Confirmation**; **Codes Matched** appears after the server verifies both confirmations.
+A closed pairing window shows **Pairing is closed**. Until the other phone joins, and again after tapping **Codes match**, a phone shows **Waiting for the other person…**. When both have confirmed, it shows the code to approve on the server. With a second person, the app asks for names after the approval.
 
 ### Updating from 2.1.1 to several phones
 
@@ -211,9 +216,7 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The `multi-phone` branch passed 396 Android unit tests (four skipped) and the server's race tests on 2027-01-01. It has not been tested on real phones yet.
-
-The latest recorded release verification on 2026-11-19 (v2.1.1) passed 332 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
+The release verification of v2.2.1 on 2027-01-01 ran without failures: 269 Android unit tests (four skipped), the tests of `core/` on the JVM (160) and on Linux (188), Android lint, and the Linux app's three test groups. The server passed its race tests and vet for 2.2. Pairing and a call between a Galaxy S24 and a Linux laptop worked with 2.2.0; 2.2.1 has not been through the device acceptance procedures below.
 
 Device acceptance procedures:
 
