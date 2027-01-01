@@ -288,6 +288,11 @@ class SimulatedPhone(
 
     var daemonAuthenticated = true
 
+    var answersMade = 0
+    var answersTaken = 0
+    /** Set to answer only later, as real WebRTC does. */
+    var heldAnswers: MutableList<() -> Unit>? = null
+
     var pendingRecoveryPayload: JSONObject?
         get() = recoveryCoordinator.pendingRecoveryPayloads.firstOrNull()
         set(value) {
@@ -351,10 +356,12 @@ class SimulatedPhone(
                     val answer = "v=0\r\no=$name-ans-$gen 1 IN IP4 127.0.0.1\r\ns=-\r\n"
                     activeAnswerSdp = answer
                     currentEngine?.createAnswer(SimpleSdpObserver())
-                    onAnswerReady(answer)
+                    answersMade++
+                    heldAnswers?.add { onAnswerReady(answer) } ?: onAnswerReady(answer)
                 }
 
                 override fun onAnswerReceived(sdp: String, gen: Int) {
+                    answersTaken++
                     activeAnswerSdp = sdp
                 }
 
@@ -901,6 +908,81 @@ class SessionRouterFlowTest {
         val newKeyA = phoneA.router.activeHandshakeManager!!.sendKey!!.copyOf()
         assertFalse("Rejoin must derive fresh forward-secret session keys", oldKeyA.contentEquals(newKeyA))
         assertTrue(phoneA.router.activeHandshakeManager!!.sendKey!!.contentEquals(phoneB.router.activeHandshakeManager!!.recvKey!!))
+    }
+
+    @Test
+    fun aRestartOfferThatArrivesTwiceIsAnsweredAndTakenOnce() {
+        val (phoneA, phoneB, _) = setupTestPair(TestSessionScheduler())
+        phoneA.router.startHandshake()
+        phoneB.router.startHandshake()
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+        val held = mutableListOf<() -> Unit>()
+        answerer.heldAnswers = held
+        offerer.answersTaken = 0
+        answerer.answersMade = 0
+
+        // Over the direct line and through the server, before the answer is ready.
+        offerer.callStateMachine.transitionTo(CallState.RECONNECTING)
+        offerer.router.startIceRestart()
+        val offer = offerer.sentMessages.last()
+        answerer.deliverIncoming(offer)
+        answerer.deliverIncoming(offer)
+        assertEquals(1, answerer.answersMade)
+        held.forEach { it() }
+        assertEquals(1, offerer.answersTaken)
+
+        // A later copy only repeats the same answer, and another one is never taken, also from older apps.
+        answerer.deliverIncoming(offer)
+        assertEquals(1, answerer.answersMade)
+        val handshake = answerer.router.activeHandshakeManager!!
+        offerer.deliverIncoming(handshake.createEncryptedAnswer("another", offerer.activeOfferSdp!!, 2))
+        assertEquals(1, offerer.answersTaken)
+
+        // The next restart works as usual.
+        held.clear()
+        offerer.router.startIceRestart()
+        held.forEach { it() }
+        assertEquals(2, offerer.answersTaken)
+    }
+
+    @Test
+    fun theSecondCopyOfANewerOfferIsIgnoredWhileAnOlderAnswerFinishes() {
+        val (phoneA, phoneB, _) = setupTestPair(TestSessionScheduler())
+        phoneA.router.startHandshake()
+        phoneB.router.startHandshake()
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+        val held = mutableListOf<() -> Unit>()
+        answerer.heldAnswers = held
+        answerer.answersMade = 0
+        offerer.callStateMachine.transitionTo(CallState.RECONNECTING)
+        offerer.router.startIceRestart()
+        offerer.router.startIceRestart()
+        val newer = offerer.sentMessages.last()
+        assertEquals(2, answerer.answersMade)
+        held[0]()
+        answerer.deliverIncoming(newer)
+        assertEquals(2, answerer.answersMade)
+    }
+
+    @Test
+    fun aSideThatHearsAgainStillAnswersOverTheServer() {
+        val (phoneA, phoneB, _) = setupTestPair(TestSessionScheduler())
+        phoneA.router.startHandshake()
+        phoneB.router.startHandshake()
+        val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
+        val answerer = if (phoneA.router.isOfferer) phoneB else phoneA
+        offerer.answersTaken = 0
+
+        // The answerer hears the offerer, but nothing it sends directly arrives.
+        answerer.dataPipe.otherEnd = null
+        offerer.callStateMachine.transitionTo(CallState.RECONNECTING)
+        answerer.callStateMachine.transitionTo(CallState.RECONNECTING)
+        answerer.recoveryCoordinator.keepBothPaths = true
+        answerer.callStateMachine.transitionTo(CallState.CONNECTED)
+        offerer.router.startIceRestart()
+        assertEquals(1, offerer.answersTaken)
     }
 
     @Test

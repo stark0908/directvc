@@ -75,6 +75,13 @@ class SessionHandshakeManager(
 
     var lastProcessedOfferSdp: String? = null
         private set
+
+    /** The offer that is being answered now. Its second copy, sent over the other path, must not be answered again. */
+    var answeringOfferSdp: String? = null
+
+    /** The last generation whose answer was taken. WebRTC refuses a second answer, which would end the call. */
+    var takenAnswerGen: Int = 0
+
     var lastEncryptedAnswer: JSONObject? = null
         private set
 
@@ -115,6 +122,8 @@ class SessionHandshakeManager(
             acceptedCounters.clear()
         }
         lastProcessedOfferSdp = null
+        answeringOfferSdp = null
+        takenAnswerGen = 0
         lastEncryptedAnswer = null
         peerSignatureVerified = false
         heldOfferPayload = null
@@ -272,6 +281,7 @@ class SessionHandshakeManager(
             throw IllegalStateException("Only the answerer creates answers")
         }
         lastProcessedOfferSdp = offerSdp
+        if (answeringOfferSdp == offerSdp) answeringOfferSdp = null // a newer offer may already be in work
         val offerHash = CryptoUtils.computeSha256(offerSdp.encodeToByteArray())
         val answerMsg = JSONObject().apply {
             put("t", "answer")
@@ -488,6 +498,8 @@ class SessionHandshakeManager(
         sentOfferSdp = null
         peerSignatureVerified = false
         lastProcessedOfferSdp = null
+        answeringOfferSdp = null
+        takenAnswerGen = 0
         lastEncryptedAnswer = null
     }
 }

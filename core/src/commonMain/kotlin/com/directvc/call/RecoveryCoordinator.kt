@@ -22,6 +22,12 @@ class RecoveryCoordinator(
     val pendingRecoveryPayloads = ArrayDeque<JSONObject>()
     private var stopped = false
 
+    /**
+     * Set when this side left recovery because it hears the other one again. The other side may still
+     * hear nothing, so its restart must not depend on the direct line alone for the rest of this call.
+     */
+    var keepBothPaths = false
+
     fun stop(keepConnection: Boolean = false) {
         stopped = true
         sessionRouter.reset()
@@ -70,7 +76,7 @@ class RecoveryCoordinator(
         val isReconnecting = callStateMachine.currentState == CallState.RECONNECTING
         val isConnected = callStateMachine.currentState == CallState.CONNECTED
 
-        if (isEnc && isReconnecting) {
+        if (isEnc && (isReconnecting || isConnected && keepBothPaths)) {
             if (dataChannelController.isDataChannelOpen()) {
                 dataChannelController.sendEncryptedPayload(json)
             }

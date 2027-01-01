@@ -404,7 +404,8 @@ class SessionRouter(
                 val existingAnswer = hm.getAnswerForOffer(decrypted)
                 if (existingAnswer != null) {
                     listener.sendRelayMessage(existingAnswer)
-                } else {
+                } else if (hm.answeringOfferSdp != sdp) {
+                    hm.answeringOfferSdp = sdp
                     listener.onOfferReceived(sdp, gen) { answerSdp ->
                         lock.hold {
                             if (currentHandshakeManager !== hm && activeHandshakeManager !== hm) return@hold
@@ -445,6 +446,9 @@ class SessionRouter(
                     listener.onHandshakeFailed(errorMsg)
                     return
                 }
+
+                if (answerGen == hm.takenAnswerGen) return // the other copy of the same answer
+                hm.takenAnswerGen = answerGen
 
                 val sdp = decrypted.getString("sdp")
                 cancelIceRestartRetry()

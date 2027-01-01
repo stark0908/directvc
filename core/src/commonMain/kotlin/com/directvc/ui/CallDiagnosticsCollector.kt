@@ -101,6 +101,11 @@ object CallDiagnosticsCollector {
 
     fun resetQpBaseline() { lastQpSample = null }
 
+    /** Sound packets received so far, or -1 if the report has none. Changes no counters. */
+    fun audioPacketsReceived(report: StatsReport): Long = report.statsMap.values
+        .firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "audio" }
+        ?.let { (it.members["packetsReceived"] as? Number)?.toLong() } ?: -1L
+
     fun clearSnapshot() { latestSnapshot = Snapshot() }
 
     fun publishCameraQuality(quality: CameraQuality) {

@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import com.directvc.session.RouterState
 import com.directvc.call.DataPipe
 import android.Manifest
 import android.app.PictureInPictureParams
@@ -190,6 +191,47 @@ class MainActivityMediaTest {
             flushStats()
             assertEquals(count, rungs.size)
             assertSame(published, CallDiagnosticsCollector.latestSnapshot)
+        } finally {
+            graph.stopStatsLogging()
+        }
+    }
+
+    @Test fun aCallLeavesRecoveryOnceSoundArrivesAgain() {
+        val app = RuntimeEnvironment.getApplication() as DirectVcApplication
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        val graph = app.graph
+        graph.beginCallOwners()
+        graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
+        graph.setupSessionRouter(OTHER)
+        graph.engineCallbackToken = graph.callCallbacks.newEngine(graph.callCallbacks.begin("call"))
+        var packets = 100L
+        graph.webRtcEngine = object : IWebRtcEngine by TestWebRtcEngine() {
+            override val isCipherVerified = true
+            override fun pollStatsReport(callback: (RTCStatsReport) -> Unit) = callback(RTCStatsReport(0, mapOf(
+                "sound" to RTCStats(0, "inbound-rtp", "sound", mapOf("kind" to "audio", "packetsReceived" to packets))
+            )))
+        }
+        val router = graph.sessionRouter!!
+        router.javaClass.getDeclaredField("state").apply { isAccessible = true }.set(router, RouterState.ACTIVE)
+        val looper = shadowOf(Looper.getMainLooper())
+        val worker = shadowOf(graph.statsHandler.looper)
+        fun second(received: Long) {
+            packets += received
+            looper.idleFor(Duration.ofSeconds(1))
+            worker.idle()
+            looper.idle()
+        }
+        try {
+            graph.callStateMachine.transitionTo(CallState.CONNECTED)
+            graph.callStateMachine.transitionTo(CallState.RECONNECTING)
+            looper.idle()
+            repeat(3) { second(0) }
+            second(50)
+            second(0)
+            second(50)
+            assertEquals(CallState.RECONNECTING, graph.callStateMachine.currentState)
+            second(50)
+            assertEquals(CallState.CONNECTED, graph.callStateMachine.currentState)
         } finally {
             graph.stopStatsLogging()
         }

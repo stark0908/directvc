@@ -119,6 +119,7 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
     private val approvalCheck = Any()
     private val callClock = Any()
     private val statsTimer = Any()
+    private val recoveryTimer = Any()
     private val showsPhones: Boolean get() = currentUiState.let { it is UiState.Standby || it is UiState.PhoneList }
     /** The phone whose idle screen is shown, or null on the list. Never used to route a running call. */
     private val viewedPeer: PeerRecord? get() = navigation.viewed
@@ -633,6 +634,7 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
                 }
                 CallState.RECONNECTING -> {
                     mediaWatchdog.rearmAudioGrace()
+                    RecoveryCheck().next()
                     if (currentUiState is UiState.InCall) {
                         setUiState((currentUiState as UiState.InCall).copy(isReconnecting = true))
                     }
@@ -1055,6 +1057,36 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
             platform.heat.start()
 
             platform.callService.start(id)
+        }
+    }
+
+    /**
+     * Ends the recovery once sound arrives again. WebRTC reports "connected" only if it had noticed
+     * the loss itself; after a short gap it has not, and the call would stay in recovery.
+     */
+    private inner class RecoveryCheck {
+        private var packets = -1L
+        private var growing = 0
+
+        fun next(): Unit = timers.postDelayed(1_000L, recoveryTimer) {
+            if (callStateMachine.currentState != CallState.RECONNECTING) return@postDelayed
+            val token = engineCallbackToken
+            if (token != null) callEngine?.pollStats { readReport ->
+                platform.runOnStatsThread {
+                    val now = CallDiagnosticsCollector.audioPacketsReceived(readReport())
+                    callCallbacks.post(token) { onPackets(now) }
+                }
+            }
+            next()
+        }
+
+        private fun onPackets(now: Long) {
+            if (callStateMachine.currentState != CallState.RECONNECTING) return
+            growing = if (packets in 0 until now) growing + 1 else 0
+            packets = now
+            if (growing < 2) return
+            recoveryCoordinator?.keepBothPaths = true
+            onP2PMediaConnected()
         }
     }
 
