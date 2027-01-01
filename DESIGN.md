@@ -126,7 +126,7 @@ sequenceDiagram
 * `peer_left` during a handshake returns the phone to Waiting for Peer, and discards unused session data.
 * A handshake timeout also closes and reopens the daemon connection, which clears a dead socket.
 
-**Status Messages:** The UI displays calm, human-friendly guidance rather than developer jargon. Waiting states reassure the user (*"Waiting for the other person…" with "Keep the app open on both phones."*). The app is labelled "Reminder" and never names the person.
+**Status Messages:** The UI displays calm, human-friendly guidance rather than developer jargon. Waiting states reassure the user (*"Waiting for the other person…" with "You can call when you both have the app open."*). The app is labelled "Reminder" and never names the person.
 
 ### 2.2 Network Recovery & Glare-Free Negotiation
 * **Standby Path:** Continual ICE gathering is enabled for the peer connection. During connected calls, the app checks Wi-Fi signal and requests a cellular network when a usable signal reading is at or below -70 dBm. The request is conditional (it needs `CHANGE_NETWORK_STATE`) and does not explicitly bind the peer connection to that network. Debug builds also log default-network changes, the cellular standby path, the selected ICE path, and remote video gaps as `HANDOVER` events.
@@ -204,7 +204,7 @@ sequenceDiagram
 2. **Commit:** Each phone sends `Commit = SHA-256("DirectVC-commit-v1" || PublicKey || PairingNonce)`, with a random 32-byte nonce.
 3. **Reveal:** Each phone reveals its public key and nonce only after receiving the other phone's commitment, then verifies the commitment it received.
 4. **Compare:** Both phones compute `SHA-256("DirectVC-code-v1" || PK_low || PK_high || Nonce_low || Nonce_high)`, read the first 8 bytes as an unsigned big-endian integer, and display it modulo 100,000,000 as 8 digits with leading zeros. The users compare it on a live voice call and each taps Match.
-5. **Pin:** Each phone adds the other's public key to its phone list in protected storage, as "Phone N", waiting for approval. The other phones in the list do not change. When it is not the first phone, the app then asks for a name.
+5. **Pin:** Each phone adds the other's public key to its phone list in protected storage, as "Person N", waiting for approval. The other phones in the list do not change. When it is not the first phone, the app then asks for a name, and once for the first phone's name if it still has the default one.
 6. **Approve:** The laptop owner runs `directvc approve <code>` with the same 8-digit code. This adds one pair and leaves every other pair alone. A phone treats another as approved only when the daemon lists it, never because login succeeded.
 7. **Revoke:** To remove a pair on the server (for example after losing a phone), the administrator runs `directvc list` and then `directvc revoke <pair-id>`. `directvc revoke` alone removes every pair, `pending.json`, and the pairing-window state. These file operations are not one atomic transaction. This stops signaling and new calls within about 2 seconds. It does not end a call already in progress, because its media does not pass through the daemon.
 
@@ -673,7 +673,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 2. **Periodic IDR Keyframe Interval & Sync-Frame Injection:** Configures an 8-second periodic IDR keyframe interval (`KEYFRAME_INTERVAL_SEC = 8`) in `VideoConfig.kt` to support reference buffer recovery under burst packet loss. Intra-refresh is explicitly disabled (`INTRA_REFRESH_PERIOD_FRAMES = 0`) to prevent hardware rate-controller macroblocking on Qualcomm Snapdragon and Exynos SoCs. Dynamic sync frames are injected on demand via `MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME` on decoder stalls or keyframe requests.
 
 ### 9.6 Pillar 5: Non-Technical Human Factors & UX
-1. **Infinite Calm Waiting:** Eliminates the 10-minute client timeout in `CallStateMachine` waiting states. The waiting screen shows *"Waiting for the other person…"* and *"Keep the app open on both phones."*
+1. **Infinite Calm Waiting:** Eliminates the 10-minute client timeout in `CallStateMachine` waiting states. The waiting screen shows *"Waiting for the other person…"* and *"You can call when you both have the app open."*
 2. **Back-Gesture Interception & PiP:** `MainActivity` registers an `OnBackPressedCallback` to transition an active call into Android Picture-in-Picture (`android:supportsPictureInPicture="true"`).
 3. **Proximity Sensor Ear Detection:** Acquires `PROXIMITY_SCREEN_OFF_WAKE_LOCK` only during a call while all video is off (`UiState.InCall.usesProximitySensor`). Raising the phone to the ear then turns off the screen to prevent accidental touches; with any video on, the sensor is released.
 4. **Dynamic AudioDeviceCallback:** Registers `AudioDeviceCallback` and routes automatically in priority Bluetooth → wired/USB → speaker. When Bluetooth earbuds disconnect, audio returns to the speaker.
@@ -698,7 +698,9 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 
 ### 10.2.1 Several Phones
 * **Opening Screen:** Without saved phones, the setup screen. With one, that phone's screen, with no list and no name. With two or more, including one waiting for approval, a list. This is worked out from the saved phones each time and is never a setting.
-* **List:** Each row is a name and a dot: green ready, amber on another call, red not available, grey waiting for approval. The dot's meaning is also spoken. The app's own right dot is hidden there.
+* **List:** Each row is a name, a dot, and its meaning in words: green "Ready", amber "On another call", red "Not available", grey "Waiting for approval". The app's own right dot is hidden there.
+* **Server Unreachable:** Idle screens say "Can't connect right now", so the other person is not blamed.
+* **Motion:** Opening a person slides in from the right and the list from the left. The settings sheet and the self preview move with springs (`Spring.kt`), follow the finger, can be caught midway, and do not block taps while closing. All of it stops when Android's animations are turned off.
 * **After a Call:** The app shows the screen of the phone it was with. Back leads from a phone's screen to the list.
 * **Names:** Up to 24 characters. They stay on the phone and are never sent to the server or written to logs.
 * **Owners:** `PeerBook` holds the saved phones, `ConnectionController` the server's list, `CallController` the call's phone, `PhoneNavigation` the opened phone. `IdleScreens` only reads them.
@@ -724,7 +726,7 @@ For a technical developer (Peer A on OnePlus 12R), error logs and manual retries
 
 ### 10.5 Settings Bottom Sheet (Zero-Pairing-Trap)
 * Opened from the settings button; a bottom sheet that closes on swipe-down from its header (beyond 25 % of its height or a fast flick), on back, or on tap outside.
-* With one phone, displays paired status and peer key fingerprint; with several, the phones with Rename and Remove. "Pair new phone" appears when no phone is waiting for approval and no call is running. Also has the server WebSocket URL editor (switch servers without unpairing; locked during an active call), audio output route, video quality (section 10.8), "Developer diagnostics" launcher, and a screen-lock-secured "Reset pairing" button, which affects every phone.
+* With one phone, displays paired status and peer key fingerprint; with several, the phones with Rename and Remove. "Pair new person" appears when no phone is waiting for approval and no call is running. Also has the server WebSocket URL editor (switch servers without unpairing; locked during an active call), audio output route, video quality (section 10.8), "Developer diagnostics" launcher, and a screen-lock-secured "Reset pairing" button, which affects every phone.
 
 ### 10.6 8-Level Back-Gesture Hierarchy
 * Priority 1: Close Developer Diagnostics Overlay.

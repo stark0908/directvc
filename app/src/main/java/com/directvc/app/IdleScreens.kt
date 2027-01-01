@@ -3,10 +3,12 @@ package com.directvc.app
 import com.directvc.call.CallModel
 import com.directvc.call.CallPhase
 import com.directvc.net.ConnectionModel
+import com.directvc.net.ConnectionStatus
 import com.directvc.net.PeerPresence
 import com.directvc.pairing.AppStorage
 import com.directvc.pairing.PairingConnectionController
 import com.directvc.pairing.PairingManager
+import com.directvc.pairing.PeerBook
 import com.directvc.pairing.PeerKey
 import com.directvc.pairing.PeerRecord
 import com.directvc.ui.PhoneRow
@@ -33,12 +35,12 @@ class IdleScreens(
     fun current(title: String, message: String): UiState {
         val peers = pairingManager.book()?.peers.orEmpty()
         if (peers.isEmpty()) return pairing.blockingState() ?: UiState.Pairing.EnterAddress
-        val peer = navigation.viewed ?: return UiState.PhoneList(peers.map { PhoneRow(it.key, it.name, status(it)) })
+        val peer = navigation.viewed ?: return UiState.PhoneList(peers.map { PhoneRow(it.key, it.name, status(it)) }, serverLost)
         if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "", phoneName = nameOf(peer.key))
         if (connection().rejects(peer.key)) return UiState.Pairing.ServerRejected(nameOf(peer.key))
         val interrupted = isInterrupted(peer.key)
         val canCall = canCall(peer.key)
-        val presentation = presenter.standby(peer.key, connection().presence(peer.key), title, message)
+        val presentation = presenter.standby(peer.key, connection().presence(peer.key), title, message, serverLost)
         return UiState.Standby(
             peerLabel = presentation.title,
             substatus = if (canCall && interrupted && !presenter.hasOutcome(peer.key)) {
@@ -51,11 +53,24 @@ class IdleScreens(
         )
     }
 
-    /** Opens the phone that pairing just saved and asks for its name. Null when no name is needed. */
+    /** Then the other person is not the reason that nobody can be called. */
+    private val serverLost: Boolean get() = connection().status == ConnectionStatus.RETRYING
+
+    /**
+     * Opens the phone that pairing just saved and asks for its name. Null when no name is needed.
+     * The first phone had no use for a name until now, so it is asked for next.
+     */
     fun afterSaving(): UiState? {
         val paired = pairingManager.pairedPhone()?.takeIf { !it.approved } ?: return null
         navigation.open(paired.key)
-        return nameOf(paired.key)?.let { UiState.NamePhone(paired.key, it) }
+        val first = pairingManager.book()?.peers.orEmpty().takeIf { it.size == 2 }
+            ?.firstOrNull { it.key != paired.key && PeerBook.isDefaultName(it.name) }
+        return nameOf(paired.key)?.let { UiState.NamePhone(paired.key, it, askNext = first?.key) }
+    }
+
+    /** The name question that follows [screen], or null when there is none. */
+    fun nextName(screen: UiState): UiState? = (screen as? UiState.NamePhone)?.askNext?.let { key ->
+        nameOf(key)?.let { UiState.NamePhone(key, it, isEarlier = true) }
     }
 
     /** Screens that [current] makes. An old copy may be out of date, so they are made again instead of restored. */

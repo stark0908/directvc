@@ -4,8 +4,10 @@ import android.animation.*
 import android.os.Handler
 import android.view.*
 import android.provider.Settings
+import android.transition.ChangeBounds
 import android.transition.Fade
 import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.widget.FrameLayout
 import com.directvc.R
 import com.directvc.ui.*
@@ -38,15 +40,21 @@ class CallChromeRenderer(
 
     private var controlsAutoHideRunnable: Runnable? = null
 
-    fun detach(cancelTransition: Boolean = true) {
+    /** The views are going away: everything that moves ends where it was heading. */
+    fun detach() {
+        endCallMotion()
+        if (local.settingsOpen) { sheetSpring.rest(); moveSheet(0f) } else if (sheetSpring.isRunning) hideSheet()
+        views.waitingLayout.animate().cancel()
+        views.waitingLayout.translationX = 0f
+        TransitionManager.endTransitions(views.settingsModalSheet.parent as ViewGroup)
+        TransitionManager.endTransitions(views.rootContainer)
+    }
+
+    fun endCallMotion() {
         cancelControlsAutoHide()
-        views.localPreview.animate().cancel()
-        views.localPreview.translationY = 0f
+        restPreview()
         views.controlsLayout.animate().cancel()
         views.btnServerSettings.animate().cancel()
-        views.settingsModalSheet.animate().cancel()
-        views.settingsModalSheet.translationY = 0f
-        if (cancelTransition) TransitionManager.endTransitions(views.rootContainer)
     }
 
     fun scheduleControlsAutoHide() {
@@ -99,38 +107,48 @@ class CallChromeRenderer(
         renderInCallChromeVisibility()
     }
 
+    private val sheetSpring = Spring(::moveSheet)
+
+    /** The dimming behind the sheet follows its position, whether a finger or the spring moves it. */
+    private fun moveSheet(position: Float) {
+        val sheet = views.settingsModalSheet
+        val y = position.coerceAtLeast(0f) // an upward flick never lifts it off the bottom edge
+        sheet.translationY = y
+        val shown = if (sheet.height == 0) 1f else 1f - (y / sheet.height).coerceIn(0f, 1f)
+        views.settingsModalBackdrop.background?.mutate()?.alpha = (255 * shown).toInt()
+    }
+
     /** Drag the settings sheet down by its handle/header; past 25% of its height or a fast flick closes it. */
     fun bindSettingsSheetSwipe(dismiss: () -> Unit) {
         val sheet = views.settingsModalSheet
         val density = sheet.resources.displayMetrics.density
         var startY = 0f
         var tracker: VelocityTracker? = null
-        fun track(event: MotionEvent) = MotionEvent.obtain(event).let {
-            it.setLocation(event.rawX, event.rawY); tracker?.addMovement(it); it.recycle()
-        }
         sheet.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (event.y > views.settingsSheetHeader.bottom) return@setOnTouchListener false
-                    sheet.animate().cancel()
+                    if (!local.settingsOpen || event.y > views.settingsSheetHeader.bottom) return@setOnTouchListener false
+                    sheetSpring.rest()
                     startY = event.rawY - sheet.translationY
-                    tracker = VelocityTracker.obtain().also { track(event) }
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain().also { it.addRaw(event) }
                     view.parent.requestDisallowInterceptTouchEvent(true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> tracker?.let {
-                    track(event)
-                    sheet.translationY = (event.rawY - startY).coerceAtLeast(0f)
+                    it.addRaw(event)
+                    moveSheet((event.rawY - startY).coerceAtLeast(0f))
                     true
                 } ?: false
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> tracker?.let {
-                    track(event)
+                    it.addRaw(event)
                     it.computeCurrentVelocity(1000)
-                    val close = event.actionMasked == MotionEvent.ACTION_UP &&
-                        (sheet.translationY > sheet.height * 0.25f || it.yVelocity > 1000 * density)
+                    val speed = it.yVelocity
                     it.recycle(); tracker = null
-                    if (close) sheet.animate().translationY(sheet.height.toFloat()).setDuration(200L).withEndAction(dismiss).start()
-                    else sheet.animate().translationY(0f).setDuration(200L).start()
+                    val close = event.actionMasked == MotionEvent.ACTION_UP &&
+                        (sheet.translationY > sheet.height * 0.25f || speed > 1000 * density)
+                    settleSheet(open = !close && local.settingsOpen, speed)
+                    if (close) dismiss()
                     true
                 } ?: false
                 else -> false
@@ -138,16 +156,56 @@ class CallChromeRenderer(
         }
     }
 
+    private fun settleSheet(open: Boolean, velocity: Float = sheetSpring.velocity) {
+        val sheet = views.settingsModalSheet
+        val target = if (open) 0f else sheet.height.toFloat()
+        val end = { if (!open) hideSheet() }
+        views.settingsModalBackdrop.isClosing = !open
+        if (views.rootContainer.motionEnabled()) sheetSpring.start(sheet.translationY, target, velocity, onEnd = end)
+        else { sheetSpring.rest(); moveSheet(target); end() }
+    }
+
+    private fun hideSheet() {
+        sheetSpring.rest()
+        views.settingsModalBackdrop.visibility = View.GONE
+        views.settingsModalBackdrop.isClosing = false
+        moveSheet(0f)
+    }
+
     fun animateSettingsSheet(show: Boolean) {
-        views.settingsModalSheet.animate().cancel()
-        TransitionManager.endTransitions(views.rootContainer)
-        val animate = views.rootContainer.motionEnabled()
-        if (animate) TransitionManager.beginDelayedTransition(views.rootContainer,
-            Fade().setDuration(300L).addTarget(views.settingsModalBackdrop))
-        views.settingsModalBackdrop.visibility = if (show) View.VISIBLE else View.GONE
-        // Closing leaves the sheet where it is (e.g. swiped off-screen) while the backdrop fades; opening sets its start.
-        if (show) views.settingsModalSheet.translationY = if (animate) 32 * views.rootContainer.resources.displayMetrics.density else 0f
-        if (show && animate) views.settingsModalSheet.animate().translationY(0f).setDuration(300L).start()
+        val backdrop = views.settingsModalBackdrop
+        if (!show) {
+            if (!backdrop.isLaidOut) hideSheet() else settleSheet(open = false)
+            return
+        }
+        if (backdrop.visibility == View.VISIBLE) return settleSheet(open = true) // it was still closing
+        backdrop.isClosing = false
+        backdrop.visibility = View.VISIBLE
+        moveSheet(0f)
+        if (!views.rootContainer.motionEnabled()) return
+        // Its height is known only after layout. Until then nothing is drawn.
+        androidx.core.view.OneShotPreDrawListener.add(views.settingsModalSheet) {
+            if (!local.settingsOpen) return@add
+            moveSheet(views.settingsModalSheet.height.toFloat())
+            settleSheet(open = true)
+        }
+    }
+
+    /** Opens or closes the video quality choices; the sheet grows with them. */
+    fun showQualityChoices(show: Boolean) {
+        val scene = views.settingsModalSheet.parent as ViewGroup
+        TransitionManager.endTransitions(scene)
+        if (views.rootContainer.motionEnabled()) TransitionManager.beginDelayedTransition(scene, TransitionSet()
+            .addTransition(ChangeBounds()).addTransition(Fade()).setDuration(if (show) 200L else 150L).setInterpolator(SOFT_LANDING))
+        views.drawerSheetVideoQuality.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** One person's screen comes in from the right, and the list comes back from the left. */
+    fun slideScreenIn(fromRight: Boolean) {
+        val screen = views.waitingLayout
+        screen.animate().cancel()
+        screen.translationX = (if (fromRight) 24 else -24) * screen.resources.displayMetrics.density
+        screen.animate().translationX(0f).setDuration(220L).setInterpolator(SOFT_LANDING).start()
     }
 
     fun renderInCallChromeVisibility() {
@@ -204,12 +262,33 @@ class CallChromeRenderer(
         views.btnCancelOutgoingCall.contentDescription = views.string(R.string.end_call)
     }
 
+    private val previewX = Spring { views.localPreview.translationX = it }
+    private val previewY = Spring { views.localPreview.translationY = it }
+    private var previewTracker: VelocityTracker? = null
+
+    fun restPreview() {
+        previewX.rest()
+        previewY.rest()
+        views.localPreview.translationX = 0f
+        views.localPreview.translationY = 0f
+    }
+
+    /** The preview's margins are its place; the springs take it there from where it is seen now. */
+    private fun settlePreview(vx: Float = previewX.velocity, vy: Float = previewY.velocity, damping: Float = 1f) {
+        if (!views.rootContainer.motionEnabled()) return restPreview()
+        previewX.start(views.localPreview.translationX, 0f, vx, damping)
+        previewY.start(views.localPreview.translationY, 0f, vy, damping)
+    }
+
     fun handleLocalPreviewTouch(view: View, event: MotionEvent): Boolean {
         val slop = ViewConfiguration.get(views.rootContainer.context).scaledTouchSlop
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                views.localPreview.animate().cancel()
-                views.localPreview.translationY = 0f
+                // A touch catches it mid-way, where it is seen.
+                previewX.stop()
+                previewY.stop()
+                previewTracker?.recycle()
+                previewTracker = VelocityTracker.obtain().also { it.addRaw(event) }
                 local.previewDragStartX = event.rawX
                 local.previewDragStartY = event.rawY
                 val loc = IntArray(2)
@@ -222,9 +301,11 @@ class CallChromeRenderer(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                previewTracker?.addRaw(event)
                 val dx = (event.rawX - local.previewDragStartX).toInt()
                 val dy = (event.rawY - local.previewDragStartY).toInt()
                 if (local.previewDidDrag || kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) {
+                    if (!local.previewDidDrag) restPreview()
                     local.previewDidDrag = true
                     local.previewStashedSide = 0
                     local.previewTopAnchored = false
@@ -233,11 +314,22 @@ class CallChromeRenderer(
                 }
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                if (local.previewDidDrag) snapLocalPreview() else if (local.previewStashedSide != 0) restoreLocalPreview() else view.performClick()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val tracker = previewTracker?.apply { addRaw(event); computeCurrentVelocity(1000) }
+                previewTracker = null
+                val lifted = event.actionMasked == MotionEvent.ACTION_UP
+                when {
+                    local.previewDidDrag -> if (lifted && tracker != null) snapLocalPreview(tracker.xVelocity, tracker.yVelocity)
+                        else snapLocalPreview()
+                    lifted && local.previewStashedSide != 0 -> restoreLocalPreview()
+                    else -> {
+                        settlePreview()
+                        if (lifted) view.performClick()
+                    }
+                }
+                tracker?.recycle()
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> return true
         }
         return false
     }
@@ -250,7 +342,22 @@ class CallChromeRenderer(
         views.localPreview.layoutParams = params
     }
 
-    fun snapLocalPreview() {
+    /** Gives the preview a new place and lets it glide there. */
+    private fun glideLocalPreview(left: Int, top: Int, vx: Float = 0f, vy: Float = 0f) {
+        val preview = views.localPreview
+        val before = preview.layoutParams as FrameLayout.LayoutParams
+        val x = before.leftMargin + preview.translationX
+        val y = before.topMargin + preview.translationY
+        moveLocalPreview(left, top)
+        val after = preview.layoutParams as FrameLayout.LayoutParams
+        preview.translationX = x - after.leftMargin
+        preview.translationY = y - after.topMargin
+        // Only a throw may overshoot a little.
+        val flick = kotlin.math.hypot(vx, vy) > 1000 * preview.resources.displayMetrics.density
+        settlePreview(vx, vy, if (flick) 0.8f else 1f)
+    }
+
+    fun snapLocalPreview(vx: Float = 0f, vy: Float = 0f) {
         if (views.rootContainer.width == 0 || views.localPreview.width == 0) return
         val density = views.rootContainer.resources.displayMetrics.density
         val x = (views.localPreview.layoutParams as FrameLayout.LayoutParams).leftMargin
@@ -261,27 +368,28 @@ class CallChromeRenderer(
         if (x <= -views.localPreview.width / 2) {
             local.previewStashedSide = -1
             setPreviewVerticalAnchor(y, topY, maxY)
-            moveLocalPreview(-views.localPreview.width * 4 / 5, y.coerceIn(topY, maxY))
+            glideLocalPreview(-views.localPreview.width * 4 / 5, y.coerceIn(topY, maxY), vx, vy)
             return
         }
         if (x > contentWidth - views.localPreview.width / 2) {
             local.previewStashedSide = 1
             setPreviewVerticalAnchor(y, topY, maxY)
-            moveLocalPreview(contentWidth - views.localPreview.width / 5, y.coerceIn(topY, maxY))
+            glideLocalPreview(contentWidth - views.localPreview.width / 5, y.coerceIn(topY, maxY), vx, vy)
             return
         }
-        // Snap to the nearer long edge; stay where dropped vertically unless within 10% of the top/bottom corner.
+        // Snap to the long edge it is heading for; stay there vertically unless within 10% of the top/bottom corner.
         val left = (16 * density).toInt()
-        val side = if (x - left <= maxX - x) left else maxX
-        val clampedY = y.coerceIn(topY, maxY)
+        val headingX = x + vx * THROW_SECONDS
+        val side = if (headingX - left <= maxX - headingX) left else maxX
+        val clampedY = (y + vy * THROW_SECONDS).toInt().coerceIn(topY, maxY)
         val cornerZone = (maxY - topY) / 10
         local.previewTopAnchored = clampedY - topY <= cornerZone
         local.previewBottomAnchored = !local.previewTopAnchored && maxY - clampedY <= cornerZone
-        moveLocalPreview(side, when {
+        glideLocalPreview(side, when {
             local.previewTopAnchored -> topY
             local.previewBottomAnchored -> maxY
             else -> clampedY
-        })
+        }, vx, vy)
     }
 
     fun setPreviewVerticalAnchor(y: Int, topY: Int, bottomY: Int) {
@@ -340,17 +448,16 @@ class CallChromeRenderer(
         if (currentTop == targetTop) return
         val preview = views.localPreview
         val visualTop = currentTop + preview.translationY
-        preview.animate().cancel()
         preview.layoutParams = (preview.layoutParams as FrameLayout.LayoutParams).apply { topMargin = targetTop }
         preview.offsetTopAndBottom(targetTop - preview.top)
-        preview.translationY = if (views.rootContainer.motionEnabled()) visualTop - targetTop else 0f
-        if (views.rootContainer.motionEnabled()) preview.animate().translationY(0f).setDuration(220L).start()
+        preview.translationY = visualTop - targetTop
+        settlePreview()
     }
 
     fun restoreLocalPreview() {
         val density = views.rootContainer.resources.displayMetrics.density
         val maxX = (contentWidth - views.localPreview.width - 16 * density).toInt().coerceAtLeast(0)
-        moveLocalPreview(if (local.previewStashedSide < 0) (16 * density).toInt() else maxX, localPreviewTopY())
+        glideLocalPreview(if (local.previewStashedSide < 0) (16 * density).toInt() else maxX, localPreviewTopY())
         local.previewStashedSide = 0
         local.previewTopAnchored = true
         local.previewBottomAnchored = false
@@ -466,6 +573,16 @@ class CallChromeRenderer(
         }
     }
 
+}
+
+/** How far ahead a thrown preview is taken to be heading. */
+private const val THROW_SECONDS = 0.15f
+
+/** Screen coordinates: the view itself moves under the finger. */
+private fun VelocityTracker.addRaw(event: MotionEvent) = MotionEvent.obtain(event).let {
+    it.setLocation(event.rawX, event.rawY)
+    addMovement(it)
+    it.recycle()
 }
 
 internal fun View.motionEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled() &&

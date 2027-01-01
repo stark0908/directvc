@@ -12,7 +12,7 @@ internal class NamePhoneRenderer(private val views: ScreenViews, private val dis
         val state = model.state as UiState.NamePhone
         views.pbConnecting.visibility = View.GONE
         views.tvWaitingText.text = views.string(R.string.name_this_phone)
-        views.tvWaitingSubtext.text = views.string(R.string.name_this_phone_detail)
+        views.tvWaitingSubtext.text = views.string(if (state.isEarlier) R.string.name_earlier_detail else R.string.name_this_phone_detail)
         views.pairingContainer.visibility = View.VISIBLE
         val input = views.inputPhoneName
         input.visibility = View.VISIBLE

@@ -126,7 +126,7 @@ class SignalingClient(
         cancelRetry()
         if (!ServerAddress.isValid(serverUrl)) {
             socketState = SocketState.DISCONNECTED
-            postToListener { listener.onInvalidServerAddress("Invalid server address. Must be a valid wss:// URL.") }
+            postToListener { listener.onInvalidServerAddress("It should start with wss:// and can be changed in Settings.") }
             return
         }
         socketState = SocketState.CONNECTING
@@ -135,7 +135,7 @@ class SignalingClient(
             webSocket = webSocketFactory?.invoke(request, wsListener) ?: httpClient.newWebSocket(request, wsListener)
         } catch (t: Throwable) {
             socketState = SocketState.DISCONNECTED
-            postToListener { listener.onInvalidServerAddress("Invalid server address: ${t.javaClass.simpleName}") }
+            postToListener { listener.onInvalidServerAddress("This address couldn’t be opened. Check it in Settings.") }
         }
     }
 

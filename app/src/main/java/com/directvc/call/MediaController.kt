@@ -34,13 +34,13 @@ data class MediaModel(
     val screenEnabled: Boolean get() = policy.screenEnabled
 
     val restrictions: List<String> get() = buildList {
-        if (!hasFocus && !micMuted) add("Mic paused – audio focus unavailable")
-        if (!hasFocus && (shareInProgress || !cameraOff)) add("Video paused – audio focus unavailable")
+        if (!hasFocus && !micMuted) add("Mic paused – another app is using sound")
+        if (!hasFocus && (shareInProgress || !cameraOff)) add("Video paused – another app is using sound")
         if (!foreground && !shareInProgress && !cameraOff) add("Camera paused – app in background")
         if (bandwidthPaused && (shareInProgress || !cameraOff)) add("Video paused – weak network")
-        if (!permissionsGranted) add("Permission removed")
-        if (!engineReady && attemptId != null) add("Media unavailable – connecting")
-        if (!policy.videoAvailable && (shareInProgress || !cameraOff)) add("Video unavailable – encoder failure")
+        if (!permissionsGranted) add("Camera or microphone access is off")
+        if (!engineReady && attemptId != null) add("Connecting sound and video…")
+        if (!policy.videoAvailable && (shareInProgress || !cameraOff)) add("Your video can’t be sent")
         error?.let(::add)
         routeError?.let(::add)
     }
@@ -103,7 +103,7 @@ class MediaController(
     }
     fun route(id: String, actual: UiState.AudioDevice?, available: Set<UiState.AudioDevice>, failed: Boolean = false) {
         if (state.attemptId == id) changes.set(state.copy(route = actual, availableRoutes = available,
-            routeError = if (failed) "Audio route unavailable" else null))
+            routeError = if (failed) "Couldn’t switch the sound" else null))
     }
 
     fun permissions(id: String, granted: Boolean) {
@@ -140,7 +140,7 @@ class MediaController(
         val target = engine
         if (!ready || target == null || target.isClosed || !target.isCipherVerified) {
             stopShare(request.attemptId)
-            changes.set(state.copy(error = "Screen sharing could not start"))
+            changes.set(state.copy(error = "Couldn’t start screen sharing"))
             return
         }
         captureEngine = target
@@ -155,7 +155,7 @@ class MediaController(
             com.directvc.log.DeviceLog.logError("MediaShare", e.javaClass.simpleName)
             if (state.share == request) {
                 stopShare(request.attemptId)
-                changes.set(state.copy(error = "Screen sharing could not start"))
+                changes.set(state.copy(error = "Couldn’t start screen sharing"))
             }
         }
     }

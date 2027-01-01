@@ -55,11 +55,14 @@ data class PeerBook(val peers: List<PeerRecord> = emptyList()) {
 
     private fun nextName(): String {
         val used = peers.map { it.name }.toSet()
-        return generateSequence(peers.size + 1) { it + 1 }.map { "Phone $it" }.first { it !in used }
+        return generateSequence(peers.size + 1) { it + 1 }.map { "Person $it" }.first { it !in used }
     }
 
     companion object {
         const val MAX_NAME_LENGTH = 24
+
+        /** A name the app gave, now or before version 2.2, and nobody changed. */
+        fun isDefaultName(name: String): Boolean = Regex("(Person|Phone) [0-9]+").matches(name)
 
         fun cleanName(name: String): String? = name.replace(Regex("\\s+"), " ").trim()
             .takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= MAX_NAME_LENGTH }

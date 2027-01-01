@@ -10,7 +10,7 @@ data class PhoneRow(val key: PeerKey, val name: String, val status: PhoneStatus)
 sealed class UiState {
     /** Shown above the title. Null with one saved phone, or where it does not matter. */
     val shownPhoneName: String? get() = when (this) {
-        is Standby -> phoneName
+        is Standby -> phoneName.takeUnless { waitsForNamed }
         is OutgoingCall -> peerName
         is IncomingCall -> peerName
         is Pairing.AwaitingApproval -> phoneName
@@ -42,8 +42,12 @@ sealed class UiState {
         data class Failed(val reason: String) : Pairing()
     }
 
-    /** The phone is already saved as [name]. Leaving keeps that name. */
-    data class NamePhone(val key: PeerKey, val name: String) : UiState()
+    /**
+     * The phone is already saved as [name]. Leaving keeps that name. [askNext] is asked for after this one;
+     * [isEarlier] marks that second question, about the phone paired before.
+     */
+    data class NamePhone(val key: PeerKey, val name: String, val askNext: PeerKey? = null,
+        val isEarlier: Boolean = false) : UiState()
 
     // 3. Signaling Server Connection Gate
     data class ConnectingToServer(
@@ -52,7 +56,7 @@ sealed class UiState {
     ) : UiState()
 
     /** The opening screen with two or more saved phones. */
-    data class PhoneList(val phones: List<PhoneRow>) : UiState()
+    data class PhoneList(val phones: List<PhoneRow>, val serverLost: Boolean = false) : UiState()
 
     // 4. Standby & Rendezvous (Paired & Ready)
     data class Standby(
@@ -62,7 +66,10 @@ sealed class UiState {
         val actionText: String = "Start Call",
         val canCall: Boolean = presence == PeerPresence.READY,
         val phoneName: String? = null
-    ) : UiState()
+    ) : UiState() {
+        /** The title then says the name itself. */
+        val waitsForNamed: Boolean get() = phoneName != null && peerLabel == "Waiting for User…"
+    }
 
     // 4B. Explicit Call Invitations (In-App)
     data class OutgoingCall(

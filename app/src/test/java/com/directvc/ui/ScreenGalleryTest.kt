@@ -67,8 +67,8 @@ class ScreenGalleryTest {
         "standby_named" to UiState.Standby("User is Online", "Ready to call", PeerPresence.READY, phoneName = "Bea"),
         "incoming_call_named" to UiState.IncomingCall("Bea", "call"),
         "phone_list" to UiState.PhoneList(PhoneStatus.values().mapIndexed { i, status ->
-            PhoneRow(if (i % 2 == 0) PHONE else OTHER_PHONE, listOf("Bea", "Cal at home", "Phone 3", "A name of 24 characters")[i], status) }),
-        "name_phone" to UiState.NamePhone(PHONE, "Phone 2"),
+            PhoneRow(if (i % 2 == 0) PHONE else OTHER_PHONE, listOf("Bea", "Cal at home", "Person 3", "A name of 24 characters")[i], status) }),
+        "name_phone" to UiState.NamePhone(PHONE, "Person 2"),
         "outgoing_call" to UiState.OutgoingCall(attemptId = "call"),
         "incoming_call" to UiState.IncomingCall(attemptId = "call"),
         "connecting_call" to UiState.Connecting(),
@@ -90,7 +90,13 @@ class ScreenGalleryTest {
         "settings_standby" to UiState.Standby(),
         "settings_phones" to UiState.Standby(),
         "settings_call" to UiState.InCall(),
-        "error" to UiState.Error("Something went wrong", "Message", "Retry", UiAction.RetryIdentity)
+        "standby_named_waiting" to UiState.Standby(phoneName = "Bea"),
+        "standby_server_lost" to UiState.Standby("Server unreachable", "Server unreachable, retrying"),
+        "name_phone_earlier" to UiState.NamePhone(PHONE, "Person 1", isEarlier = true),
+        "pairing_failed_other_left" to UiState.Pairing.Failed("The other person stopped pairing, or their connection dropped. Ask them before you try again."),
+        "call_ended_no_path" to UiState.CallEnded(com.directvc.call.CallOutcome.NO_DIRECT_PATH.title,
+            com.directvc.call.CallOutcome.NO_DIRECT_PATH.message, "00:00", "call"),
+        "error" to UiState.Error("The server is full", "Too many connections are open right now. Try again in a minute.", "Try again", UiAction.RetryConnection)
     )
 
     @Test fun renderGallery() = renderGallery("normal")

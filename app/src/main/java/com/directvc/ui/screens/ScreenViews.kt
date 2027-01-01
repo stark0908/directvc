@@ -73,7 +73,7 @@ class ScreenViews(root: View) {
     val btnDiagShare: Button = root.findViewById(R.id.btn_diag_share)
     val btnDiagClose: Button = root.findViewById(R.id.btn_diag_close)
     val tvDiagText: TextView = root.findViewById(R.id.tv_diag_text)
-    val settingsModalBackdrop: FrameLayout = root.findViewById(R.id.settings_modal_backdrop)
+    val settingsModalBackdrop: SheetBackdrop = root.findViewById(R.id.settings_modal_backdrop)
     val settingsModalSheet: LinearLayout = root.findViewById(R.id.settings_modal_sheet)
     val settingsSheetHeader: View = root.findViewById(R.id.settings_sheet_header)
     /** System-bar/cutout insets that full-screen call layers extend under (edge to edge). */
@@ -134,6 +134,8 @@ class ScreenViews(root: View) {
     fun copy(value: String): String = when (value) {
         "User is Online" -> string(R.string.ready_to_call)
         "Waiting for User…" -> string(R.string.waiting_for_person)
+        "Server unreachable" -> string(R.string.cant_connect)
+        "Server unreachable, retrying" -> string(R.string.cant_connect_detail)
         "DirectVC will notify when User opens the app." -> string(R.string.waiting_app_open)
         "Ready for a new direct call." -> string(R.string.ready_for_call)
         "On another call" -> string(R.string.on_another_call)

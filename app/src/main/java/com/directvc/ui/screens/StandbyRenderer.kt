@@ -25,7 +25,8 @@ internal class StandbyRenderer(private val views: ScreenViews, private val dispa
             }
         )
 
-        views.tvWaitingText.text = views.copy(state.peerLabel)
+        views.tvWaitingText.text = if (state.waitsForNamed) views.string(R.string.waiting_for_named, state.phoneName!!)
+            else views.copy(state.peerLabel)
         views.tvWaitingSubtext.text = views.copy(state.substatus)
         views.tvWaitingText.setOnClickListener {
             dispatch(UiAction.DismissOutcome)

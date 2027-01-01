@@ -17,6 +17,8 @@ internal class InCallRenderer(private val views: ScreenViews, private val dispat
 
         views.btnMute.isSelected = state.isMicMuted
         views.btnCameraToggle.isSelected = state.isCameraOff
+        views.btnMute.contentDescription = views.string(if (state.isMicMuted) R.string.unmute_audio else R.string.mute_audio)
+        views.btnCameraToggle.contentDescription = views.string(if (state.isCameraOff) R.string.turn_on_camera else R.string.toggle_video)
         if (state.isMicMuted) {
             views.btnMute.setImageResource(R.drawable.ic_mic_off)
             views.btnMute.setBackgroundResource(R.drawable.bg_call_button)

@@ -13,13 +13,25 @@
     android:paddingTop="@dimen/space_12"
     android:paddingEnd="20dp"
     android:paddingBottom="@dimen/space_12">
-    <TextView
-        android:id="@+id/tv_row_phone_name"
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:importantForAccessibility="no"
-        android:textAppearance="@style/TextAppearance.DirectVC.Body" />
+        android:importantForAccessibility="noHideDescendants"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/tv_row_phone_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textAppearance="@style/TextAppearance.DirectVC.Body" />
+        <TextView
+            android:id="@+id/tv_row_phone_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textAppearance="@style/TextAppearance.DirectVC.Caption"
+            android:textColor="@color/text_secondary" />
+    </LinearLayout>
     <View
         android:id="@+id/view_row_phone_dot"
         android:layout_width="12dp"

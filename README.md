@@ -152,7 +152,7 @@ Replacing the binary preserves pairing data. The daemon stores approved pairs un
 4. On the server, run `directvc pending`, then `directvc approve <8-digit-code>` using the matching code.
 5. Wait for both phones to recognize approval. Tap **Start Call** on one phone and accept on the other.
 
-To add another phone later, open settings on a paired phone and tap **Pair new phone**, then follow the same steps. The existing pairs keep working before, during, and after approval, although a phone looks offline to the others while it is pairing. To remove a phone, use **Remove** in settings (shown with two or more phones), or on the server run `directvc list` and `directvc revoke <pair-id>`.
+To add another phone later, open settings on a paired phone and tap **Pair new person**, then follow the same steps. The existing pairs keep working before, during, and after approval, although a phone looks offline to the others while it is pairing. To remove a phone, use **Remove** in settings (shown with two or more phones), or on the server run `directvc list` and `directvc revoke <pair-id>`.
 
 A closed pairing window shows **Pairing Is Closed**. After admission, a lone phone shows **Waiting for the Other Phone**. Tapping **Match** shows **Waiting for Peer Confirmation**; **Codes Matched** appears after the server verifies both confirmations.
 
@@ -195,7 +195,7 @@ go vet ./...
 go build -o /tmp/directvc-check .
 ```
 
-The `multi-phone` branch passed 389 Android unit tests (four skipped) and the server's race tests on 2027-01-01. It has not been tested on real phones yet.
+The `multi-phone` branch passed 396 Android unit tests (four skipped) and the server's race tests on 2027-01-01. It has not been tested on real phones yet.
 
 The latest recorded release verification on 2026-11-19 (v2.1.1) passed 332 Android unit tests, with four skipped. Both APK builds passed, and Android lint reported zero errors and 47 warnings. The server previously passed Go race tests and vet in v1.3.1.
 

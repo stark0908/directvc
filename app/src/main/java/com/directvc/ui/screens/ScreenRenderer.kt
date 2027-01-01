@@ -47,6 +47,10 @@ class ScreenRenderer(
                 views.controlsLayout, views.peerAvatarContainer, views.llStatusIndicators, views.btnServerSettings).forEach { transition.excludeTarget(it, true) }
             TransitionManager.beginDelayedTransition(views.rootContainer, transition)
         }
+        if (views.rootContainer.motionEnabled()) {
+            if (previousState is UiState.PhoneList && model.state.isOnePhone) chrome.slideScreenIn(fromRight = true)
+            if (previousState?.isOnePhone == true && model.state is UiState.PhoneList) chrome.slideScreenIn(fromRight = false)
+        }
         val enteringCall = previousState != null && model.state is UiState.InCall && previousState !is UiState.InCall
         previousState = model.state
         chrome.bind(model)
@@ -77,24 +81,24 @@ class ScreenRenderer(
         }
     }
 
+    private val UiState.isOnePhone get() = this is UiState.Standby || this is UiState.Pairing.AwaitingApproval ||
+        this is UiState.Pairing.ServerRejected
+
     private fun resetSharedViews(state: UiState) = with(views) {
         // Cancel callbacks that could overwrite a newer screen after its render.
         ++local.controlsAnimationGeneration
-        localPreview.animate().cancel()
-        localPreview.translationY = 0f
-        settingsModalSheet.animate().cancel()
-        settingsModalSheet.translationY = 0f
         controlsLayout.animate().cancel()
         btnServerSettings.animate().cancel()
         controlsLayout.alpha = 1f
         controlsLayout.translationY = 0f
         btnServerSettings.alpha = 1f
         val inCall = state as? UiState.InCall
+        if (inCall?.isInPictureInPicture == true) chrome.restPreview()
         if (inCall == null) {
             // Hiding the full-screen SurfaceView recreates its surface.
             remoteVideoView.visibility = View.GONE
             localPreview.visibility = View.GONE
-            chrome.detach(cancelTransition = false)
+            chrome.endCallMotion()
             local.areInCallControlsVisible = true
             local.isLocalVideoExpanded = false
             chrome.applyRemoteOverlayLayout(false)

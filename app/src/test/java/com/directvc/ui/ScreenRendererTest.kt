@@ -83,7 +83,7 @@ class ScreenRendererTest {
         UiState.Standby("On another call", "Try again when the call is over.", PeerPresence.BUSY),
         UiState.OutgoingCall(attemptId = "call"), UiState.IncomingCall(attemptId = "call"),
         UiState.OutgoingCall("Bea", "call"), UiState.IncomingCall("Bea", "call"), UiState.Standby(phoneName = "Bea"),
-        UiState.Pairing.ServerRejected("Bea"), UiState.Pairing.AwaitingApproval("12345678", phoneName = "Bea"), UiState.NamePhone(PHONE, "Phone 2"), UiState.NamePhone(PHONE, "Phone 3"),
+        UiState.Pairing.ServerRejected("Bea"), UiState.Pairing.AwaitingApproval("12345678", phoneName = "Bea"), UiState.NamePhone(PHONE, "Person 2"), UiState.NamePhone(PHONE, "Person 3"),
         UiState.PhoneList(listOf(PhoneRow(PHONE, "Bea", PhoneStatus.READY), PhoneRow(OTHER_PHONE, "Cal", PhoneStatus.WAITING))),
         UiState.PhoneList(listOf(PhoneRow(PHONE, "Bea", PhoneStatus.OFFLINE), PhoneRow(OTHER_PHONE, "Cal", PhoneStatus.BUSY))),
         UiState.Connecting(), UiState.InCall(),
@@ -136,12 +136,12 @@ class ScreenRendererTest {
     }
 
     @Test fun drawingTheNameScreenAgainKeepsWhatWasTyped() {
-        render(UiState.NamePhone(PHONE, "Phone 2"))
+        render(UiState.NamePhone(PHONE, "Person 2"))
         views.inputPhoneName.setText(" ")
         views.btnStateAction.performClick()
         assertTrue("An empty name is refused", actions.isEmpty())
         views.inputPhoneName.setText("Bea")
-        render(UiState.NamePhone(PHONE, "Phone 2"))
+        render(UiState.NamePhone(PHONE, "Person 2"))
         views.btnStateAction.performClick()
         assertEquals(listOf<UiAction>(UiAction.RenamePhone(PHONE, "Bea")), actions)
     }
@@ -208,9 +208,9 @@ class ScreenRendererTest {
         render(UiState.InCall(isRemoteOnHold = true, isRemoteCameraOff = true, isRemoteVideoPaused = true))
         assertEquals("Call on hold", views.tvRemotePausedTitle.text.toString())
         render(UiState.InCall(isRemoteCameraOff = true, isRemoteVideoPaused = true))
-        assertEquals("Camera off", views.tvRemotePausedTitle.text.toString())
+        assertEquals("Their camera is off", views.tvRemotePausedTitle.text.toString())
         render(UiState.InCall(isRemoteVideoPaused = true))
-        assertEquals("The other video is paused", views.tvRemotePausedTitle.text.toString())
+        assertEquals("Their video is paused", views.tvRemotePausedTitle.text.toString())
         assertSame(views.rootContainer, views.remoteVideoPausedOverlay.parent)
         chrome.toggleVideoFocus()
         assertSame(views.localPreview, views.remoteVideoPausedOverlay.parent)
@@ -347,6 +347,131 @@ class ScreenRendererTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
         assertEquals(View.VISIBLE, views.btnServerSettings.visibility)
         assertTrue(actions.isEmpty())
+    }
+
+    private fun moments(ms: Long) = repeat((ms / 16).toInt()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+
+    private fun touch(view: View, action: Int, x: Float, y: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val event = android.view.MotionEvent.obtain(now, now, action, x, y, 0)
+        chrome.handleLocalPreviewTouch(view, event)
+        event.recycle()
+    }
+
+    @Test fun aDroppedPreviewGlidesToTheEdgeAndCanBeCaughtMidway() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true) // real frames, so halfway can be seen
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        activity.start().resume().visible()
+        render(UiState.InCall())
+        moments(600)
+        val preview = views.localPreview
+        fun seen() = (preview.layoutParams as android.widget.FrameLayout.LayoutParams).leftMargin + preview.translationX
+        chrome.snapLocalPreview()
+        moments(600)
+        val edge = seen()
+        touch(preview, android.view.MotionEvent.ACTION_DOWN, 200f, 200f)
+        touch(preview, android.view.MotionEvent.ACTION_MOVE, 160f, 200f)
+        touch(preview, android.view.MotionEvent.ACTION_CANCEL, 160f, 200f)
+        assertEquals("It starts where it was let go", edge - 40, seen(), 1f)
+        moments(64)
+        val midway = seen()
+        assertTrue("$midway", midway > edge - 40 && midway < edge)
+        touch(preview, android.view.MotionEvent.ACTION_DOWN, 160f, 200f)
+        moments(200)
+        assertEquals("Held", midway, seen(), 1f)
+        touch(preview, android.view.MotionEvent.ACTION_CANCEL, 160f, 200f)
+        render(UiState.InCall(isMicMuted = true))
+        assertEquals("A mute does not make it jump", midway, seen(), 1f)
+        moments(600)
+        assertEquals("Never stranded", edge, seen(), 0f)
+    }
+
+    @Test fun theSheetLeavesTheWayItCameAndCanTurnBack() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true) // real frames, so halfway can be seen
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        activity.start().resume().visible()
+        render(UiState.Standby())
+        val sheet = views.settingsModalSheet
+        local.settingsOpen = true
+        chrome.animateSettingsSheet(show = true)
+        moments(64)
+        assertTrue("Rising", sheet.translationY > 0f)
+        render(UiState.Standby(presence = com.directvc.net.PeerPresence.READY))
+        assertTrue("A new screen behind it does not make it jump", sheet.translationY > 0f)
+        moments(600)
+        assertEquals(0f, sheet.translationY)
+        local.settingsOpen = false
+        chrome.animateSettingsSheet(show = false)
+        moments(64)
+        val leaving = sheet.translationY
+        assertTrue(leaving > 0f && views.settingsModalBackdrop.visibility == View.VISIBLE)
+        local.settingsOpen = true
+        chrome.animateSettingsSheet(show = true)
+        assertEquals("Turns back from where it is", leaving, sheet.translationY, 1f)
+        moments(600)
+        assertEquals(0f, sheet.translationY)
+        local.settingsOpen = false
+        chrome.animateSettingsSheet(show = false)
+        moments(64)
+        chrome.detach()
+        assertEquals("Leaving the app never leaves it half open", View.GONE, views.settingsModalBackdrop.visibility)
+    }
+
+    @Test fun aClosingSheetNeitherBlocksTapsNorComesBackByItself() {
+        activity.start().resume().visible()
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        render(UiState.Standby())
+        val sheet = views.settingsModalSheet
+        val close = { local.settingsOpen = false; chrome.animateSettingsSheet(show = false) }
+        chrome.bindSettingsSheetSwipe { close() }
+        fun send(action: Int, y: Float): Boolean {
+            val now = android.os.SystemClock.uptimeMillis()
+            val event = android.view.MotionEvent.obtain(now, now, action, 100f, y, 0)
+            return views.settingsModalBackdrop.dispatchTouchEvent(event).also { event.recycle() }
+        }
+        local.settingsOpen = true
+        chrome.animateSettingsSheet(show = true)
+        moments(600)
+        val header = boundsInRoot(sheet).top + 10f
+        assertTrue(send(android.view.MotionEvent.ACTION_DOWN, header))
+        for (i in 1..4) { moments(16); send(android.view.MotionEvent.ACTION_MOVE, header - i * 60) }
+        send(android.view.MotionEvent.ACTION_UP, header - 240)
+        repeat(20) { moments(16); assertTrue("Stays on the bottom edge", sheet.translationY >= 0f) }
+        moments(600)
+        assertTrue(send(android.view.MotionEvent.ACTION_DOWN, header))
+        moments(16)
+        send(android.view.MotionEvent.ACTION_MOVE, header + 20)
+        close() // Back, with the finger still down
+        assertFalse("Taps reach the screen behind it", send(android.view.MotionEvent.ACTION_UP, header + 20))
+        moments(600)
+        assertEquals(View.GONE, views.settingsModalBackdrop.visibility)
+    }
+
+    @Test fun aPersonSlidesInFromTheRightAndTheListFromTheLeft() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true) // real frames, so halfway can be seen
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        activity.start().resume().visible()
+        val list = UiState.PhoneList(listOf(PhoneRow(PHONE, "Bea", PhoneStatus.READY), PhoneRow(OTHER_PHONE, "Cal", PhoneStatus.OFFLINE)))
+        render(list)
+        assertEquals("Not available", views.phoneList.getChildAt(1).findViewById<TextView>(com.directvc.R.id.tv_row_phone_status).text.toString())
+        render(UiState.Standby(phoneName = "Cal"))
+        assertTrue(views.waitingLayout.translationX > 0f)
+        assertEquals("Waiting for Cal…", views.tvWaitingText.text.toString())
+        assertEquals("The title says the name", View.GONE, views.tvPhoneName.visibility)
+        render(list.copy(serverLost = true))
+        assertTrue(views.waitingLayout.translationX < 0f)
+        assertEquals("Can’t connect right now. Still trying…", views.tvWaitingSubtext.text.toString())
+        moments(600)
+        assertEquals(0f, views.waitingLayout.translationX)
+    }
+
+    @Test fun springsSettleWithoutOvershootUnlessThrown() {
+        val steps = (0..500).map { it / 1000f }
+        assertTrue(steps.all { com.directvc.ui.screens.springOffset(100f, 0f, 1f, it) >= 0f })
+        assertTrue(steps.any { com.directvc.ui.screens.springOffset(100f, -3000f, 0.8f, it) < 0f })
+        assertEquals(100f, com.directvc.ui.screens.springOffset(100f, 500f, 0.8f, 0f), 0.01f)
+        assertEquals(0f, com.directvc.ui.screens.springOffset(2000f, 8000f, 1f, 0.5f), 2f)
     }
 
     @Test fun rapidAnimatedChangesKeepLatestScreenAndActions() {

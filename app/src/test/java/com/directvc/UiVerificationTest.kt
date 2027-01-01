@@ -66,7 +66,7 @@ class UiVerificationTest {
             .substringBefore("fun executeReset()")
 
         assertTrue("Must query isDeviceSecure", resetBlock.contains("keyguardManager?.isDeviceSecure"))
-        assertTrue("Must reject insecure devices without screen lock", resetBlock.contains("\"Screen Lock Required\""))
+        assertTrue("Must reject insecure devices without screen lock", resetBlock.contains("\"Set a screen lock first\""))
         assertTrue("Must create confirm credential intent", resetBlock.contains("createConfirmDeviceCredentialIntent"))
         assertTrue("Must launch confirm intent", resetBlock.contains("resetLockLauncher.launch(confirmIntent)"))
     }
@@ -144,7 +144,7 @@ class UiVerificationTest {
         val mainActivity = File("src/main/java/com/directvc/ui/screens/CallChromeRenderer.kt").readText().replace("views.", "").replace("local.", "").replace("fun ", "private fun ")
         val touchBlock = mainActivity.substringAfter("private fun handleLocalPreviewTouch(view: View, event: MotionEvent): Boolean {")
             .substringBefore("private fun moveLocalPreview(")
-        val snapBlock = mainActivity.substringAfter("private fun snapLocalPreview() {")
+        val snapBlock = mainActivity.substringAfter("private fun snapLocalPreview(")
             .substringBefore("private fun restoreLocalPreview()")
 
         assertTrue(touchBlock.contains("ViewConfiguration.get(rootContainer.context).scaledTouchSlop"))
@@ -184,6 +184,5 @@ class UiVerificationTest {
         assertTrue(toggleBlock.contains("animateControlsDock(areInCallControlsVisible)"))
         assertTrue(dockAnimationBlock.contains("Fade().setDuration(220L)"))
         assertTrue(dockAnimationBlock.contains("generation == controlsAnimationGeneration"))
-        assertTrue(mainActivity.contains("preview.animate().translationY(0f).setDuration(220L)"))
     }
 }

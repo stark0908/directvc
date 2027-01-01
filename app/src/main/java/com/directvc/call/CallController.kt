@@ -16,12 +16,12 @@ enum class CallOutcome(val title: String, val message: String) {
     CANCELLED("Call Cancelled", "Call invitation cancelled."),
     BUSY("On another call", "Try again when the call is over."),
     OFFLINE("User went offline", "DirectVC will notify when User opens the app."),
-    ENDED("Call Ended", "The call has ended."),
-    FAILED("Call Failed", "The call couldn't continue."),
-    HANDSHAKE_FAILED("Call Setup Failed", "User verification failed or timed out."),
-    NO_DIRECT_PATH("No Direct Path", "Try changing Wi-Fi / mobile network."),
-    RECOVERY_FAILED("Connection Lost", "The call could not reconnect within 60 seconds."),
-    SECURITY_REJECTED("Security Rejection", "The secure media connection could not be verified.")
+    ENDED("Call Ended", "Call Ended"),
+    FAILED("The call stopped", "Try calling again."),
+    HANDSHAKE_FAILED("Couldn’t start the call", "User verification failed or timed out."),
+    NO_DIRECT_PATH("Couldn’t reach each other", "Switch between Wi-Fi and mobile data, then call again."),
+    RECOVERY_FAILED("Connection lost", "Check your internet, then call again."),
+    SECURITY_REJECTED("Call stopped to keep you safe", "The call couldn’t be made private. If it happens again, tell the person who runs your server.")
 }
 
 data class CallModel(

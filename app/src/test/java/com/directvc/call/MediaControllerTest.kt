@@ -254,7 +254,7 @@ class MediaControllerTest {
         rig.media.refreshEngine("a")
         assertNull(rig.media.requestShare("a"))
         assertFalse(rig.engine.tracks.audioTransmissionEnabled)
-        assertTrue(rig.media.state.restrictions.any { it.contains("Media unavailable") })
+        assertTrue(rig.media.state.restrictions.any { it.contains("Connecting sound and video") })
     }
 
     @Test fun encoderFailureStopsSharingAndReportsVideoAvailabilityUntilEngineReplacement() {
@@ -264,7 +264,7 @@ class MediaControllerTest {
         assertFalse(rig.media.state.sharing)
         assertFalse(rig.engine.tracks.videoTransmissionEnabled)
         assertTrue(rig.engine.tracks.audioTransmissionEnabled)
-        assertTrue(rig.media.state.restrictions.any { it.contains("Video unavailable") })
+        assertTrue(rig.media.state.restrictions.any { it.contains("Your video can’t be sent") })
         assertNull(rig.media.requestShare("a"))
         rig.media.attachEngine("a", Engine())
         assertTrue(rig.media.state.cameraEnabled)
@@ -277,7 +277,7 @@ class MediaControllerTest {
         val screen = rig.media.state.applyTo(UiState.InCall())
         assertEquals(UiState.AudioDevice.SPEAKER, screen.audioDevice)
         assertFalse(screen.isBluetoothAvailable)
-        assertTrue(screen.mediaRestrictions.contains("Audio route unavailable"))
+        assertTrue(screen.mediaRestrictions.contains("Couldn’t switch the sound"))
         rig.media.route("a", UiState.AudioDevice.WIRED, setOf(UiState.AudioDevice.WIRED))
         assertEquals(UiState.AudioDevice.WIRED, rig.media.state.route)
         assertNull(rig.media.state.routeError)

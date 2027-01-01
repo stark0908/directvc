@@ -23,10 +23,10 @@ class PeerBookTest {
 
     @Test fun eachChangeLeavesOtherPhonesAlone() {
         val start = PeerBook().paired(a, "11111111").approved(a).paired(b, "22222222")
-        assertEquals(listOf("Phone 1", "Phone 2"), start.peers.map { it.name })
+        assertEquals(listOf("Person 1", "Person 2"), start.peers.map { it.name })
         val first = start.find(a)
 
-        assertEquals(PeerRecord(b, "Phone 2", true, null), start.approved(b).find(b))
+        assertEquals(PeerRecord(b, "Person 2", true, null), start.approved(b).find(b))
         assertEquals("Mum", start.renamed(b, "  Mum ")!!.find(b)!!.name)
         val again = start.renamed(b, "Mum")!!.approved(b).paired(b, "33333333")
         assertEquals(PeerRecord(b, "Mum", false, "33333333"), again.find(b)) // keeps its name and place
@@ -40,7 +40,7 @@ class PeerBookTest {
 
     @Test fun defaultNamesAreNotReused() {
         val book = PeerBook().paired(a, null).paired(b, null).removed(a).paired(c, null)
-        assertEquals(listOf("Phone 2", "Phone 3"), book.peers.map { it.name })
+        assertEquals(listOf("Person 2", "Person 3"), book.peers.map { it.name })
     }
 
     @Test fun namesAreTrimmedAndLimited() {
@@ -58,10 +58,10 @@ class PeerBookTest {
 
     @Test fun oldRecordsLoadWithoutWritingAndMoveInOneCommit() {
         val cases = mapOf(
-            legacy(a, true, true, null) to PeerRecord(a, "Phone 1", true, null),
-            legacy(a, true, false, "12345678") to PeerRecord(a, "Phone 1", false, "12345678"),
-            legacy(a, true, false, null) to PeerRecord(a, "Phone 1", false, null), // older partial save, still pending
-            legacy(a, true, true, "12345678") to PeerRecord(a, "Phone 1", true, "12345678")
+            legacy(a, true, true, null) to PeerRecord(a, "Person 1", true, null),
+            legacy(a, true, false, "12345678") to PeerRecord(a, "Person 1", false, "12345678"),
+            legacy(a, true, false, null) to PeerRecord(a, "Person 1", false, null), // older partial save, still pending
+            legacy(a, true, true, "12345678") to PeerRecord(a, "Person 1", true, "12345678")
         )
         for ((old, expected) in cases) {
             val preferences = Preferences(old + mapOf("server_url" to "wss://example.test/ws"))
@@ -73,7 +73,7 @@ class PeerBookTest {
             assertEquals(1, preferences.commits)
             assertTrue(preferences.disk.keys.none { it in legacyKeys })
             val restarted = storage(Preferences(preferences.disk))
-            assertEquals(listOf(expected, PeerRecord(b, "Phone 2", false, "87654321")), book(restarted).peers)
+            assertEquals(listOf(expected, PeerRecord(b, "Person 2", false, "87654321")), book(restarted).peers)
             assertEquals("wss://example.test/ws", restarted.getServerUrl())
         }
         assertEquals(PeerBook(), book(storage(Preferences())))
@@ -102,7 +102,7 @@ class PeerBookTest {
             good.replace("\"version\":1", "\"version\":2"),
             good.replace(a.encoded, badKey), good.replace(a.encoded, "%%%"),
             good.replace("[$one]", "[$one,$one]"),
-            good.replace("Phone 1", ""), good.replace("Phone 1", "x".repeat(25)),
+            good.replace("Person 1", ""), good.replace("Person 1", "x".repeat(25)),
             good.replace("false", "\"false\""), good.replace("12345678", "1234567x"),
             good.replace("\"12345678\"", "12345678")
         ).map { mapOf<String, Any>("peer_book" to it) } + listOf(
@@ -127,7 +127,7 @@ class PeerBookTest {
         assertTrue(storage.writePeerBook(PeerBook().paired(a, null).renamed(a, "Mum")!!.paired(b, "12345678")))
         val manager = PairingManager(SoftwareIdentitySigner(), storage)
         assertTrue(manager.saveServerApproval(setOf(a)))
-        assertEquals(listOf(PeerRecord(a, "Mum", true, null), PeerRecord(b, "Phone 2", false, "12345678")), book(storage).peers)
+        assertEquals(listOf(PeerRecord(a, "Mum", true, null), PeerRecord(b, "Person 2", false, "12345678")), book(storage).peers)
     }
 
     @Test fun invalidBooksAreRefusedBeforeWriting() {

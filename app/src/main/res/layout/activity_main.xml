@@ -133,7 +133,7 @@
             </ScrollView>
         </LinearLayout>
     </FrameLayout>
-    <FrameLayout
+    <com.directvc.ui.screens.SheetBackdrop
         android:id="@+id/settings_modal_backdrop"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -502,5 +502,5 @@
                     style="@style/Widget.DirectVC.Text" />
             </LinearLayout>
         </ScrollView>
-    </FrameLayout>
+    </com.directvc.ui.screens.SheetBackdrop>
 </FrameLayout>

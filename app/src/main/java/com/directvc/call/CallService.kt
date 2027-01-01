@@ -236,9 +236,9 @@ class CallService : Service() {
         )
 
         val contentText = if (isScreenSharing) {
-            "Reminder Call Active (Sharing Screen)"
+            "Call in progress. You’re sharing your screen."
         } else {
-            "Reminder Call Active"
+            "Call in progress"
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -263,10 +263,10 @@ class CallService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "DirectVC Calls",
+                "Calls",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Active DirectVC end-to-end call notification"
+                description = "Shown while you’re in a call"
                 setShowBadge(false)
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

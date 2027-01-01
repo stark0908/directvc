@@ -202,7 +202,7 @@ class MainActivity : AppCompatActivity() {
 
         views.rowSheetVideoQuality.setOnClickListener {
             local.qualityExpanded = !local.qualityExpanded
-            views.drawerSheetVideoQuality.visibility = if (local.qualityExpanded) View.VISIBLE else View.GONE
+            chrome.showQualityChoices(local.qualityExpanded)
         }
 
         views.btnBoxQualitySd.setOnClickListener {
@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = ClipData.newPlainText("Approval Command", cmd)
             clipboard?.setPrimaryClip(clip)
-            Toast.makeText(this, "Copied approval command to clipboard", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
         }
         views.btnResetPairing.setOnClickListener { dispatchUiAction(UiAction.RemovePhone()) }
 
@@ -545,7 +545,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun showServerSettingsDialog() {
         local.settingsOpen = true
-        views.settingsModalSheet.animate().cancel()
         renderSettingsContents()
         local.qualityExpanded = false
         views.drawerSheetVideoQuality.visibility = View.GONE
@@ -627,8 +626,7 @@ class MainActivity : AppCompatActivity() {
     private fun hideSettingsBottomSheet() {
         if (!local.settingsOpen) return
         local.settingsOpen = false
-        local.qualityExpanded = false
-        views.drawerSheetVideoQuality.visibility = View.GONE
+        local.qualityExpanded = false // the choices leave with the sheet
         chrome.animateSettingsSheet(show = false)
     }
 
@@ -676,8 +674,8 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             showErrorState(
-                "Invalid Address",
-                "Address must be a valid wss:// URL.",
+                "Check the server address",
+                "It should start with wss://",
                 "Back",
                 UiAction.RestoreScreen(graph.idleState())
             )
@@ -705,16 +703,16 @@ class MainActivity : AppCompatActivity() {
             showPairingProblem()
             return
         }
-        requestScreenLock("Reset Identity & Pairing",
-            "Confirm screen lock to reset. This removes every paired phone. On those phones, remove this one and pair again.",
+        requestScreenLock("Reset pairing with everyone?",
+            "Use your screen lock to confirm. This can’t be undone. To call again, each person must remove you and pair with you again.",
             pairingConnectionController::beginReset)
     }
 
     private fun requestRemoveWithScreenLock(key: PeerKey) {
         if (callController.state.isLive || showPairingProblem()) return
         val phone = pairingManager.book()?.find(key) ?: return
-        val name = if (pairingManager.book()?.peers.orEmpty().size > 1) phone.name else "this phone"
-        requestScreenLock("Remove $name", "Confirm screen lock to remove $name. To call each other again, you must pair again.") {
+        val name = if (pairingManager.book()?.peers.orEmpty().size > 1) phone.name else "this person"
+        requestScreenLock("Remove $name?", "Use your screen lock to confirm. This can’t be undone. To call each other again, you must pair again.") {
             pairingConnectionController.beginRemove(key)
         }
     }
@@ -726,8 +724,8 @@ class MainActivity : AppCompatActivity() {
         val isSecure = keyguardManager?.isDeviceSecure ?: false
         if (!isSecure) {
             showErrorState(
-                "Screen Lock Required",
-                "DirectVC requires a device screen lock (PIN, pattern, or password) to remove phones or reset. Set one in Android Settings first.",
+                "Set a screen lock first",
+                "Removing people needs a PIN, pattern or password on this phone. Set one in Android Settings, then try again.",
                 "Back",
                 UiAction.RestoreScreen(previousState)
             )
@@ -746,12 +744,12 @@ class MainActivity : AppCompatActivity() {
                 pairingConnectionController.completeRemove(confirmed = false)
                 pairingConnectionController.completeReset(confirmed = false)
                 com.directvc.log.DeviceLog.logError("ScreenLock", e.javaClass.simpleName)
-                showErrorState("Screen Lock Unavailable", "Unable to authenticate device screen lock.", "Back", UiAction.RestoreScreen(previousState))
+                showErrorState("Couldn’t check your screen lock", "Nothing was removed. Go back and try again.", "Back", UiAction.RestoreScreen(previousState))
             }
         } else {
             showErrorState(
-                "Screen Lock Unavailable",
-                "Unable to authenticate device screen lock.",
+                "Couldn’t check your screen lock",
+                "Nothing was removed. Go back and try again.",
                 "Back",
                 UiAction.RestoreScreen(previousState)
             )
@@ -846,7 +844,6 @@ class MainActivity : AppCompatActivity() {
         diagTicker = null
         chrome.detach()
         views.btnServerSettings.animate().cancel()
-        views.settingsModalSheet.animate().cancel()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -919,7 +916,6 @@ class MainActivity : AppCompatActivity() {
         detachUi()
         mainHandler.removeCallbacksAndMessages(null)
         chrome.detach()
-        views.settingsModalSheet.animate().cancel()
         views.localVideoView.release()
         views.remoteVideoView.release()
         com.directvc.log.DeviceLog.flush()

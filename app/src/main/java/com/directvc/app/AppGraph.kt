@@ -332,12 +332,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         val hasKey = try {
             identitySigner.hasKey()
         } catch (t: Throwable) {
-            showErrorState(
-                "Keystore Error",
-                "Secure hardware Keystore reported an error. Please retry.",
-                "Retry",
-                UiAction.RetryIdentity
-            )
+            com.directvc.log.DeviceLog.logError("IdentityKey", t.javaClass.simpleName)
+            showErrorState("Something went wrong", "The app couldn’t open its security key. Try again.", "Try again", UiAction.RetryIdentity)
             return false
         }
 
@@ -345,9 +341,9 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             if (hasPinnedPeer) {
                 storage.clearPinnedPeer()
                 showErrorState(
-                    "Identity Key Missing",
-                    "Device identity key is missing from secure hardware. Pinned pairing has been cleared. Please pair again.",
-                    "Pair Again",
+                    "Pairing needs to be done again",
+                    "This phone lost its security key, so everyone was removed. Pair again to make calls.",
+                    "Pair again",
                     UiAction.ShowPairing
                 )
                 return false
@@ -355,10 +351,12 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 try {
                     identitySigner.createKeyIfNeeded()
                 } catch (se: SecurityException) {
-                    showErrorState("Security Rejection", se.message ?: "Software keys rejected", "Close", UiAction.Close)
+                    com.directvc.log.DeviceLog.logError("IdentityKey", "SoftwareKeyRejected")
+                    showErrorState("This phone can’t be used", "It can’t keep keys safely enough for private calls.", "Close", UiAction.Close)
                     return false
                 } catch (t: Throwable) {
-                    showErrorState("Keystore Error", "Failed to generate identity key: ${t.javaClass.simpleName}", "Retry", UiAction.RetryIdentity)
+                    com.directvc.log.DeviceLog.logError("IdentityKey", t.javaClass.simpleName)
+                    showErrorState("Something went wrong", "The app couldn’t make its security key. Try again.", "Try again", UiAction.RetryIdentity)
                     return false
                 }
             }
@@ -470,8 +468,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         if (!ServerAddress.isValid(serverUrl)) {
             showPairingUi()
             showErrorState(
-                "Invalid Address",
-                "Enter a wss:// server address.",
+                "Check the server address",
+                "It should start with wss:// and can be changed in Settings.",
                 "Back",
                 UiAction.ShowPairing
             )
@@ -727,7 +725,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     override fun onInvalidServerAddress(error: String) {
         runOnUiThread {
             showErrorState(
-                "Invalid Address",
+                "Check the server address",
                 error,
                 "Back",
                 UiAction.ShowPairing
@@ -762,7 +760,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             idleScreens.onPeers()
             dropRemovedPhones()
             if (wasWaiting && !pairingConnectionController.hasWaitingPhone()) {
-                Toast.makeText(this, "Pairing approved by server!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Pairing approved", Toast.LENGTH_SHORT).show()
             }
             if (callPeer?.let { it in connection.peers?.left.orEmpty() } == true) onCallPeerLeft()
             refreshIdleScreen()
@@ -786,9 +784,9 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     override fun onConnectionReplaced() {
         runOnUiThread {
             showErrorState(
-                "Connection Replaced",
-                "This connection was replaced by a newer session.",
-                "Rejoin",
+                "You were disconnected",
+                "Reconnect to make and receive calls.",
+                "Reconnect",
                 UiAction.Reconnect
             )
         }
@@ -801,7 +799,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 return@runOnUiThread
             }
             if (code == 4404) {
-                showErrorState("Room Full", "Another active session is currently occupying the server.", "Retry", UiAction.RetryConnection)
+                showErrorState("The server is full", "Too many connections are open right now. Try again in a minute.", "Try again", UiAction.RetryConnection)
                 return@runOnUiThread
             }
             if (code == 4403) {
@@ -816,7 +814,8 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
                 if (callController.state.phase == CallPhase.IDLE) showIdle()
                 return@runOnUiThread
             }
-            showErrorState("Authentication Failed", reason, "Pair Again", UiAction.PairAgain)
+            com.directvc.log.DeviceLog.logError("Authentication", "code_$code")
+            showErrorState("This phone wasn’t accepted", "Check the server, or pair again.", "Pair again", UiAction.PairAgain)
         }
     }
 
@@ -898,7 +897,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             }
             is UiAction.RenamePhone -> {
                 pairingManager.renamePhone(action.key, action.name)
-                if (!showPairingProblem()) setUiState(idleState())
+                if (!showPairingProblem()) setUiState(idleScreens.nextName(currentUiState) ?: idleState())
             }
             is UiAction.RemovePhone -> Unit // the activity asks for the screen lock first
             UiAction.RetryIdentity -> if (ensureIdentityKeyOrHandleMissing()) onPermissionsReady()
@@ -998,11 +997,11 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             CallPhase.INCOMING -> setUiState(UiState.IncomingCall(idleScreens.nameOf(model.peer), model.attemptId!!))
             CallPhase.SETUP -> setUiState(UiState.Connecting("Connecting with User…"))
             CallPhase.TERMINATING -> if (model.cleanupFailed) {
-                showErrorState("Cleanup Failed", "Call resources could not be fully released.", "Retry cleanup", UiAction.RetryCleanup(model.attemptId))
+                showErrorState("Couldn’t close the call", "Your camera or microphone may still be on. Try again.", "Try again", UiAction.RetryCleanup(model.attemptId))
             } else setUiState(UiState.Connecting("Ending call…"))
             CallPhase.IDLE -> if (model.outcome != null) setUiState(idleState(model.outcome.title, model.outcome.message))
             CallPhase.ENDED -> setUiState(UiState.CallEnded(
-                title = model.outcome?.title ?: "Call Ended", substatus = model.failureReason ?: model.outcome?.message ?: "The call has ended.",
+                title = model.outcome?.title ?: "Call Ended", substatus = model.outcome?.message ?: "The call has ended.",
                 durationText = getFormattedCallDuration(), attemptId = model.attemptId))
             else -> Unit
         }
@@ -1139,6 +1138,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     override fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String) = onP2PMediaConnected()
 
     override fun onCipherNegotiationRejected(reason: String) {
+        com.directvc.log.DeviceLog.logError("MediaCiphers", reason)
         runOnUiThread {
             activeCallAttemptId?.let { callController.dispatch(CallEvent.Failed(it, CallOutcome.SECURITY_REJECTED, reason)) }
         }

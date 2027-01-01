@@ -92,7 +92,7 @@ class PairingController(
                 clients.remove(id)?.disconnect()
             } catch (e: Exception) {
                 DeviceLog.logError("PairingDisconnect", e.javaClass.simpleName)
-                dispatch(PairingEvent.Failure(id, "Pairing connection couldn't be closed."))
+                dispatch(PairingEvent.Failure(id, "Pairing didn’t finish. Close the app, open it and try again."))
             }
             return
         }
@@ -131,7 +131,7 @@ class PairingController(
             }
         } catch (e: Exception) {
             DeviceLog.logError("PairingEffect", e.javaClass.simpleName)
-            dispatch(PairingEvent.Failure(id, "Pairing verification failed. Try again."))
+            dispatch(PairingEvent.Failure(id, "Pairing couldn’t be verified. Start again on both phones."))
         }
     }
 
@@ -144,12 +144,12 @@ class PairingController(
         override fun onAuthOk() = dispatch(PairingEvent.Authenticated(id))
         override fun onPairReady() = dispatch(PairingEvent.Ready(id))
         override fun onPairDone() = dispatch(PairingEvent.Done(id))
-        override fun onPairFailed(reason: String) = dispatch(PairingEvent.Failure(id, reason))
+        override fun onPairFailed(reason: String) = dispatch(PairingEvent.Failure(id, explain(reason)))
         override fun onServerUnreachable(error: String) = dispatch(PairingEvent.Unreachable(id))
         override fun onAuthFailed(code: Int, reason: String) {
-            dispatch(if (code == 4403) PairingEvent.Closed(id) else PairingEvent.Failure(id, reason))
+            dispatch(if (code == 4403) PairingEvent.Closed(id) else PairingEvent.Failure(id, explain(reason)))
         }
-        override fun onConnectionReplaced() = dispatch(PairingEvent.Failure(id, "Pairing connection replaced."))
+        override fun onConnectionReplaced() = dispatch(PairingEvent.Failure(id, "Pairing was interrupted. Start again on both phones."))
         override fun onInvalidServerAddress(error: String) = dispatch(PairingEvent.Failure(id, error))
         override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {
             if (state.attemptId != id) return
@@ -162,9 +162,21 @@ class PairingController(
                 }
             } catch (e: Exception) {
                 DeviceLog.logError("PairingRelay", e.javaClass.simpleName)
-                dispatch(PairingEvent.Failure(id, "Invalid pairing message."))
+                dispatch(PairingEvent.Failure(id, "Something went wrong while pairing. Start again on both phones."))
             }
         }
+    }
+}
+
+/** The server's own words are for the log. */
+private fun explain(reason: String): String {
+    DeviceLog.logError("Pairing", reason.take(80))
+    return when (reason) {
+        "peer disconnected during pairing" ->
+            "The other person stopped pairing, or their connection dropped. Ask them before you try again."
+        "another pairing is waiting for approval" ->
+            "Someone else is waiting for approval. Approve or cancel that pairing on the server first."
+        else -> "Start pairing again on both phones."
     }
 }
 
@@ -179,7 +191,7 @@ fun PairingModel.screen(): UiState.Pairing = when {
         PairingPhase.APPROVAL -> UiState.Pairing.AwaitingApproval(code ?: "")
         PairingPhase.SAVE_FAILED -> UiState.Pairing.SaveFailed
         PairingPhase.CLOSED -> UiState.Pairing.WindowClosed
-        PairingPhase.FAILED -> UiState.Pairing.Failed(reason ?: "Pairing failed")
+        PairingPhase.FAILED -> UiState.Pairing.Failed(reason ?: "Start pairing again on both phones.")
         PairingPhase.INTERNAL_ERROR -> UiState.Pairing.InternalError
         else -> UiState.Pairing.ExchangingCodes
     }

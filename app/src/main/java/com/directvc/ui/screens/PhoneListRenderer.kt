@@ -8,10 +8,12 @@ import com.directvc.ui.*
 
 internal class PhoneListRenderer(private val views: ScreenViews, private val dispatch: (UiAction) -> Unit) {
     fun render(model: ScreenModel) {
-        val phones = (model.state as UiState.PhoneList).phones
+        val state = model.state as UiState.PhoneList
+        val phones = state.phones
         views.pbConnecting.visibility = View.GONE
         views.tvWaitingText.text = views.string(R.string.phones)
-        views.tvWaitingSubtext.text = views.string(R.string.phones_detail)
+        views.tvWaitingSubtext.text = if (state.serverLost) views.string(R.string.server_unreachable_retrying_in_1_ss)
+            else views.string(R.string.phones_detail)
         val list = views.phoneList
         // The same phones keep their rows, so a changed dot does not make the list flash.
         if ((0 until list.childCount).map { list.getChildAt(it).tag } != phones.map { it.key }) {
@@ -24,15 +26,16 @@ internal class PhoneListRenderer(private val views: ScreenViews, private val dis
             }
         }
         phones.forEachIndexed { index, phone ->
-            val (dot, spoken) = when (phone.status) {
-                PhoneStatus.READY -> R.drawable.bg_dot_green to R.string.phone_ready
-                PhoneStatus.BUSY -> R.drawable.bg_dot_amber to R.string.phone_busy
-                PhoneStatus.OFFLINE -> R.drawable.bg_dot_red to R.string.phone_offline
-                PhoneStatus.WAITING -> R.drawable.bg_dot_grey to R.string.phone_waiting
+            val (dot, spoken, shown) = when (phone.status) {
+                PhoneStatus.READY -> Triple(R.drawable.bg_dot_green, R.string.phone_ready, R.string.status_ready)
+                PhoneStatus.BUSY -> Triple(R.drawable.bg_dot_amber, R.string.phone_busy, R.string.on_another_call)
+                PhoneStatus.OFFLINE -> Triple(R.drawable.bg_dot_red, R.string.phone_offline, R.string.status_not_available)
+                PhoneStatus.WAITING -> Triple(R.drawable.bg_dot_grey, R.string.phone_waiting, R.string.awaiting_server_approval)
             }
             list.getChildAt(index).apply {
                 contentDescription = views.string(spoken, phone.name)
                 findViewById<TextView>(R.id.tv_row_phone_name).text = phone.name
+                findViewById<TextView>(R.id.tv_row_phone_status).text = views.string(shown)
                 findViewById<View>(R.id.view_row_phone_dot).setBackgroundResource(dot)
             }
         }

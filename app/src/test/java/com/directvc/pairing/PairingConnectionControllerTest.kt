@@ -210,7 +210,7 @@ class PairingConnectionControllerTest {
         client.wsListener.onMessage(socket, """{"v":1,"t":"auth_ok"}""")
         assertTrue(phone.manager.book()!!.peers.none { it.approved })
         list(1, listOf(keys[1], keys[2])) // the third is unknown here and must not be added
-        assertEquals(listOf(PeerRecord(keys[0], "Phone 1", false, "12345678"), PeerRecord(keys[1], "Mum", true, null)),
+        assertEquals(listOf(PeerRecord(keys[0], "Person 1", false, "12345678"), PeerRecord(keys[1], "Mum", true, null)),
             phone.manager.book()!!.peers)
         assertNull("Another phone can be used, so waiting does not block the app", phone.controller.pendingApproval())
         assertTrue(phone.controller.hasWaitingPhone())
