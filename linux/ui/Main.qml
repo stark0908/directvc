@@ -11,10 +11,12 @@ Window {
     readonly property alias swapped: call.swapped
     readonly property alias controlsShown: call.chrome
     readonly property alias previewX: call.previewX
+    readonly property alias diagnosticsOpen: diagnostics.open
     readonly property alias nameField: resting.nameField
     readonly property alias nameFocused: resting.nameFocused
     readonly property bool ringing: facts.screen?.type === "IncomingCall"
-    onRingingChanged: if (ringing) { confirm.open = false; sheet.open = false } // they would cover the answer button
+    onRingingChanged: if (ringing) { confirm.open = false; sheet.open = false; diagnostics.close() } // they would cover the answer button
+    onInCallChanged: if (!inCall) diagnostics.close() // its numbers are over, and it would cover what comes next
     property int calmVisibility: Window.Windowed
 
     width: 960
@@ -72,6 +74,7 @@ Window {
         Keys.onEscapePressed: {
             if (confirm.open) confirm.open = false
             else if (sheet.open) sheet.open = false
+            else if (diagnostics.open) diagnostics.close()
             else if (window.visibility === Window.FullScreen) window.toggleFullScreen()
             else if (window.facts.back) App.act(window.facts.back)
         }
@@ -82,7 +85,7 @@ Window {
             anchors.fill: parent
             visible: window.inCall
             enabled: visible
-            held: sheet.open
+            held: sheet.open || diagnostics.open
             opacity: window.inCall ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 180 } }
             TapHandler { onDoubleTapped: window.toggleFullScreen() }
@@ -138,6 +141,12 @@ Window {
             RoundButton { width: 48; height: 48; fill: "transparent"; hintAbove: false; symbol: "settings"; ink: window.ink; name: Look.words.settings; onClicked: sheet.open = true }
         }
 
+        Diagnostics { // between the top row and the call buttons, which stay usable
+            id: diagnostics
+            y: 48
+            width: Math.min(parent.width, 420)
+            height: parent.height - y - (window.inCall ? 108 : 0)
+        }
         SettingsSheet {
             id: sheet
             anchors.fill: parent

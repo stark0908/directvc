@@ -203,6 +203,8 @@ Item {
                         }
                     }
                 }
+                TextButton { width: parent.width; kind: "plain"; textKind: "caption"; text: Look.words.developer_diagnostics_2
+                    onClicked: { root.open = false; App.act("diagnostics", { open: true }) } }
             }
         }
     }

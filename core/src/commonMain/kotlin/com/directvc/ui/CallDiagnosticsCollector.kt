@@ -291,11 +291,7 @@ object CallDiagnosticsCollector {
             }
         }
 
-        // Hardware encoder check
-        isHardwareEnc = encoderImpl != "unknown" &&
-                        !encoderImpl.lowercase().startsWith("omx.google.") &&
-                        !encoderImpl.lowercase().startsWith("c2.android.") &&
-                        !encoderImpl.lowercase().contains("sw")
+        isHardwareEnc = isHardwareEncoder(encoderImpl)
 
         // 3. Delta rate calculations (Mbps & FPS)
         val deltaBytesSent = if (hasPreviousSample && bytesSent >= lastBytesSent) bytesSent - lastBytesSent else 0L
@@ -463,6 +459,12 @@ object CallDiagnosticsCollector {
         val qp = if (s.avgQp >= 0) "QP ${s.avgQp.fixed(0)}" else "QP n/a"
         val video = "video ${(s.videoTxKbps / 1000.0).fixed(2)}/${(s.videoTargetKbps / 1000.0).fixed(2)} Mbps"
         return "${s.qualityLimitation} · $qp · $video · ${s.localNetworkType}/${s.localCandidateType}"
+    }
+
+    /** By name: Android's own software encoders, and the ones built into WebRTC. */
+    fun isHardwareEncoder(name: String): Boolean = name.lowercase().let { encoder ->
+        encoder != "unknown" && !encoder.startsWith("omx.google.") && !encoder.startsWith("c2.android.") &&
+            listOf("sw", "openh264", "libvpx", "libaom").none { it in encoder }
     }
 
     fun cameraQualityLine(s: Snapshot): String? = s.cameraQuality?.let { quality ->

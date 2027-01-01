@@ -46,6 +46,18 @@ class ManyPhonesCallTest {
         assertEquals(emptyList<String>(), rig.sent(c))
     }
 
+    @Test fun thePersonInThisCallIsNotShownAsBusy() {
+        val rig = rig()
+        rig.invite(InvitationKind.REQUEST, b, "from-b")
+        rig.list(b to PeerPresence.BUSY, c to PeerPresence.READY)
+        rig.graph.callController.dispatch(CallEvent.Accept("from-b"))
+        assertEquals(PeerPresence.READY, rig.graph.presence.value.second)
+        rig.list(b to PeerPresence.BUSY, c to PeerPresence.BUSY)
+        assertEquals(PeerPresence.READY, rig.graph.presence.value.second)
+        rig.list(b to PeerPresence.OFFLINE, c to PeerPresence.READY)
+        assertEquals("Lost is still shown", PeerPresence.OFFLINE, rig.graph.presence.value.second)
+    }
+
     @Test fun aSecondCallerGetsBusyAndCannotDisturbTheCall() {
         val rig = rig()
         rig.graph.sendCallRequest()
@@ -99,7 +111,7 @@ class ManyPhonesCallTest {
         rig.list(b to PeerPresence.OFFLINE, c to PeerPresence.BUSY)
         rig.invite(InvitationKind.REQUEST, c, "from-c")
         assertEquals(UiState.IncomingCall::class, rig.screen::class)
-        assertEquals("The dot follows the caller", PeerPresence.BUSY, rig.graph.presence.value.second)
+        assertEquals("The dot follows the caller, who is busy only with us", PeerPresence.READY, rig.graph.presence.value.second)
         assertEquals(b.key, rig.graph.navigation.viewed!!.key)
         rig.graph.callController.dispatch(CallEvent.Timeout("from-c"))
         assertEquals(c.key, rig.graph.navigation.viewed!!.key)

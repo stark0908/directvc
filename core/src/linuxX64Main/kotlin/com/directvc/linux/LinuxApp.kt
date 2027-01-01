@@ -39,9 +39,11 @@ class LinuxApp(private val platform: LinuxPlatform, private val door: AppDoor) {
         coordinator.signalingClient?.disconnect()
     }
 
+    private var showsDiagnostics = false
+
     /** Called after every event, so the window always shows the latest facts. */
     fun showState() {
-        val next = UiJson.state(coordinator)
+        val next = UiJson.state(coordinator, showsDiagnostics)
         if (next == shown) return
         shown = next
         door.show("state", next)
@@ -90,6 +92,7 @@ class LinuxApp(private val platform: LinuxPlatform, private val door: AppDoor) {
             "address" -> saveAddress(json.getString("address").trim())
             "remove" -> coordinator.removePhone(PeerKey.of(CryptoUtils.fromBase64Url(json.getString("key"))))
             "reset" -> reset()
+            "diagnostics" -> showsDiagnostics = json.optBoolean("open", false)
             "ask_reset" -> onAskReset()
             else -> DeviceLog.logError("UiAction", "Unknown")
         }

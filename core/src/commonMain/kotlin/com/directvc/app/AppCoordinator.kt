@@ -174,7 +174,11 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
         screen.set(if (state is UiState.InCall) mediaController.state.applyTo(state) else state)
     }
     private fun updatePresenceDots(serverConnected: Boolean) {
-        presence.set(serverConnected to connection.presence(callPeer ?: viewedPeer?.key))
+        val seen = connection.presence(callPeer ?: viewedPeer?.key)
+        // The server also calls the other side busy when it is busy with this call. While we ring them it may be another one.
+        val withUs = seen == PeerPresence.BUSY && callPeer != null &&
+            callController.state.isLive && callController.state.phase != CallPhase.OUTGOING
+        presence.set(serverConnected to if (withUs) PeerPresence.READY else seen)
     }
     fun onCallServiceStopped(expectedId: String?) {
         if (expectedId != null && activeCallAttemptId == expectedId && callController.state.phase in

@@ -10,7 +10,9 @@ Item {
     readonly property alias previewX: preview.x
     property bool swapped: false
     property bool chrome: true
-    property bool held: false // while settings are open
+    property bool held: false // while settings or diagnostics are open
+    property bool clickedAway: false // the controls, by a click at [clickedAt]
+    property point clickedAt
 
     readonly property string covered: !active ? "" : screen.peerOnHold ? "call_on_hold" : screen.peerCameraOff ? "camera_off"
         : screen.peerVideoPaused ? "peer_s_video_paused" : ""
@@ -30,17 +32,35 @@ Item {
 
     function wake() {
         chrome = true
+        clickedAway = false
         if (active && !held) idle.restart()
         else idle.stop()
+    }
+    /** A click on the video: away with the controls at once, or back. */
+    function toggleChrome() {
+        if (!chrome || held || dock.hovered)
+            return wake()
+        idle.stop()
+        clickedAway = true
+        clickedAt = pointer.point.position
+        chrome = false
     }
     Timer { id: idle; interval: 5000; onTriggered: root.chrome = dock.hovered }
 
     HoverHandler {
+        id: pointer
         property point last
         cursorShape: root.chrome ? Qt.ArrowCursor : Qt.BlankCursor
-        onPointChanged: if (point.position !== last) { last = point.position; root.wake() }
+        onPointChanged: {
+            if (point.position === last)
+                return
+            last = point.position
+            // A hand is never quite still after a click.
+            if (!root.clickedAway || Math.hypot(last.x - root.clickedAt.x, last.y - root.clickedAt.y) > 24)
+                root.wake()
+        }
     }
-    TapHandler { onTapped: root.wake() }
+    TapHandler { onTapped: root.toggleChrome() }
 
     Rectangle { anchors.fill: parent; color: Look.colors.call_surface }
     VideoView {

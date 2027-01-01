@@ -7,6 +7,8 @@ import com.directvc.pairing.PairingRecordStatus
 import com.directvc.pairing.PeerKey
 import com.directvc.ui.UiAction
 import com.directvc.ui.UiState
+import com.directvc.ui.CallDiagnosticsCollector
+import com.directvc.ui.CallDiagnosticsPage
 import com.directvc.ui.UiState.Pairing
 import com.directvc.ui.Wording
 
@@ -15,7 +17,7 @@ internal object UiJson {
     fun text(value: String) = JSONObject().put("text", value).toString()
 
     /** Everything a window shows. Worked out again after each event; the caller drops repeats. */
-    fun state(app: AppCoordinator): String {
+    fun state(app: AppCoordinator, showsDiagnostics: Boolean = false): String {
         val media = app.mediaChanges.value
         val model = app.appPresenter.screen(app.screen.value, app.callController.state)
         val live = app.callController.state.isLive
@@ -27,6 +29,7 @@ internal object UiJson {
             .put("callId", model.callAttemptId)
             .put("canCancel", model.canCancelCall)
             .put("live", live)
+            .put("diagnostics", if (showsDiagnostics) diagnostics() else null)
             .put("back", back(app))
             .put("time", if (live) app.getFormattedCallDuration() else null)
             .put("server", app.presence.value.first)
@@ -42,6 +45,19 @@ internal object UiJson {
             .put("canPair", canManage && phones.isNotEmpty() && app.pairingManager.canStartPairing())
             .put("phones", JSONArray(phones.map { JSONObject().put("key", it.key.encoded).put("name", it.name).put("approved", it.approved) }))
             .toString()
+    }
+
+    private fun diagnostics(): JSONObject {
+        val snapshot = CallDiagnosticsCollector.latestSnapshot
+        val page = CallDiagnosticsPage.of(snapshot)
+        return JSONObject().put("intro", CallDiagnosticsPage.INTRO)
+            .put("copy", CallDiagnosticsCollector.formatTelemetryText(snapshot))
+            .put("chips", JSONArray(page.chips.map { JSONObject().put("text", it.text).put("tone", it.tone.name) }))
+            .put("sections", JSONArray(page.sections.map { section ->
+                JSONObject().put("title", section.title).put("rows", JSONArray(section.rows.map {
+                    JSONObject().put("label", it.label).put("value", it.value).put("tone", it.tone.name)
+                }))
+            }))
     }
 
     /** The action of the Back button, or null. The same as the phone's Back gesture. */
