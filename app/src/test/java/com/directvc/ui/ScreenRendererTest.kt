@@ -15,6 +15,7 @@ import com.directvc.call.CallModel
 import com.directvc.call.CallPhase
 import com.directvc.net.PeerPresence
 import com.directvc.ui.screens.CallChromeRenderer
+import com.directvc.ui.screens.MainVideoFrame
 import com.directvc.ui.screens.ScreenRenderer
 import com.directvc.ui.screens.ScreenViews
 import org.junit.After
@@ -276,6 +277,38 @@ class ScreenRendererTest {
         assertTrue(right.leftMargin + views.localPreview.width <= 1080)
         assertTrue(local.previewTopAnchored)
         assertFalse(local.previewBottomAnchored)
+    }
+
+    @Test fun aWidePictureIsShownWholeAndAnUprightOneFillsTheScreen() {
+        activity.start().resume().visible()
+        render(UiState.InCall())
+        fun layout(width: Int, height: Int) {
+            views.rootContainer.layoutParams = views.rootContainer.layoutParams.also { it.width = width; it.height = height }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(width to height, views.rootContainer.width to views.rootContainer.height)
+        }
+        fun picture() = views.remoteVideoView.layoutParams.let { it.width to it.height }
+        val fills = android.view.ViewGroup.LayoutParams.MATCH_PARENT.let { it to it }
+        val whole = android.view.ViewGroup.LayoutParams.WRAP_CONTENT.let { it to it }
+        layout(1080, 2400)
+        val frame = MainVideoFrame(views)
+        var taps = 0
+        frame.onTapBeside { taps++ }
+        fun size(width: Int, height: Int, rotation: Int) {
+            frame.onFrameResolutionChanged(width, height, rotation)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        size(1280, 720, 90) // a phone held upright sends its picture turned
+        assertEquals(fills, picture())
+        assertFalse(views.rootContainer.isClickable)
+        size(1280, 720, 0)
+        assertEquals(whole, picture())
+        views.rootContainer.performClick()
+        assertEquals(1, taps)
+        size(1280, 720, 90)
+        assertEquals(fills, picture())
+        layout(2400, 1080)
+        assertEquals(whole, picture())
     }
 
     @Test fun previewClearanceFollowsControlsAndFocusKeepsViewSizes() {

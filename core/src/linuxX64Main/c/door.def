@@ -1,0 +1,3 @@
+headers = door.h
+package = com.directvc.door
+compilerOpts = -DDV_CINTEROP

@@ -227,7 +227,7 @@ class WebRtcEngine(
     private fun initializePeerConnectionFactory() {
         val options = PeerConnectionFactory.InitializationOptions.builder(context)
             .setEnableInternalTracer(false)
-            .setFieldTrials("WebRTC-StunKeepAliveIntervalMs/5000/WebRTC-Audio-Red-Send/Enabled/WebRTC-Audio-Red-Receive/Enabled/")
+            .setFieldTrials(ConnectionConfig.FIELD_TRIALS)
             .createInitializationOptions()
         PeerConnectionFactory.initialize(options)
 
@@ -269,10 +269,7 @@ class WebRtcEngine(
 
     override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int?) {
         com.directvc.log.DeviceLog.logIceNetwork(activeNetworkType(context))
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-        )
+        val iceServers = ConnectionConfig.STUN_SERVERS.map { PeerConnection.IceServer.builder(it).createIceServer() }
 
         val rtcConfig = createCallIceConfig(iceServers).apply {
             // Section 3.3: Media Stream Security: Ephemeral DTLS keys, ECDSA certificates, AES-256-GCM
@@ -434,7 +431,7 @@ class WebRtcEngine(
                 for (encoding in params.encodings) {
                     encoding.minBitrateBps = AudioConfig.BITRATE_BPS
                     encoding.maxBitrateBps = AudioConfig.BITRATE_BPS // 32 kbps CBR (Section 5)
-                    encoding.bitratePriority = 2.0 // Protect audio allocation over video
+                    encoding.bitratePriority = ConnectionConfig.AUDIO_PRIORITY // Protect audio allocation over video
                 }
                 sender.parameters = params
             }

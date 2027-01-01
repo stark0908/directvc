@@ -53,3 +53,7 @@ AGENTS.md
 
 # Local test data (call quality runs: logs, traces, recorded clips)
 scratch/
+
+# Built by linux/engine/build.sh
+linux/engine/*.so
+__pycache__/

@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private val local = com.directvc.app.UiLocalState()
     private lateinit var views: ScreenViews
     private lateinit var chrome: CallChromeRenderer
+    private lateinit var mainVideo: MainVideoFrame
     private lateinit var screenRenderer: ScreenRenderer
     private lateinit var settingsPhones: SettingsPhonesRenderer
 
@@ -192,9 +193,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
-        views.remoteVideoView.setOnClickListener {
-            if (local.isLocalVideoExpanded) toggleVideoFocus() else chrome.toggleInCallControls()
-        }
+        val tapOnPicture = { if (local.isLocalVideoExpanded) toggleVideoFocus() else chrome.toggleInCallControls() }
+        views.remoteVideoView.setOnClickListener { tapOnPicture() }
+        mainVideo = MainVideoFrame(views)
+        mainVideo.onTapBeside(tapOnPicture)
         views.localPreview.setOnClickListener { toggleVideoFocus() }
         views.localPreview.setOnTouchListener { view, event -> chrome.handleLocalPreviewTouch(view, event) }
 
@@ -323,7 +325,7 @@ class MainActivity : AppCompatActivity() {
         views.localPreview.outlineProvider = previewOutline
         views.localPreview.clipToOutline = true
         views.localVideoView.init(base.eglBaseContext)
-        views.remoteVideoView.init(base.eglBaseContext, null)
+        views.remoteVideoView.init(base.eglBaseContext, mainVideo)
         views.remoteVideoView.setEnableHardwareScaler(false)
     }
 
@@ -849,10 +851,6 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        views.remoteVideoView.setScalingType(
-            if (isLandscape) RendererCommon.ScalingType.SCALE_ASPECT_FIT
-            else RendererCommon.ScalingType.SCALE_ASPECT_FILL
-        )
         if (isScreenSharing) {
             val bounds = windowManager.maximumWindowMetrics.bounds
             val (w, h) = ScreenShareConfig.calculateDimensions(

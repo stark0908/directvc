@@ -24,6 +24,10 @@ kotlin {
                 defFile file('src/linuxX64Main/c/crypto.def')
                 includeDirs file('src/linuxX64Main/c')
             }
+            door {
+                defFile file('src/linuxX64Main/c/door.def')
+                includeDirs file('src/linuxX64Main/c')
+            }
         }
         binaries {
             // The Linux app links OpenSSL and crypto.c itself; only the test program needs them here.
