@@ -31,17 +31,21 @@ class ManyPhonesPairingTest {
         assertEquals(listOf(recordB), rig.book.peers)
         rig.graph.leavePairing()
         rig.pair(c)
-        assertEquals(UiState.NamePhone(c.key, "Person 2"), rig.screen)
+        val code = rig.book.find(c.key)!!.pendingCode
+        assertEquals("The code for the server comes first", code, (rig.screen as UiState.Pairing.AwaitingApproval).code)
         assertEquals("Saved before it is named", listOf(recordB.key, c.key), rig.book.peers.map { it.key })
         rig.receive(org.json.JSONObject().put("t", "auth_ok"))
         rig.list(b to PeerPresence.READY)
-        assertEquals("Connecting must not interrupt typing", UiState.NamePhone(c.key, "Person 2"), rig.screen)
+        assertEquals(code, (rig.screen as UiState.Pairing.AwaitingApproval).code)
         assertTrue("C is not on the server yet, but it was not removed", rig.unpairs().isEmpty())
-        rig.graph.dispatchUiAction(UiAction.RenamePhone(c.key, "  Cal   at home "))
-        assertTrue(rig.screen is UiState.Pairing.AwaitingApproval)
         rig.graph.dispatchUiAction(UiAction.StartPairing)
         assertFalse("One waiting phone at a time", rig.graph.pairingController.state.running)
         rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        assertEquals(UiState.NamePhone(c.key, "Person 2"), rig.screen)
+        rig.list(b to PeerPresence.READY, c to PeerPresence.BUSY)
+        assertEquals("News must not interrupt typing", UiState.NamePhone(c.key, "Person 2"), rig.screen)
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        rig.graph.dispatchUiAction(UiAction.RenamePhone(c.key, "  Cal   at home "))
         assertEquals(listOf(recordB, PeerRecord(c.key, "Cal at home", true, null)), rig.book.peers)
         assertTrue(rig.screen is UiState.Standby)
     }
@@ -56,9 +60,22 @@ class ManyPhonesPairingTest {
         assertTrue(rig.graph.showPairingProblem())
         assertEquals(UiState.Pairing.SaveFailed, rig.screen)
         rig.graph.retryPairingSave()
-        assertEquals(UiState.NamePhone(c.key, "Person 2"), rig.screen)
-        rig.graph.dispatchUiAction(UiAction.ShowIdle)
         assertEquals(rig.book.find(c.key)!!.pendingCode, (rig.screen as UiState.Pairing.AwaitingApproval).code)
+    }
+
+    @Test fun aRetriedSaveOfANameStillAsksForTheFirstPerson() {
+        val rig = PhoneRig()
+        rig.pair(b)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY)
+        rig.pair(c)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        val named = com.directvc.pairing.PairingWrite.Save(rig.book.renamed(c.key, "Cal")!!)
+        rig.graph.storage.pairingWriteSession.persist(named) { false }
+        assertTrue(rig.graph.showPairingProblem())
+        rig.graph.retryPairingSave()
+        assertEquals(UiState.NamePhone(b.key, "Person 1", isEarlier = true), rig.screen)
     }
 
     @Test fun theFirstPhoneIsNotAskedForAName() {
@@ -77,12 +94,52 @@ class ManyPhonesPairingTest {
         rig.receive(org.json.JSONObject().put("t", "auth_ok"))
         rig.list(b to PeerPresence.READY)
         rig.pair(c)
-        assertEquals(UiState.NamePhone(c.key, "Person 2", askNext = b.key), rig.screen)
+        assertTrue(rig.screen is UiState.Pairing.AwaitingApproval)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        assertEquals(UiState.NamePhone(c.key, "Person 2"), rig.screen)
         rig.graph.dispatchUiAction(UiAction.RenamePhone(c.key, "Cal"))
         assertEquals(UiState.NamePhone(b.key, "Person 1", isEarlier = true), rig.screen)
         rig.graph.dispatchUiAction(UiAction.RenamePhone(b.key, "Bea"))
         assertEquals(listOf("Bea", "Cal"), rig.book.peers.map { it.name })
-        assertEquals("Cal", (rig.screen as UiState.Pairing.AwaitingApproval).phoneName)
+        assertEquals("Cal", (rig.screen as UiState.Standby).phoneName)
+    }
+
+    @Test fun aCallIsNotInterruptedToAskForAName() {
+        val rig = PhoneRig(b)
+        rig.login()
+        rig.pair(c)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY)
+        rig.graph.backToPhoneList()
+        rig.graph.dispatchUiAction(UiAction.OpenPhone(b.key))
+        rig.graph.dispatchUiAction(UiAction.StartCall)
+        assertTrue(rig.screen is UiState.OutgoingCall)
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        assertTrue(rig.screen is UiState.OutgoingCall)
+        assertTrue(rig.book.find(c.key)!!.approved)
+        rig.graph.dispatchUiAction(UiAction.CancelCall((rig.screen as UiState.OutgoingCall).attemptId))
+        (rig.screen as? UiState.CallEnded)?.let { rig.graph.dispatchUiAction(UiAction.ReturnToStandby(it.attemptId)) }
+        rig.login()
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        assertEquals("Asked once the call is over", UiState.NamePhone(c.key, "Person 2"), rig.screen)
+        rig.graph.dispatchUiAction(UiAction.ShowIdle)
+        rig.list(b to PeerPresence.READY, c to PeerPresence.BUSY)
+        assertFalse("Skipping is for good", rig.screen is UiState.NamePhone)
+    }
+
+    @Test fun theFirstPersonIsAskedForEvenIfTheNewOneHasANameAlready() {
+        val rig = PhoneRig()
+        rig.pair(b)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY)
+        rig.pair(c)
+        rig.graph.dispatchUiAction(UiAction.EditPhoneName(c.key))
+        rig.graph.dispatchUiAction(UiAction.RenamePhone(c.key, "Cal"))
+        assertTrue(rig.screen is UiState.Pairing.AwaitingApproval)
+        rig.receive(org.json.JSONObject().put("t", "auth_ok"))
+        rig.list(b to PeerPresence.READY, c to PeerPresence.READY)
+        assertEquals(UiState.NamePhone(b.key, "Person 1", isEarlier = true), rig.screen)
     }
 
     @Test fun aLostServerIsNotBlamedOnTheOtherPerson() {

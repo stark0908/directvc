@@ -8,6 +8,8 @@ Flickable {
     readonly property var shows: describe(screen)
     readonly property string type: screen.type
     readonly property alias nameField: input.text
+    readonly property alias nameFocused: input.activeFocus
+    function typeName() { input.forceActiveFocus() }
 
     contentHeight: Math.max(height, column.height + 104)
     boundsBehavior: Flickable.StopAtBounds
@@ -45,7 +47,7 @@ Flickable {
         case "ServerRejected": return problem("server_no_longer_recognises_this_device", "check_again_or_confirm_your_screen_lock_to_reset_pairing",
             "check_again", "reconnect", { removable: true })
         case "InternalError": return problem("pairing_couldn_t_continue", "an_internal_pairing_error_occurred_return_to_setup_to_recover", "back_to_setup", "leave_pairing")
-        case "NamePhone": return { title: "name_this_phone", message: s.earlier ? "name_earlier_detail" : "name_this_phone_detail", naming: true }
+        case "NamePhone": return { title: s.earlier ? "name_earlier" : "name_this_phone", message: "name_this_phone_detail", naming: true }
         case "ConnectingToServer": return waits("connecting_to_server", s.retry ? "server_unreachable_retrying_in_1_ss" : "")
         case "PhoneList": return { title: "phones", message: s.serverLost ? "server_unreachable_retrying_in_1_ss" : "phones_detail", list: s.phones }
         case "Standby": return pairing(presence[s.presence], s.waitsForNamed ? Look.say("waiting_for_named", s.name) : s.title, s.message,
@@ -67,7 +69,6 @@ Flickable {
     onNamingChanged: if (naming) {
         input.text = screen.name
         input.selectAll()
-        input.forceActiveFocus()
     }
 
     // A new screen fades in; one person's screen comes from the right and the list from the left.

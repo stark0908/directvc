@@ -43,11 +43,10 @@ sealed class UiState {
     }
 
     /**
-     * The phone is already saved as [name]. Leaving keeps that name. [askNext] is asked for after this one;
-     * [isEarlier] marks that second question, about the phone paired before.
+     * The phone is already saved as [name]. Leaving keeps that name.
+     * [isEarlier] marks the second question after pairing, about the phone paired before.
      */
-    data class NamePhone(val key: PeerKey, val name: String, val askNext: PeerKey? = null,
-        val isEarlier: Boolean = false) : UiState()
+    data class NamePhone(val key: PeerKey, val name: String, val isEarlier: Boolean = false) : UiState()
 
     // 3. Signaling Server Connection Gate
     data class ConnectingToServer(

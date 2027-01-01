@@ -581,6 +581,9 @@ def scenario_clicks(world):
             time.sleep(0.5)
             if not a.state["phones"]:
                 raise Failure("Cancel removed the pairing")
+            a.tell("key 0x01000000")
+            check(a, "settingsOpen", "false")
+            a.press("Settings")
             a.press("Reset pairing")
             time.sleep(0.5)
             a.press("Reset pairing")

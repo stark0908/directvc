@@ -12,6 +12,7 @@ Window {
     readonly property alias controlsShown: call.chrome
     readonly property alias previewX: call.previewX
     readonly property alias nameField: resting.nameField
+    readonly property alias nameFocused: resting.nameFocused
     readonly property bool ringing: facts.screen?.type === "IncomingCall"
     onRingingChanged: if (ringing) { confirm.open = false; sheet.open = false } // they would cover the answer button
     property int calmVisibility: Window.Windowed
@@ -52,7 +53,17 @@ Window {
     }
 
     // What held the keyboard is gone or switched off; without this Esc would do nothing from then on.
-    onActiveFocusItemChanged: if (!activeFocusItem || activeFocusItem === contentItem) Qt.callLater(() => stage.forceActiveFocus())
+    onActiveFocusItemChanged: if (!activeFocusItem || activeFocusItem === contentItem) Qt.callLater(giveKeyboard)
+
+    /** To the name that is asked for, or to the window itself, which knows what Esc means. */
+    function giveKeyboard() {
+        if (confirm.open)
+            return
+        if (resting.naming && !inCall && !sheet.open)
+            resting.typeName()
+        else
+            stage.forceActiveFocus()
+    }
 
     Item {
         id: stage
@@ -65,7 +76,7 @@ Window {
             else if (window.facts.back) App.act(window.facts.back)
         }
 
-        RestingScreen { id: resting; anchors.fill: parent; visible: !window.inCall; enabled: visible; onAskRemove: (key, name) => window.askRemove(key, name) }
+        RestingScreen { id: resting; anchors.fill: parent; visible: !window.inCall; enabled: visible; onNamingChanged: if (!sheet.open) window.giveKeyboard(); onAskRemove: (key, name) => window.askRemove(key, name) }
         CallScreen {
             id: call
             anchors.fill: parent
@@ -130,7 +141,7 @@ Window {
         SettingsSheet {
             id: sheet
             anchors.fill: parent
-            onOpenChanged: if (!open) stage.forceActiveFocus() // hidden things keep the keyboard otherwise
+            onOpenChanged: if (!open) window.giveKeyboard() // hidden things keep the keyboard otherwise
             onAskRemove: (key, name) => window.askRemove(key, name)
         }
         Confirm { id: confirm; anchors.fill: parent }

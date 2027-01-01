@@ -28,6 +28,10 @@ class IdleScreens(
     /** The other side of the last call, until the server shows it free: it may not know yet that the call ended. */
     private var lastCallPeer: PeerKey? = null
 
+    /** The phone approved last, while it or the one paired before it may still need a name. */
+    private var justApproved: PeerKey? = null
+    private var justApprovedIsNamed = false
+
     fun onCallChanged(model: CallModel) { if (model.phase == CallPhase.ENDED) lastCallPeer = model.peer }
 
     fun onPeers() { if (connection().presence(lastCallPeer) == PeerPresence.READY) lastCallPeer = null }
@@ -35,6 +39,7 @@ class IdleScreens(
     fun current(title: String, message: String): UiState {
         val peers = pairingManager.book()?.peers.orEmpty()
         if (peers.isEmpty()) return pairing.blockingState() ?: UiState.Pairing.EnterAddress
+        nameQuestion()?.let { return it }
         val peer = navigation.viewed ?: return UiState.PhoneList(peers.map { PhoneRow(it.key, it.name, status(it)) }, serverLost)
         if (!peer.approved) return UiState.Pairing.AwaitingApproval(peer.pendingCode ?: "", phoneName = nameOf(peer.key))
         if (connection().rejects(peer.key)) return UiState.Pairing.ServerRejected(nameOf(peer.key))
@@ -56,22 +61,40 @@ class IdleScreens(
     /** Then the other person is not the reason that nobody can be called. */
     private val serverLost: Boolean get() = connection().status == ConnectionStatus.RETRYING
 
-    /**
-     * Opens the phone that pairing just saved and asks for its name. Null when no name is needed.
-     * The first phone had no use for a name until now, so it is asked for next.
-     */
-    fun afterSaving(): UiState? {
-        val paired = pairingManager.pairedPhone()?.takeIf { !it.approved } ?: return null
+    /** Opens the phone that pairing just saved: its code for the server comes before anything else. */
+    fun openPaired() {
+        val paired = pairingManager.pairedPhone()?.takeIf { !it.approved } ?: return
+        onNamingSkipped() // an older question must not hide the code
         navigation.open(paired.key)
-        val first = pairingManager.book()?.peers.orEmpty().takeIf { it.size == 2 }
-            ?.firstOrNull { it.key != paired.key && PeerBook.isDefaultName(it.name) }
-        return nameOf(paired.key)?.let { UiState.NamePhone(paired.key, it, askNext = first?.key) }
     }
 
-    /** The name question that follows [screen], or null when there is none. */
-    fun nextName(screen: UiState): UiState? = (screen as? UiState.NamePhone)?.askNext?.let { key ->
-        nameOf(key)?.let { UiState.NamePhone(key, it, isEarlier = true) }
+    /**
+     * The server approved this phone, so its name is asked for on the next idle screen, if it has none yet.
+     * The first phone had no use for a name until now, so it comes after that.
+     */
+    fun onApproved(approved: PeerKey) {
+        justApproved = approved
+        justApprovedIsNamed = false
     }
+
+    /** The user saved a name on [screen]. */
+    fun onNamed(screen: UiState) {
+        if (screen !is UiState.NamePhone) return
+        if (screen.key == justApproved) justApprovedIsNamed = true
+        if (screen.isEarlier) justApproved = null
+    }
+
+    /** The user does not want to give names now. */
+    fun onNamingSkipped() { justApproved = null }
+
+    private fun nameQuestion(): UiState? {
+        val newest = justApproved ?: return null
+        val earlier = pairingManager.book()?.peers.orEmpty().takeIf { it.size == 2 }?.firstOrNull { it.key != newest }
+        return (if (justApprovedIsNamed) null else question(newest, false)) ?: question(earlier?.key, true)
+    }
+
+    private fun question(key: PeerKey?, isEarlier: Boolean): UiState? =
+        nameOf(key)?.takeIf(PeerBook::isDefaultName)?.let { UiState.NamePhone(key!!, it, isEarlier) }
 
     /** Screens that [current] makes. An old copy may be out of date, so they are made again instead of restored. */
     fun isIdle(screen: UiState): Boolean = screen is UiState.Standby || screen is UiState.PhoneList ||

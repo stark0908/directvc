@@ -73,6 +73,22 @@ def pictures(build, out, folder, hidden, log):
                     sys.exit(f"The app ended; see {out}/log.txt")
             if line.strip() != f"VALUE {name}":
                 sys.exit(f"The name to change is {line.strip()!r}, not {name}")
+        # Someone who types in settings keeps the keyboard when the question arrives behind them.
+        def focused():
+            time.sleep(0.5)
+            tell("#ask nameFocused")
+            while not (line := app.stdout.readline()).startswith("VALUE"):
+                if not line:
+                    sys.exit(f"The app ended; see {out}/log.txt")
+            return line.strip() == "VALUE true"
+        tell("#state " + json.dumps({**BASE, "screen": READY}))
+        tell("#set settingsOpen true")
+        tell("#state " + json.dumps({**BASE, "screen": {"type": "NamePhone", "key": "c", "name": "Person 2", "earlier": False}}))
+        if focused():
+            sys.exit("The question for a name takes the keyboard from the settings")
+        tell("#set settingsOpen false")
+        if not focused():
+            sys.exit("The name cannot be typed once settings are closed")
         for size, (width, height) in HEIGHTS.items():
             tell(f"#set width {width}")
             tell(f"#set height {height}")

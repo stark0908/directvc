@@ -151,7 +151,8 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
         pairingController.observe { model ->
             when (model.phase) {
                 PairingPhase.APPROVAL -> {
-                    setUiState(idleScreens.afterSaving() ?: idleState())
+                    idleScreens.openPaired()
+                    setUiState(idleState())
                     startCallFlow()
                 }
                 PairingPhase.IDLE -> if (currentUiState is UiState.Pairing) setUiState(idleState())
@@ -400,7 +401,8 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
             PairingWrite.Clear -> startPairingFlow()
             PairingWrite.ResetIdentity -> finishIdentityReset()
             is PairingWrite.Save -> {
-                setUiState(idleScreens.afterSaving() ?: idleState())
+                idleScreens.openPaired()
+                setUiState(idleState())
                 onPermissionsReady()
             }
             null -> showPairingProblem()
@@ -702,15 +704,16 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
 
     override fun onPeers(rev: Long, peers: Map<PeerKey, PeerPresence>) {
         platform.runOnMain {
-            val wasWaiting = pairingConnectionController.hasWaitingPhone()
+            val waiting = pairingManager.book()?.peers?.firstOrNull { !it.approved }?.key
             pairingConnectionController.onPeersListed(peers.keys)
+            // Also when saving the approval fails: a retry brings the next idle screen, which asks.
+            if (waiting != null && waiting in peers) idleScreens.onApproved(waiting)
             if (showPairingProblem()) return@runOnMain
             updatePresenceDots(serverConnected = true)
             idleScreens.onPeers()
             dropRemovedPhones()
-            if (wasWaiting && !pairingConnectionController.hasWaitingPhone()) {
-                platform.showNotice("Pairing approved")
-            }
+            val approved = waiting?.takeIf { pairingManager.book()?.find(it)?.approved == true }
+            if (approved != null) platform.showNotice("Pairing approved")
             if (callPeer?.let { it in connection.peers?.left.orEmpty() } == true) onCallPeerLeft()
             refreshIdleScreen()
         }
@@ -834,7 +837,10 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
             UiAction.RetryPairingSave -> retryPairingSave()
             UiAction.ShowPairing -> showPairingUi()
             UiAction.LeavePairing -> leavePairing()
-            UiAction.ShowIdle -> setUiState(idleState())
+            UiAction.ShowIdle -> {
+                if (currentUiState is UiState.NamePhone) idleScreens.onNamingSkipped()
+                setUiState(idleState())
+            }
             is UiAction.OpenPhone -> if (screen.value is UiState.PhoneList) {
                 navigation.open(action.key)
                 updatePresenceDots(presence.value.first)
@@ -846,7 +852,10 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
             }
             is UiAction.RenamePhone -> {
                 pairingManager.renamePhone(action.key, action.name)
-                if (!showPairingProblem()) setUiState(idleScreens.nextName(currentUiState) ?: idleState())
+                if (!showPairingProblem()) {
+                    idleScreens.onNamed(currentUiState)
+                    setUiState(idleState())
+                }
             }
             is UiAction.RemovePhone -> Unit // the activity asks for the screen lock first
             UiAction.RetryIdentity -> if (ensureIdentityKeyOrHandleMissing()) onPermissionsReady()

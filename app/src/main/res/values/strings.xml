@@ -131,7 +131,7 @@
     <string name="cant_connect_detail">Check your internet. Still trying…</string>
     <string name="status_ready">Ready</string>
     <string name="status_not_available">Not available</string>
-    <string name="name_earlier_detail">Now name the person you paired with first. Only you see this name.</string>
+    <string name="name_earlier">Who did you pair with before?</string>
     <string name="unmute_audio">Unmute microphone</string>
     <string name="turn_on_camera">Turn on camera</string>
     <string name="waiting_for_person">Waiting for the other person…</string>
