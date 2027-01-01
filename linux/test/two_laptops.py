@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two copies of the Linux app pair and call each other through the real server, all on this computer.
 
-Usage: two_laptops.py BUILD_FOLDER [scenario ...]      (a Debug build; scenarios: pair, call)
+Usage: two_laptops.py BUILD_FOLDER [scenario ...]      (a Debug build; scenarios: see SCENARIOS and ON_REQUEST)
 Everything lives in a temporary folder. The server must be free to use port 8787.
 """
 import json, os, queue, shutil, signal, socket, ssl, subprocess, sys, tempfile, threading, time
@@ -53,18 +53,20 @@ def tls_front(folder):
 
 
 class Laptop:
-    def __init__(self, name, binary, folder, extra=()):
+    def __init__(self, name, binary, folder, **settings):
         self.name, self.folder, self.state, self.lines, self.seen = name, f"{folder}/{name}", {}, None, []
-        self.binary, self.ca, self.extra = binary, f"{folder}/ca.crt", list(extra)
+        self.binary, self.ca, self.settings = binary, f"{folder}/ca.crt", settings
         os.makedirs(self.folder, exist_ok=True)
         self.start()
 
     def start(self):
         self.log = open(f"{self.folder}/output.txt", "a")
-        self.state, self.lines = {}, queue.Queue()
+        self.state, self.lines, self.video = {}, queue.Queue(), []
         env = dict(os.environ, DIRECTVC_TEST_FOLDER=self.folder, DIRECTVC_TEST_CA=self.ca)
+        env["DIRECTVC_TEST_FAKE_DEVICES"] = "1"
+        env.update(self.settings)
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
-        self.process = subprocess.Popen([self.binary, "--script", *self.extra], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.process = subprocess.Popen([self.binary, "--script"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.log, text=True, env=env)
         threading.Thread(target=self._read, args=(self.process.stdout, self.lines), daemon=True).start()
 
@@ -83,6 +85,8 @@ class Laptop:
         if kind == "STATE":
             self.state = json.loads(rest)
             self.seen.append(self.screen)
+        elif kind == "VIDEO":
+            self.video.append((time.monotonic(), json.loads(rest)))
         return kind, rest
 
     @property
@@ -160,8 +164,8 @@ class World:
             raise Failure(f"directvc {args}: {done.stderr}")
         return done.stdout
 
-    def laptop(self, name, *extra):
-        self.laptops.append(Laptop(name, self.binary, self.folder, extra))
+    def laptop(self, name, **settings):
+        self.laptops.append(Laptop(name, self.binary, self.folder, **settings))
         return self.laptops[-1]
 
     def pair(self, a, b):
@@ -249,7 +253,206 @@ def scenario_pair(world):
     print("  removed on one side: the other cannot call any more")
 
 
-SCENARIOS = {"pair": scenario_pair}
+def watch(one, seconds):
+    """Waits and returns what the other side's pictures did meanwhile: number per second, size, and if they went on."""
+    one.drain()
+    one.video.clear()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            one._next(end - time.monotonic())
+        except queue.Empty:
+            pass
+    seen = [(t, v["remote"]) for t, v in one.video if "number" in v["remote"]]
+    if len(seen) < 2:
+        raise Failure(f"{one.name}: no pictures from the other side")
+    (t0, first), (t1, last) = seen[0], seen[-1]
+    return {"fps": round((last["count"] - first["count"]) / (t1 - t0), 1), "drawn": round(((last["number"] - first["number"]) & 0xffff) / (t1 - t0), 1),
+            "size": (last["width"], last["height"])}
+
+
+def check_sound(one, muted=False):
+    """How loud the other side's sound arrives, from the newest line of the fake loudspeaker."""
+    time.sleep(2.2)
+    with open(f"{one.folder}/output.txt") as log:
+        level = int([line for line in log if line.startswith("SOUND")][-1].split()[1])
+    print(f"  {one.name} hears a level of {level}", flush=True)
+    if (level > 20) if muted else (level < 200):
+        raise Failure(f"{one.name}: wrong sound level {level}")
+
+
+def check_video(one, seconds=5, least=25):
+    video = watch(one, seconds)
+    print(f"  {one.name} sees {video['fps']} pictures per second, {video['size'][0]}x{video['size'][1]}", flush=True)
+    if video["fps"] < least or video["drawn"] < least:
+        raise Failure(f"{one.name}: too few pictures: {video}")
+    return video
+
+
+def call(a, b):
+    a.do("call")
+    incoming = b.on("IncomingCall")
+    b.do("accept", id=incoming["id"])
+    begin = time.monotonic()
+    for one in (a, b):
+        one.on("InCall", timeout=20)
+        one.until("pictures", lambda s: True)
+    return time.monotonic() - begin
+
+
+def scenario_call(world):
+    a, b = world.laptop("one"), world.laptop("two")
+    for one in (a, b):
+        one.on("EnterAddress")
+    world.pair(a, b)
+    for one in (a, b):
+        ready(one)
+
+    a.do("call")
+    a.do("cancel", id=a.on("OutgoingCall")["id"])
+    for one in (a, b):
+        ready(one)
+    print("  a cancelled call ends on both sides")
+
+    b.do("call")
+    a.do("decline", id=a.on("IncomingCall")["id"])
+    b.until("declined", lambda s: s["screen"].get("title") == "Call Declined")
+    for one in (a, b):
+        ready(one)
+    print("  a declined call ends on both sides")
+
+    print(f"  in a call after {call(a, b):.1f} s")
+    for one in (a, b):
+        check_video(one, 8)
+        check_sound(one)
+
+    a.do("camera")
+    b.until("camera off", lambda s: s["screen"].get("peerCameraOff"))
+    a.do("camera")
+    b.until("camera on", lambda s: s["screen"].get("peerCameraOff") is False)
+    check_video(b)
+    a.do("mic")
+    b.until("muted", lambda s: s["screen"].get("peerMicMuted"))
+    check_sound(b, muted=True)
+    for one in (a, b):
+        if "RECOVERING" in open(f"{one.folder}/output.txt").read():
+            raise Failure(f"{one.name}: the connection was lost on the way")
+
+    a.do("next_camera")  # as if a phone was turned upright
+    time.sleep(1)
+    video = check_video(b)
+    if video["size"][0] > video["size"][1]:
+        raise Failure("The turned picture did not arrive turned")
+
+    a.do("end")
+    for one in (a, b):
+        one.until("end", lambda s: s["screen"]["type"] in ("CallEnded", "Standby"))
+        if one.screen == "CallEnded":
+            one.do("return", id=one.state["screen"]["id"])
+        ready(one)
+    call(a, b)
+    check_video(a)
+    b.stop()  # quits in the middle of a call
+    a.until("end", lambda s: s["screen"]["type"] in ("CallEnded", "Standby"))
+    print("  a second call, ended by quitting")
+
+
+def log_of(one):
+    with open(f"{one.folder}/output.txt") as log:
+        return log.read()
+
+
+def start_pair(world, **settings):
+    a, b = world.laptop("one", **settings), world.laptop("two")
+    for one in (a, b):
+        one.on("EnterAddress")
+    world.pair(a, b)
+    for one in (a, b):
+        ready(one)
+    return a, b
+
+
+def scenario_quality(world):
+    """Full HD with both kinds of video. One laptop without H.265 is enough to make both use H.264."""
+    a, b = start_pair(world)
+    for kind in ("H265", "H264"):
+        if kind == "H264":
+            a.stop()
+            a.settings["DIRECTVC_TEST_H264"] = "1"
+            a.start()
+            for one in (a, b):
+                ready(one)
+        call(a, b)
+        for one in (a, b):
+            one.do("quality", mode="FHD")
+        time.sleep(25)  # the picture only grows while the line proves good
+        print(f"  {kind}:")
+        for one in (a, b):
+            if check_video(one, 6)["size"] != (1920, 1080):
+                raise Failure("Full HD was not reached")
+        a.do("end")
+        for one in (a, b):
+            one.on("CallEnded", "Standby")
+            if one.screen == "CallEnded":
+                one.do("return", id=one.state["screen"]["id"])
+            ready(one)
+
+
+def scenario_recover(world):
+    """The line is cut for some seconds, as when a laptop changes its network."""
+    a, b = start_pair(world)
+    call(a, b)
+    check_video(a)
+    b.process.send_signal(signal.SIGSTOP)
+    a.until("reconnecting", lambda s: s["screen"].get("reconnecting"), 10)
+    time.sleep(2)
+    b.process.send_signal(signal.SIGCONT)
+    for one in (a, b):
+        one.until("recovered", lambda s: s["screen"]["type"] == "InCall" and not s["screen"]["reconnecting"], 20)
+    print("  the call recovered")
+    for one in (a, b):
+        check_video(one)
+    check_sound(a)
+
+
+def scenario_share(world):
+    """A very low window is shared, and the camera comes back afterwards."""
+    a, b = start_pair(world)
+    call(a, b)
+    check_video(b)
+    a.do("share")
+    a.until("sharing", lambda s: s["screen"].get("sharing"), 10)
+    time.sleep(3)
+    video = watch(b, 4)
+    print(f"  two sees {video['fps']} pictures per second, {video['size'][0]}x{video['size'][1]}")
+    if video["size"] != (1200, 128) or video["fps"] < 10:
+        raise Failure("The shared window does not arrive")
+    a.do("share")
+    a.until("sharing ended", lambda s: not s["screen"].get("sharing"), 10)
+    time.sleep(3)
+    if check_video(b)["size"][0] == 1200:
+        raise Failure("The camera did not come back")
+
+
+def scenario_devices(world):
+    """Laptop one uses this computer's real camera, microphone and loudspeaker. Only on request."""
+    a, b = start_pair(world, DIRECTVC_TEST_FAKE_DEVICES="0")
+    call(a, b)
+    time.sleep(2)
+    first, second = b.drain() and watch(b, 6), watch(a, 3)
+    print(f"  the camera gives {first['fps']} pictures per second, {first['size'][0]}x{first['size'][1]}")
+    if first["fps"] < 10 or second["fps"] < 25:
+        raise Failure("Too few pictures")
+    time.sleep(1)
+    print("  sound levels from the microphone:", [int(line.split()[1]) for line in log_of(b).splitlines() if line.startswith("SOUND")][-5:])
+    a.do("camera")
+    time.sleep(1)
+    if "/dev/video" in " ".join(os.readlink(f"/proc/{a.process.pid}/fd/{fd}") for fd in os.listdir(f"/proc/{a.process.pid}/fd")):
+        raise Failure("The camera stays open while it is off")
+
+
+SCENARIOS = {"pair": scenario_pair, "call": scenario_call, "quality": scenario_quality, "recover": scenario_recover, "share": scenario_share}
+ON_REQUEST = {"devices": scenario_devices}
 
 
 def main():
@@ -260,7 +463,7 @@ def main():
         world, begin = None, time.monotonic()
         try:
             world = World(build)
-            SCENARIOS[name](world)
+            {**SCENARIOS, **ON_REQUEST}[name](world)
             world.close()
             print(f"  passed in {time.monotonic() - begin:.0f} s", flush=True)
             shutil.rmtree(world.folder)

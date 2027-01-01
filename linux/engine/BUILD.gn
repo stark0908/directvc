@@ -1,0 +1,49 @@
+# Built inside WebRTC's tree by build.sh.
+import("//webrtc.gni")
+
+rtc_shared_library("reminder-engine") {
+  sources = [
+    "capture.cc",
+    "capture.h",
+    "codecs.cc",
+    "codecs.h",
+    "door.h",
+    "engine.cc",
+    "engine.h",
+    "fake_sound.cc",
+    "fake_sound.h",
+    "hw_codecs.h",
+  ]
+
+  # Only the functions of engine.h can be seen from outside; WebRTC's own libraries stay private.
+  ldflags = [
+    "-Wl,--exclude-libs,ALL",
+    "-Wl,-Bsymbolic",
+  ]
+  configs += [ "../modules/portal:gio" ]
+  deps = [
+    "../api:create_modular_peer_connection_factory",
+    "../api:enable_media_with_defaults",
+    "../api:field_trials",
+    "../api:jsep",
+    "../api:make_ref_counted",
+    "../api:peer_connection_interface",
+    "../api:rtc_stats_api",
+    "../api/audio:create_audio_device_module",
+    "../api/environment:environment_factory",
+    "../api/video:adapted_video_track_source",
+    "../api/video:video_frame",
+    "../api/video_codecs:builtin_video_encoder_factory",
+    "../api/video_codecs:video_codecs_api",
+    "../modules/audio_device:audio_device",
+    "../modules/desktop_capture",
+    "../modules/video_capture:video_capture_internal_impl",
+    "../modules/video_capture:video_capture_module",
+    "../modules/video_coding:video_codec_interface",
+    "../rtc_base:ssl_adapter",
+    "../rtc_base:threading",
+    "../rtc_base:timeutils",
+    "//third_party/abseil-cpp/absl/strings",
+    "//third_party/libyuv",
+  ]
+}

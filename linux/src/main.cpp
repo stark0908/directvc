@@ -6,6 +6,7 @@
 #include <QLockFile>
 #include <QSocketNotifier>
 #include <QStandardPaths>
+#include <QTimer>
 #include <cstdio>
 #include <unistd.h>
 
@@ -20,6 +21,24 @@ static void runByScript(Core &core)
     QObject::connect(&core, &Core::stateChanged, &core, [&core, print] { print("STATE", QJsonObject::fromVariantMap(core.state())); });
     QObject::connect(&core, &Core::notice, &core, [print](const QString &text) { print("NOTICE", {{QStringLiteral("text"), text}}); });
     QObject::connect(&core, &Core::asked, &core, [print](const QString &what) { print("ASK", {{QStringLiteral("what"), what}}); });
+    // Once a second: how many pictures came, and the number drawn on top of the newest one.
+    auto *video = new QTimer(&core);
+    QObject::connect(video, &QTimer::timeout, &core, [&core, print] {
+        const auto about = [](const VideoFeed *feed) {
+            const auto picture = feed->picture();
+            if (!picture)
+                return QJsonObject{{QStringLiteral("count"), feed->count()}};
+            const int square = picture->size.width() / 16;
+            int number = 0;
+            for (int bit = 0; bit < 16; bit++)
+                number |= (uchar(picture->y[(square / 2) * picture->size.width() + bit * square + square / 2]) > 125) << bit;
+            return QJsonObject{{QStringLiteral("count"), feed->count()}, {QStringLiteral("number"), number}, {QStringLiteral("width"), picture->shownSize().width()},
+                {QStringLiteral("height"), picture->shownSize().height()}};
+        };
+        if (core.remoteVideo()->picture() || core.localVideo()->picture())
+            print("VIDEO", {{QStringLiteral("remote"), about(core.remoteVideo())}, {QStringLiteral("local"), about(core.localVideo())}});
+    });
+    video->start(1000);
     auto *input = new QSocketNotifier(STDIN_FILENO, QSocketNotifier::Read, &core);
     QObject::connect(input, &QSocketNotifier::activated, &core, [&core, input, waiting = QByteArray()]() mutable {
         char part[4096];

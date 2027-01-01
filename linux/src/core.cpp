@@ -1,4 +1,6 @@
 #include "core.h"
+#include "engine.h"
+#include "video_chip.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cstring>
@@ -49,24 +51,23 @@ Core::Core(const QString &testFolder)
     p.chime = [](void *) {};
     p.in_call = [](void *, int) {};
 
-    // Calls come with the next step of the plan. Until then an engine cannot be opened.
-    p.engine_open = [](void *, long long, int, const dv_engine_config *) { return 0; };
-    p.engine_close = [](void *, long long) {};
-    p.engine_show = [](void *, long long) {};
-    p.engine_create = [](void *, long long, long long, int, int) {};
-    p.engine_describe = [](void *, long long, long long, int, int, const char *) {};
-    p.engine_candidate = [](void *, long long, const char *, int, const char *) {};
-    p.engine_send = [](void *, long long, const char *) { return 0; };
-    p.engine_audio = [](void *, long long, int) {};
-    p.engine_video = [](void *, long long, int) {};
-    p.engine_source = [](void *, long long, int, int, int, int) {};
-    p.engine_next_camera = [](void *, long long) {};
-    p.engine_pick_screen = [](void *, long long, int) {};
-    p.engine_output = [](void *, long long, int, int, int) {};
-    p.engine_bitrate = [](void *, long long, int, int, int) { return 0; };
-    p.engine_sender = [](void *, long long, int, int, int) { return 0; };
-    p.engine_keyframe = [](void *, long long) {};
-    p.engine_stats = [](void *, long long, long long) {};
+    p.engine_open = engine_open;
+    p.engine_close = engine_close;
+    p.engine_show = [](void *ctx, long long id) { self(ctx)->showEngine(id); };
+    p.engine_create = engine_create;
+    p.engine_describe = engine_describe;
+    p.engine_candidate = engine_candidate;
+    p.engine_send = engine_send;
+    p.engine_audio = engine_audio;
+    p.engine_video = engine_video;
+    p.engine_source = engine_source;
+    p.engine_next_camera = engine_next_camera;
+    p.engine_pick_screen = engine_pick_screen;
+    p.engine_output = engine_output;
+    p.engine_bitrate = engine_bitrate;
+    p.engine_sender = engine_sender;
+    p.engine_keyframe = engine_keyframe;
+    p.engine_stats = engine_stats;
 }
 
 Core::~Core() { stop(); }
@@ -74,10 +75,19 @@ Core::~Core() { stop(); }
 bool Core::start(const QString &folder)
 {
 #ifdef DIRECTVC_TEST
-    const int debug = 1;
+    const int debug = 1, fake = qEnvironmentVariableIntValue("DIRECTVC_TEST_FAKE_DEVICES");
 #else
-    const int debug = 0;
+    const int debug = 0, fake = 0;
 #endif
+    static hw_codecs chip = *videoChip();
+#ifdef DIRECTVC_TEST
+    if (qEnvironmentVariableIsSet("DIRECTVC_TEST_H264")) // as if the chip knew no H.265
+        chip.can_encode = [](int h265) { return h265 ? 0 : videoChip()->can_encode(0); };
+#endif
+    const engine_host host{this, &chip, dv_engine_event, [](void *ctx, int remote, const picture_view *picture) {
+        (remote ? self(ctx)->m_remoteVideo : self(ctx)->m_localVideo).put(*picture);
+    }, fake};
+    engine_start(&host);
     m_running = dv_start(&m_platform, folder.toUtf8().constData(), APP_VERSION, debug) != 0;
     return m_running;
 }
@@ -86,7 +96,17 @@ void Core::stop()
 {
     if (m_running)
         dv_stop();
+    engine_stop();
     m_running = false;
+}
+
+void Core::showEngine(long long id)
+{
+    engine_show(nullptr, id);
+    if (id == 0) {
+        m_remoteVideo.clear();
+        m_localVideo.clear();
+    }
 }
 
 void Core::act(const QString &what, QVariantMap details)
