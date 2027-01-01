@@ -4,6 +4,7 @@ import android.view.View
 import android.widget.*
 import org.webrtc.SurfaceViewRenderer
 import com.directvc.R
+import com.directvc.ui.Wording
 
 /** View references belong only to the attached activity. */
 class ScreenViews(root: View) {
@@ -130,49 +131,43 @@ class ScreenViews(root: View) {
     fun string(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
         rootContainer.context.getString(id, *args)
 
-    /** Translate legacy presentation copy without changing workflow state or actions. */
-    fun copy(value: String): String = when (value) {
-        "User is Online" -> string(R.string.ready_to_call)
-        "Waiting for User…" -> string(R.string.waiting_for_person)
-        "Server unreachable" -> string(R.string.cant_connect)
-        "Server unreachable, retrying" -> string(R.string.cant_connect_detail)
-        "DirectVC will notify when User opens the app." -> string(R.string.waiting_app_open)
-        "Ready for a new direct call." -> string(R.string.ready_for_call)
-        "On another call" -> string(R.string.on_another_call)
-        "Try again when the call is over." -> string(R.string.on_another_call_detail)
-        "Ready to call" -> string(R.string.ready_to_call)
-        "Missed Call" -> string(R.string.missed_call)
-        "User tried to call you" -> string(R.string.missed_call_detail)
-        "No Answer" -> string(R.string.no_answer)
-        "User didn't answer" -> string(R.string.no_answer_detail)
-        "Call Declined" -> string(R.string.call_declined)
-        "Call Cancelled" -> string(R.string.call_cancelled)
-        "Call Interrupted" -> string(R.string.call_disconnected)
-        "Previous call was interrupted. Rejoin to start a fresh secure session." -> string(R.string.rejoin_detail)
-        "Call Ended" -> string(R.string.call_ended)
-        "Peer ended the call" -> string(R.string.other_ended_call)
-        "Permission removed" -> string(R.string.permission_removed)
-        "Codes didn't match – pairing cancelled" -> string(R.string.codes_mismatch)
-        "Server rejected pairing" -> string(R.string.setup_not_approved)
-        "Pairing save failed" -> string(R.string.setup_save_failed)
-        "Internal pairing error" -> string(R.string.setup_internal_error)
-        "Pairing record corrupted" -> string(R.string.setup_corrupted)
-        "Start Call" -> string(R.string.start_call)
-        "Rejoin" -> string(R.string.rejoin)
-        "Message" -> string(R.string.empty_message)
-        "Connecting with User…" -> string(R.string.connecting_to_peer)
-        "Connecting to server…" -> string(R.string.connecting_to_peer)
-        "Authenticating with User…" -> string(R.string.connecting_to_peer)
-        "Establishing direct peer-to-peer path…" -> string(R.string.connecting_to_peer)
-        "Ending call…" -> string(R.string.ending_call)
-        "User is unable to talk right now." -> string(R.string.other_busy)
-        "User went offline" -> string(R.string.other_offline)
-        "User verification failed or timed out." -> string(R.string.verification_failed)
-        "Call was not answered." -> string(R.string.no_answer_detail)
-        "Incoming call timed out." -> string(R.string.missed_call_detail)
-        "Camera or microphone permission was removed." -> string(R.string.permission_removed)
-        "Call invitation cancelled." -> string(R.string.invitation_cancelled)
-        else -> value
+    /** The text shown for what the shared logic says. */
+    fun copy(value: String): String = Wording.of(value)?.let { string(textOf(it)) } ?: value
+
+    private fun textOf(wording: Wording): Int = when (wording) {
+        Wording.READY_TO_CALL -> R.string.ready_to_call
+        Wording.WAITING_FOR_PERSON -> R.string.waiting_for_person
+        Wording.CANT_CONNECT -> R.string.cant_connect
+        Wording.CANT_CONNECT_DETAIL -> R.string.cant_connect_detail
+        Wording.WAITING_APP_OPEN -> R.string.waiting_app_open
+        Wording.READY_FOR_CALL -> R.string.ready_for_call
+        Wording.ON_ANOTHER_CALL -> R.string.on_another_call
+        Wording.ON_ANOTHER_CALL_DETAIL -> R.string.on_another_call_detail
+        Wording.MISSED_CALL -> R.string.missed_call
+        Wording.MISSED_CALL_DETAIL -> R.string.missed_call_detail
+        Wording.NO_ANSWER -> R.string.no_answer
+        Wording.NO_ANSWER_DETAIL -> R.string.no_answer_detail
+        Wording.CALL_DECLINED -> R.string.call_declined
+        Wording.CALL_CANCELLED -> R.string.call_cancelled
+        Wording.CALL_DISCONNECTED -> R.string.call_disconnected
+        Wording.REJOIN_DETAIL -> R.string.rejoin_detail
+        Wording.CALL_ENDED -> R.string.call_ended
+        Wording.OTHER_ENDED_CALL -> R.string.other_ended_call
+        Wording.PERMISSION_REMOVED -> R.string.permission_removed
+        Wording.CODES_MISMATCH -> R.string.codes_mismatch
+        Wording.SETUP_NOT_APPROVED -> R.string.setup_not_approved
+        Wording.SETUP_SAVE_FAILED -> R.string.setup_save_failed
+        Wording.SETUP_INTERNAL_ERROR -> R.string.setup_internal_error
+        Wording.SETUP_CORRUPTED -> R.string.setup_corrupted
+        Wording.START_CALL -> R.string.start_call
+        Wording.REJOIN -> R.string.rejoin
+        Wording.EMPTY_MESSAGE -> R.string.empty_message
+        Wording.CONNECTING_TO_PEER -> R.string.connecting_to_peer
+        Wording.ENDING_CALL -> R.string.ending_call
+        Wording.OTHER_BUSY -> R.string.other_busy
+        Wording.OTHER_OFFLINE -> R.string.other_offline
+        Wording.VERIFICATION_FAILED -> R.string.verification_failed
+        Wording.INVITATION_CANCELLED -> R.string.invitation_cancelled
     }
 
     val tvStatus get() = tvWaitingText

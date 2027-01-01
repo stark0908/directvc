@@ -362,6 +362,8 @@ open class AppCoordinator(private val platform: AppPlatform) : CallStateListener
     }
 
     /** Back from one phone's screen. False when there is no list to go back to. */
+    val canGoBack: Boolean get() = !callController.state.isLive && idleScreens.canGoBack(currentUiState)
+
     fun backToPhoneList(): Boolean = (!callController.state.isLive && idleScreens.back(currentUiState))
         .also { if (it) setUiState(idleState()) }
 

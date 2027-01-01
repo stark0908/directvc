@@ -6,6 +6,8 @@ Everything lives in a temporary folder. The server must be free to use port 8787
 """
 import json, os, queue, shutil, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 
+from hidden_desktop import HiddenDesktop
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
@@ -53,7 +55,8 @@ def tls_front(folder):
 
 
 class Laptop:
-    def __init__(self, name, binary, folder, **settings):
+    def __init__(self, name, binary, folder, window=False, **settings):
+        self.window = window
         self.name, self.folder, self.state, self.lines, self.seen = name, f"{folder}/{name}", {}, None, []
         self.binary, self.ca, self.settings = binary, f"{folder}/ca.crt", settings
         os.makedirs(self.folder, exist_ok=True)
@@ -66,7 +69,7 @@ class Laptop:
         env["DIRECTVC_TEST_FAKE_DEVICES"] = "1"
         env.update(self.settings)
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
-        self.process = subprocess.Popen([self.binary, "--script"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.process = subprocess.Popen([self.binary, "--script", *(["--window"] if self.window else [])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.log, text=True, env=env)
         threading.Thread(target=self._read, args=(self.process.stdout, self.lines), daemon=True).start()
 
@@ -108,6 +111,34 @@ class Laptop:
     def do(self, what, **details):
         self.process.stdin.write(json.dumps({"do": what, **details}) + "\n")
         self.process.stdin.flush()
+
+    def tell(self, line):
+        """A line for the window, see linux/src/script.cpp."""
+        self.process.stdin.write(f"#{line}\n")
+        self.process.stdin.flush()
+
+    def answer(self, line, kind):
+        self.tell(line)
+        end = time.monotonic() + 5
+        while True:
+            got, rest = self._next(end - time.monotonic())
+            if got == kind:
+                return rest.strip()
+
+    def shot(self, file):
+        self.answer(f"shot {file}", "SHOT")
+
+    def press(self, name):
+        """Clicks a button with the mouse, as soon as it can be used and has stopped moving."""
+        time.sleep(0.35)
+        for _ in range(20):
+            if self.answer(f"press {name}", "PRESS") == "ok":
+                return
+            time.sleep(0.1)
+        raise Failure(f"{self.name}: there is no button {name!r} on {self.screen}")
+
+    def ask(self, name):
+        return self.answer(f"ask {name}", "VALUE")
 
     def stop(self):
         if self.process.poll() is None:
@@ -316,7 +347,7 @@ def scenario_call(world):
 
     b.do("call")
     a.do("decline", id=a.on("IncomingCall")["id"])
-    b.until("declined", lambda s: s["screen"].get("title") == "Call Declined")
+    b.until("declined", lambda s: s["screen"].get("title") == "call_declined")
     for one in (a, b):
         ready(one)
     print("  a declined call ends on both sides")
@@ -434,6 +465,178 @@ def scenario_share(world):
         raise Failure("The camera did not come back")
 
 
+def scenario_clicks(world):
+    """Everything a user does, with the mouse and the keyboard in real windows."""
+    def check(one, name, wanted):
+        time.sleep(0.5)
+        if one.ask(name) != wanted:
+            raise Failure(f"{one.name}: {name} is {one.ask(name)}, not {wanted}")
+
+    with open(f"{world.folder}/desktop.txt", "w") as log:
+        hidden = HiddenDesktop(f"{world.folder}/desktop", log)
+        try:
+            a, b = (world.laptop(name, window=True, **hidden.environment) for name in ("one", "two"))
+            world.admin("pair")
+            for one in (a, b):
+                one.on("EnterAddress")
+                one.do("address", address=world.address) # starts pairing too
+            codes = [one.on("CompareCode")["code"] for one in (a, b)]
+            for one in (a, b):
+                one.press("Codes match")
+            for one in (a, b):
+                one.on("AwaitingApproval")
+            world.admin("approve", codes[0])
+            for one in (a, b):
+                one.on("NamePhone", "Standby", timeout=20)
+                if one.screen == "NamePhone":
+                    one.press("Save name")
+                one.until("ready", lambda s: s["screen"].get("canCall"), 20)
+            print("  paired with clicks")
+
+            a.press("Settings")
+            check(a, "settingsOpen", "true")
+            a.press("Video quality")
+            time.sleep(0.4)
+            a.press("HD")
+            a.until("HD", lambda s: s["quality"] == "HD")
+            a.tell("at 20 300")
+            check(a, "settingsOpen", "false")
+            a.press("Settings")
+            check(a, "settingsOpen", "true")
+            a.tell("key 0x01000000")
+            check(a, "settingsOpen", "false")
+            print("  settings open and close; the quality changes")
+
+            a.press("Start call")
+            b.on("IncomingCall")
+            b.press("Accept call")
+            for one in (a, b):
+                one.on("InCall")
+                one.until("pictures", lambda s: True)
+            time.sleep(2)
+            a.press("Mute microphone")
+            a.until("muted", lambda s: s["screen"]["micMuted"])
+            b.until("muted there", lambda s: s["screen"]["peerMicMuted"])
+            a.press("Unmute microphone")
+            a.press("Turn off camera")
+            b.until("camera off there", lambda s: s["screen"]["peerCameraOff"])
+            a.press("Turn on camera")
+            b.until("camera on there", lambda s: not s["screen"]["peerCameraOff"])
+            a.tell("double 300 300")
+            check(a, "visibility", "FullScreen")
+            a.tell("key 0x01000000")
+            check(a, "visibility", "Windowed")
+            before = a.ask("width"), a.ask("height")
+            b.do("next_camera")
+            time.sleep(1)
+            check(a, "width", before[0])
+            a.press("Fit window to video")
+            time.sleep(0.5)
+            width, height = int(a.ask("width")), int(a.ask("height"))
+            if abs(width / height - 9 / 16) > 0.02:
+                raise Failure(f"The window is {width}x{height}, not the shape of the video")
+            check(a, "swapped", "false")
+            a.tell(f"at {width - 40} 100")
+            check(a, "swapped", "true")
+            a.tell(f"double {width - 40} 100")
+            check(a, "swapped", "true")
+            check(a, "visibility", "Windowed")
+            a.tell(f"drag {width - 40} 100 60 100")
+            time.sleep(1.5)
+            check(a, "previewX", "16")
+            check(a, "swapped", "true")
+            print("  the buttons of the call, full screen, the shape of the window and the swap work")
+            a.tell("set width 960")
+            a.tell("set height 640")
+            time.sleep(0.5)
+            b.do("next_camera")
+            time.sleep(1)
+            a.press("Settings")
+            check(a, "settingsOpen", "true")
+            time.sleep(6)
+            check(a, "controlsShown", "true")
+            a.tell("at 876 24") # beside the sheet, where the button for the shape of the window lies
+            check(a, "settingsOpen", "false")
+            check(a, "width", "960")
+            check(a, "height", "640")
+            print("  a click beside the settings only closes them")
+            a.press("End call")
+            a.on("CallEnded")
+            a.press("Done")
+            a.until("ready again", lambda s: s["screen"].get("canCall"))
+            b.until("other side ready", lambda s: s["screen"]["type"] == "CallEnded" and s["peer"] == "READY")
+            a.press("Settings")
+            check(a, "settingsOpen", "true")
+            b.press("Call again")
+            a.on("IncomingCall")
+            check(a, "settingsOpen", "false")
+            a.press("Decline call")
+            for one in (a, b):
+                one.until("ready again", lambda s: s["screen"]["type"] == "Standby")
+            a.press("Settings")
+            a.press("Reset pairing")
+            time.sleep(0.5)
+            a.press("Cancel")
+            time.sleep(0.5)
+            if not a.state["phones"]:
+                raise Failure("Cancel removed the pairing")
+            a.press("Reset pairing")
+            time.sleep(0.5)
+            a.press("Reset pairing")
+            a.on("EnterAddress")
+            print("  ending, calling again, declining and resetting work")
+        finally:
+            for one in world.laptops:
+                one.stop()
+            hidden.close()
+
+
+def scenario_window(world):
+    """Real windows on a hidden desktop. Leaves pictures of a call to look at."""
+    pictures = f"{tempfile.gettempdir()}/reminder-pictures"
+    os.makedirs(pictures, exist_ok=True)
+    with open(f"{world.folder}/desktop.txt", "w") as log:
+        hidden = HiddenDesktop(f"{world.folder}/desktop", log)
+        try:
+            a, b = start_pair(world, window=True, **hidden.environment)
+            call(a, b)
+            time.sleep(2)
+            def shot(name):
+                time.sleep(1.2)
+                a.shot(f"{pictures}/{name}.png")
+            shot("call")
+            b.do("next_camera")
+            time.sleep(1)
+            shot("other_side_turned")
+            a.tell("call fitToVideo")
+            shot("window_fits_video")
+            a.tell("call toggleFullScreen")
+            shot("full_screen")
+            a.tell("call toggleFullScreen")
+            a.tell("set width 480")
+            a.tell("set height 640")
+            b.do("next_camera")
+            time.sleep(1)
+            shot("narrow_window")
+            b.do("camera")
+            shot("other_camera_off")
+            b.do("camera")
+            a.do("share")
+            shot("sharing")
+            a.do("share")
+            for one in (a, b):
+                check_video(one)
+            used = open(f"/proc/{a.process.pid}/status").read().split("VmRSS:")[1].split()[0]
+            print(f"  memory in a call with its window: {int(used) // 1024} MB; pictures in {pictures}")
+            a.do("end")
+            for one in (a, b):
+                one.on("CallEnded", "Standby")
+        finally:
+            for one in world.laptops:
+                one.stop()
+            hidden.close()
+
+
 def scenario_devices(world):
     """Laptop one uses this computer's real camera, microphone and loudspeaker. Only on request."""
     a, b = start_pair(world, DIRECTVC_TEST_FAKE_DEVICES="0")
@@ -452,7 +655,7 @@ def scenario_devices(world):
 
 
 SCENARIOS = {"pair": scenario_pair, "call": scenario_call, "quality": scenario_quality, "recover": scenario_recover, "share": scenario_share}
-ON_REQUEST = {"devices": scenario_devices}
+ON_REQUEST = {"clicks": scenario_clicks, "window": scenario_window, "devices": scenario_devices}
 
 
 def main():

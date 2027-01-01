@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick WebSockets DBus)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick WebSockets DBus ShaderTools)
 find_package(OpenSSL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
@@ -49,9 +49,29 @@ qt_add_executable(reminder
     src/server_sockets.cpp src/server_sockets.h
     src/keyring.cpp src/keyring.h
     src/video_feed.cpp src/video_feed.h
+    src/video_view.cpp src/video_view.h
+    src/look.cpp src/look.h
+    $<$<CONFIG:Debug>:src/script.cpp>
     ${CORE}/src/linuxX64Main/c/crypto.c)
 add_dependencies(reminder core_library)
-target_include_directories(reminder PRIVATE ${CORE}/src/linuxX64Main/c)
+file(GLOB SCREENS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS ui/*.qml)
+foreach(FILE ${SCREENS})
+    get_filename_component(NAME ${FILE} NAME)
+    set_source_files_properties(${FILE} PROPERTIES QT_RESOURCE_ALIAS ${NAME})
+endforeach()
+qt_add_qml_module(reminder URI Reminder QML_FILES ${SCREENS})
+qt_add_shaders(reminder shaders PREFIX /shaders BASE ui GLSL "300es,330" FILES ui/video.vert ui/video.frag)
+
+# Words, colours and icons have one owner: the phone app.
+set(PHONE ${CMAKE_SOURCE_DIR}/../app/src/main/res)
+file(GLOB PHONE_ICONS ${PHONE}/drawable/ic_*.xml)
+set(PHONE_FILES ${PHONE}/values/strings.xml ${PHONE}/values/colors.xml ${PHONE_ICONS})
+foreach(FILE ${PHONE_FILES})
+    get_filename_component(NAME ${FILE} NAME)
+    set_source_files_properties(${FILE} PROPERTIES QT_RESOURCE_ALIAS ${NAME})
+endforeach()
+qt_add_resources(reminder phone PREFIX /phone FILES ${PHONE_FILES})
+target_include_directories(reminder PRIVATE src ${CORE}/src/linuxX64Main/c)
 target_compile_options(reminder PRIVATE -Wall -Wextra)
 target_compile_definitions(reminder PRIVATE APP_VERSION="${PROJECT_VERSION}" QT_NO_CAST_FROM_ASCII
     $<$<CONFIG:Debug>:DIRECTVC_TEST>)

@@ -85,10 +85,12 @@ class IdleScreens(
     fun nameOf(peer: PeerKey?): String? =
         pairingManager.book()?.takeIf { it.peers.size > 1 && peer != null }?.find(peer!!)?.name
 
-    /** Goes back to the list. False when [screen] is not one phone's screen or there is no list. */
-    fun back(screen: UiState): Boolean = (pairingManager.book()?.peers.orEmpty().size > 1 && navigation.viewed != null &&
-        (screen is UiState.Standby || screen is UiState.Pairing.AwaitingApproval || screen is UiState.Pairing.ServerRejected))
-        .also { if (it) navigation.close() }
+    /** False when [screen] is not one phone's screen or there is no list. */
+    fun canGoBack(screen: UiState): Boolean = pairingManager.book()?.peers.orEmpty().size > 1 && navigation.viewed != null &&
+        (screen is UiState.Standby || screen is UiState.Pairing.AwaitingApproval || screen is UiState.Pairing.ServerRejected)
+
+    /** Goes back to the list, if it can. */
+    fun back(screen: UiState): Boolean = canGoBack(screen).also { if (it) navigation.close() }
 
     private fun status(peer: PeerRecord): PhoneStatus = if (!peer.approved) PhoneStatus.WAITING else
         when (connection().presence(peer.key)) {

@@ -10,6 +10,7 @@ static Core *self(void *ctx) { return static_cast<Core *>(ctx); }
 Core::Core(const QString &testFolder)
     : m_keyring(testFolder)
 {
+    s_only = this;
     m_timer.setSingleShot(true);
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &dv_tick);

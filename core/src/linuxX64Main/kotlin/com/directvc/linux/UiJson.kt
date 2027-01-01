@@ -8,6 +8,7 @@ import com.directvc.pairing.PeerKey
 import com.directvc.ui.UiAction
 import com.directvc.ui.UiState
 import com.directvc.ui.UiState.Pairing
+import com.directvc.ui.Wording
 
 /** The screens as plain values for Qt, and the user's actions back. Keys travel in the phones' usual spelling. */
 internal object UiJson {
@@ -26,6 +27,8 @@ internal object UiJson {
             .put("callId", model.callAttemptId)
             .put("canCancel", model.canCancelCall)
             .put("live", live)
+            .put("back", back(app))
+            .put("time", if (live) app.getFormattedCallDuration() else null)
             .put("server", app.presence.value.first)
             .put("peer", app.presence.value.second.name)
             .put("advisory", app.advisory.value.name)
@@ -36,10 +39,25 @@ internal object UiJson {
             .put("quality", app.storage.getVideoQualityMode().name)
             .put("damaged", app.pairingManager.recordStatus() == PairingRecordStatus.DAMAGED)
             .put("canManage", canManage)
-            .put("canPair", canManage && app.pairingManager.canStartPairing())
+            .put("canPair", canManage && phones.isNotEmpty() && app.pairingManager.canStartPairing())
             .put("phones", JSONArray(phones.map { JSONObject().put("key", it.key.encoded).put("name", it.name).put("approved", it.approved) }))
             .toString()
     }
+
+    /** The action of the Back button, or null. The same as the phone's Back gesture. */
+    private fun back(app: AppCoordinator): String? {
+        val shown = app.screen.value
+        return when {
+            app.callController.state.isLive -> null
+            app.canGoBack -> "back"
+            shown is UiState.NamePhone -> "idle"
+            shown is Pairing && shown != Pairing.EnterAddress && shown !is Pairing.ServerRejected -> "leave_pairing"
+            else -> null
+        }
+    }
+
+    /** The name of the text in strings.xml, or the text itself. */
+    private fun key(said: String) = Wording.of(said)?.name?.lowercase() ?: said
 
     fun screen(state: UiState): JSONObject {
         fun of(type: String) = JSONObject().put("type", type)
@@ -51,20 +69,20 @@ internal object UiJson {
             is UiState.PhoneList -> of("PhoneList").put("serverLost", state.serverLost).put("phones", JSONArray(state.phones.map {
                 JSONObject().put("key", it.key.encoded).put("name", it.name).put("status", it.status.name)
             }))
-            is UiState.Standby -> of("Standby").put("title", state.peerLabel).put("message", state.substatus)
-                .put("presence", state.presence.name).put("action", state.actionText).put("canCall", state.canCall)
+            is UiState.Standby -> of("Standby").put("title", key(state.peerLabel)).put("message", key(state.substatus))
+                .put("presence", state.presence.name).put("action", key(state.actionText)).put("canCall", state.canCall)
                 .put("waitsForNamed", state.waitsForNamed).put("name", state.phoneName)
             is UiState.OutgoingCall -> of("OutgoingCall").put("name", state.peerName).put("id", state.attemptId)
             is UiState.IncomingCall -> of("IncomingCall").put("name", state.peerName).put("id", state.attemptId)
-            is UiState.Connecting -> of("Connecting").put("message", state.stepMessage)
+            is UiState.Connecting -> of("Connecting").put("message", key(state.stepMessage))
             is UiState.InCall -> of("InCall").put("video", state.isVideo).put("reconnecting", state.isReconnecting)
                 .put("micMuted", state.isMicMuted).put("cameraOff", state.isCameraOff).put("sharing", state.isScreenSharing)
                 .put("peerCameraOff", state.isRemoteCameraOff).put("peerMicMuted", state.isRemoteMicMuted)
                 .put("peerVideoPaused", state.isRemoteVideoPaused).put("peerOnHold", state.isRemoteOnHold)
                 .put("notes", JSONArray(state.mediaRestrictions))
-            is UiState.CallEnded -> of("CallEnded").put("title", state.title).put("message", state.substatus)
+            is UiState.CallEnded -> of("CallEnded").put("title", key(state.title)).put("message", key(state.substatus))
                 .put("duration", state.durationText).put("id", state.attemptId)
-            is UiState.Error -> of("Error").put("title", state.title).put("message", state.message).put("action", state.actionText)
+            is UiState.Error -> of("Error").put("title", key(state.title)).put("message", key(state.message)).put("action", key(state.actionText))
         }
     }
 
@@ -87,7 +105,7 @@ internal object UiJson {
         when (state) {
             is Pairing.CompareCode -> put("code", state.code).put("id", state.attemptId)
             is Pairing.AwaitingApproval -> put("code", state.code).put("checking", state.checking)
-            is Pairing.Failed -> put("reason", state.reason)
+            is Pairing.Failed -> put("reason", key(state.reason))
             else -> Unit
         }
     }
@@ -116,6 +134,7 @@ internal object UiJson {
             "cancel" -> UiAction.CancelCall(id())
             "call_again" -> UiAction.CallAgain(id())
             "return" -> UiAction.ReturnToStandby(id())
+            "reconnect" -> UiAction.Reconnect
             "error_action" -> (shown as? UiState.Error)?.action
             else -> null
         }

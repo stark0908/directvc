@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QMutex>
 #include <QObject>
+#include <QtQml/qqmlregistration.h>
 #include <QSize>
 #include <memory>
 
@@ -21,6 +22,7 @@ struct VideoPicture {
 class VideoFeed : public QObject
 {
     Q_OBJECT
+    QML_ANONYMOUS
     /** The upright size, or 0x0 while there is no picture. */
     Q_PROPERTY(QSize size READ size NOTIFY sizeChanged)
 public:

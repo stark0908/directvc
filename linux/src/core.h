@@ -6,17 +6,26 @@
 #include <QObject>
 #include <QTimer>
 #include <QVariantMap>
+#include <QQmlEngine>
 
 /** The shared logic, as the window sees it: [state] to show, and [act] for what the user does. */
 class Core : public QObject
 {
     Q_OBJECT
+    QML_NAMED_ELEMENT(App)
+    QML_SINGLETON
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(VideoFeed *remoteVideo READ remoteVideo CONSTANT)
     Q_PROPERTY(VideoFeed *localVideo READ localVideo CONSTANT)
 public:
-    explicit Core(const QString &testFolder = {});
+    explicit Core(const QString &testFolder); // without a default, or Qt would make a second one
     ~Core() override;
+    /** The window uses the one made in main(). */
+    static Core *create(QQmlEngine *, QJSEngine *)
+    {
+        QJSEngine::setObjectOwnership(s_only, QJSEngine::CppOwnership);
+        return s_only;
+    }
 
     bool start(const QString &folder);
     void stop();
@@ -24,6 +33,10 @@ public:
     QVariantMap state() const { return m_state; }
     VideoFeed *remoteVideo() { return &m_remoteVideo; }
     VideoFeed *localVideo() { return &m_localVideo; }
+#ifdef DIRECTVC_TEST
+    /** Shows a state that the shared logic is not in. */
+    void pretend(const QVariantMap &state) { m_state = state; emit stateChanged(); }
+#endif
     Q_INVOKABLE void act(const QString &what, QVariantMap details = {});
 
 signals:
@@ -44,4 +57,5 @@ private:
     VideoFeed m_remoteVideo, m_localVideo;
     QVariantMap m_state;
     bool m_running = false;
+    static inline Core *s_only = nullptr;
 };
