@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Reminder
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/reminder"
+Icon=reminder
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=reminder

@@ -393,8 +393,8 @@ def log_of(one):
         return log.read()
 
 
-def start_pair(world, **settings):
-    a, b = world.laptop("one", **settings), world.laptop("two")
+def start_pair(world, both=False, **settings):
+    a, b = world.laptop("one", **settings), world.laptop("two", **(settings if both else {}))
     for one in (a, b):
         one.on("EnterAddress")
     world.pair(a, b)
@@ -591,6 +591,70 @@ def scenario_clicks(world):
             hidden.close()
 
 
+def scenario_desktop(world):
+    """Ringing, the message about a call, and staying awake, with stand-ins for the desktop's services."""
+    with open(f"{world.folder}/desktop.txt", "w") as log:
+        hidden = HiddenDesktop(f"{world.folder}/desktop", log)
+        fake = subprocess.Popen([sys.executable, f"{REPO}/linux/test/fake_services.py"], stdin=subprocess.PIPE, stdout=open(f"{world.folder}/asked.txt", "w"),
+                                stderr=log, text=True, env=hidden.environment)
+        def asked():
+            return open(f"{world.folder}/asked.txt").read().splitlines()
+        def expect(*wanted):
+            end = time.monotonic() + 5
+            while asked() != ["ready", *wanted]:
+                if time.monotonic() > end:
+                    raise Failure(f"The desktop was asked {asked()}, not {wanted}")
+                time.sleep(0.1)
+        try:
+            expect()
+            a, b = start_pair(world, both=True, window=True, **hidden.environment)
+            away, here = (a, b) if b.ask("active") == "true" else (b, a)
+            here.do("call")
+            away.on("IncomingCall")
+            time.sleep(5)
+            if log_of(away).count("CHIME") < 3:
+                raise Failure("It does not keep ringing")
+            expect("1 message Reminder: Incoming call")
+            fake.stdin.write("click 1\n")
+            fake.stdin.flush()
+            time.sleep(1)
+            print("  the click on the message brings the window to the front:", away.ask("active"))
+            away.do("accept", id=away.state["screen"]["id"])
+            for one in (a, b):
+                one.on("InCall")
+            time.sleep(1)
+            rung = log_of(away).count("CHIME")
+            lines = asked()[1:]
+            if sorted(line.split(" ", 1)[1] for line in lines) != ["awake Call in progress"] * 2 + ["closed", "message Reminder: Incoming call"]:
+                raise Failure(f"Wrong in a call: {lines}")
+            time.sleep(3)
+            if log_of(away).count("CHIME") != rung:
+                raise Failure("It rings on")
+            a.do("end")
+            for one in (a, b):
+                one.on("CallEnded", "Standby")
+            time.sleep(0.5)
+            if sum("may sleep" in line for line in asked()) != 2:
+                raise Failure(f"Sleep stays blocked: {asked()}")
+            for one in (a, b):
+                one.do("return", id=one.state["screen"].get("id"))
+                one.until("ready", lambda s: s["screen"].get("canCall"), 20)
+            away, here = (a, b) if b.ask("active") == "true" else (b, a)
+            here.do("call")
+            away.on("IncomingCall")
+            time.sleep(0.5)
+            number = asked()[-1].split()[0]
+            away.stop()
+            if f"{number} message" not in asked()[-2] or asked()[-1] != f"{number} closed":
+                raise Failure(f"The message stays after quitting: {asked()}")
+            print("  rings, shows a message while the window is away, and blocks sleep only during the call")
+        finally:
+            for one in world.laptops:
+                one.stop()
+            fake.terminate()
+            hidden.close()
+
+
 def scenario_window(world):
     """Real windows on a hidden desktop. Leaves pictures of a call to look at."""
     pictures = f"{tempfile.gettempdir()}/reminder-pictures"
@@ -655,7 +719,7 @@ def scenario_devices(world):
 
 
 SCENARIOS = {"pair": scenario_pair, "call": scenario_call, "quality": scenario_quality, "recover": scenario_recover, "share": scenario_share}
-ON_REQUEST = {"clicks": scenario_clicks, "window": scenario_window, "devices": scenario_devices}
+ON_REQUEST = {"desktop": scenario_desktop, "clicks": scenario_clicks, "window": scenario_window, "devices": scenario_devices}
 
 
 def main():

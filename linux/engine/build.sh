@@ -12,6 +12,10 @@ export PATH="$WEBRTC/depot_tools:$PATH" DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_METRICS
 grep -q "DirectVC Section 3.3" "$src/rtc_base/openssl_stream_adapter.cc" ||
   { echo "The security patch is not applied in $src" >&2; exit 1; }
 
+# The name in the desktop's sound settings.
+sound="$src/modules/audio_device/linux/audio_device_pulse_linux.cc"
+! grep -q '"WEBRTC VoiceEngine"' "$sound" || sed -i 's/"WEBRTC VoiceEngine"/"Reminder"/' "$sound"
+
 mkdir -p "$src/reminder"
 for file in "$here"/*.cc "$here"/*.h "$here/BUILD.gn" "$here/../../core/src/linuxX64Main/c/door.h"; do
   cmp -s "$file" "$src/reminder/$(basename "$file")" || cp "$file" "$src/reminder/"

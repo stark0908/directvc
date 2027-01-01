@@ -13,6 +13,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Quick WebSockets DBus ShaderTools)
 find_package(OpenSSL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
+pkg_check_modules(SOUND REQUIRED IMPORTED_TARGET libpulse-simple)
 pkg_check_modules(CHIP REQUIRED IMPORTED_TARGET libva libva-drm libavcodec libavutil)
 
 # The shared logic. Gradle itself decides what is out of date.
@@ -48,6 +49,7 @@ qt_add_executable(reminder
     src/core.cpp src/core.h
     src/server_sockets.cpp src/server_sockets.h
     src/keyring.cpp src/keyring.h
+    src/desktop.cpp src/desktop.h
     src/video_feed.cpp src/video_feed.h
     src/video_view.cpp src/video_view.h
     src/look.cpp src/look.h
@@ -75,8 +77,17 @@ target_include_directories(reminder PRIVATE src ${CORE}/src/linuxX64Main/c)
 target_compile_options(reminder PRIVATE -Wall -Wextra)
 target_compile_definitions(reminder PRIVATE APP_VERSION="${PROJECT_VERSION}" QT_NO_CAST_FROM_ASCII
     $<$<CONFIG:Debug>:DIRECTVC_TEST>)
-target_link_libraries(reminder PRIVATE ${CORE_LIB} engine video_chip Qt6::Quick Qt6::WebSockets Qt6::DBus OpenSSL::Crypto PkgConfig::SECRET resolv dl pthread)
+target_link_libraries(reminder PRIVATE ${CORE_LIB} engine video_chip Qt6::Quick Qt6::WebSockets Qt6::DBus OpenSSL::Crypto PkgConfig::SECRET PkgConfig::SOUND resolv dl pthread)
 target_link_options(reminder PRIVATE -Wl,--gc-sections)
+
+# What install.sh puts in place.
+include(GNUInstallDirs)
+set_target_properties(reminder PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/reminder")
+configure_file(desktop/reminder.desktop.in reminder.desktop @ONLY)
+install(TARGETS reminder RUNTIME DESTINATION bin)
+install(FILES ${ENGINE_LIB} DESTINATION lib/reminder)
+install(FILES ${CMAKE_BINARY_DIR}/reminder.desktop DESTINATION share/applications)
+install(FILES ${CMAKE_SOURCE_DIR}/../icon.svg DESTINATION share/icons/hicolor/scalable/apps RENAME reminder.svg)
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     enable_testing()
@@ -84,4 +95,6 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_link_libraries(video_chip_test PRIVATE video_chip)
     add_test(NAME video_chip COMMAND video_chip_test)
     add_test(NAME two_laptops COMMAND python3 ${CMAKE_SOURCE_DIR}/test/two_laptops.py ${CMAKE_BINARY_DIR})
+    add_test(NAME window COMMAND python3 ${CMAKE_SOURCE_DIR}/test/two_laptops.py ${CMAKE_BINARY_DIR} clicks desktop)
+    set_tests_properties(two_laptops window PROPERTIES RUN_SERIAL TRUE) # they share the server's port
 endif()

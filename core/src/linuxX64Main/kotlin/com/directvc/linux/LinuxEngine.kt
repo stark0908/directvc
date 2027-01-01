@@ -190,7 +190,12 @@ class LinuxEngine(
     }
 
     override fun pollStats(callback: (report: () -> StatsReport) -> Unit) {
-        if (!isClosed) door.stats(id, request({ text -> callback { parseStats(text) } }, {}))
+        // One that cannot be read counts as one that never came.
+        readStats { report -> if (report != null) callback { report } }
+    }
+
+    private fun readStats(done: (StatsReport?) -> Unit) {
+        if (!isClosed) door.stats(id, request({ done(readable(it)) }, {}))
     }
 
     /** Called for everything the C++ side reports about this engine. */
@@ -227,23 +232,23 @@ class LinuxEngine(
             // A short gap often heals by itself.
             "disconnected" -> scheduler.postDelayed(1000, lostPath) { if (!isClosed) events.onConnectionLostTriggerReconnect() }
             "failed" -> {
-                pollStats { report -> readable(report)?.let { DeviceLog.logIcePairSummary(IceDiagnostics.summarizeFailedPairs(it)) } }
+                pollStats { report -> DeviceLog.logIcePairSummary(IceDiagnostics.summarizeFailedPairs(report())) }
                 events.onConnectionLostTriggerReconnect()
             }
         }
     }
 
-    private fun readable(report: () -> StatsReport): StatsReport? = try {
-        report()
+    private fun readable(text: String): StatsReport? = try {
+        parseStats(text)
     } catch (e: Exception) {
         DeviceLog.logError("Statistics", e.typeName)
         null
     }
 
     /** Sound and picture stay off until the connection is known to use the one allowed encryption. */
-    private fun checkCiphers() = pollStats { report ->
+    private fun checkCiphers() = readStats { report ->
         // Without readable statistics the encryption is unknown, and that is refused below.
-        val transports = readable(report)?.statsMap?.values.orEmpty().filter { it.type == "transport" }
+        val transports = report?.statsMap?.values.orEmpty().filter { it.type == "transport" }
         val srtp = transports.firstNotNullOfOrNull { (it.members["srtpCipher"] as? String)?.ifBlank { null } }
         val dtls = transports.firstNotNullOfOrNull { (it.members["dtlsCipher"] as? String)?.ifBlank { null } }
         DeviceLog.logMediaSecurity(dtls ?: "UNKNOWN", srtp ?: "UNKNOWN")

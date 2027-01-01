@@ -43,6 +43,7 @@ The current call behavior and quality ladder are documented in [DESIGN.md](DESIG
 | --- | --- |
 | `core/` | Logic shared by the Android and Linux apps (calls, pairing, encryption, screens' state), with its tests |
 | `app/` | Android client, resources, unit tests, and custom WebRTC AAR |
+| `linux/` | Linux app: Qt Quick window, call engine (WebRTC in C++), and tests |
 | `server/` | Go daemon, CLI, storage, rate limiting, and server tests |
 | `server/directvc.service` | Laptop systemd **user** service with sleep inhibition |
 | `scripts/build_webrtc_custom.sh` | Custom WebRTC build script |
@@ -101,6 +102,19 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk       # debug
 ```
 
 From 2.1.1, GitHub releases name the signed release APK `Reminder.apk` (the build output is still `app-release.apk`); the debug APK stays `app-debug.apk`. Users compare the APK's SHA-256 (from `SHA256SUMS` in the GitHub release) on a call before the first install.
+
+## Build and install the Linux app
+
+The laptop is a device of its own: it pairs like another phone. It shares all rules in `core/` with the phones, and takes words, colours and icons from `app/src/main/res`.
+
+Requirements: JDK 17 and the Android SDK as above, CMake, Qt 6.5 or newer (Quick, WebSockets, DBus, ShaderTools, SVG), FFmpeg, libva with a driver for the video chip, libpulse, libsecret, and OpenSSL 3, each with its development files. On Arch they come with KDE Plasma and `base-devel`, plus `cmake`, `qt6-websockets` and `qt6-shadertools`.
+
+1. Make the call engine once, in a WebRTC checkout of about 15 GB: `WEBRTC=/path/to/webrtc linux/engine/build.sh` (details in the script).
+2. Run `linux/install.sh`. It installs for your user only, without root. `linux/install.sh remove` takes it away again.
+
+The identity key is kept in the desktop's keyring, everything else in `~/.local/share/reminder`. The app must be open to be called, as on the phone.
+
+Tests, in the debug build: `cmake -S linux -B linux/build/debug -DCMAKE_BUILD_TYPE=Debug && cmake --build linux/build/debug && ctest --test-dir linux/build/debug`. They start their own server and let two copies of the app call each other. The `window` test needs `kwin_wayland` and Python's GObject bindings.
 
 ## Build and update the Azure server
 

@@ -1,4 +1,5 @@
 #include "core.h"
+#include "desktop.h"
 #include <QDir>
 #include <QGuiApplication>
 #include <QLockFile>
@@ -15,6 +16,8 @@ int main(int argc, char **argv)
     QGuiApplication::setApplicationName(QStringLiteral("reminder"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Reminder"));
 
+    QGuiApplication::setDesktopFileName(QStringLiteral("reminder"));
+
     QString folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/reminder");
     QString testFolder;
 #ifdef DIRECTVC_TEST
@@ -27,11 +30,17 @@ int main(int argc, char **argv)
     QLockFile lock(folder + QStringLiteral("/running"));
     lock.setStaleLockTime(0);
     if (!lock.tryLock()) {
+        if (testFolder.isEmpty() && Desktop::showOther())
+            return 0;
         qWarning("Reminder is already running, or %s cannot be written.", qPrintable(folder));
         return 1;
     }
 
     Core core(testFolder);
+    Desktop desktop(core);
+    core.setDesktop(&desktop);
+    if (testFolder.isEmpty())
+        desktop.offerWindow();
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL); // VideoView draws with it
     QQmlApplicationEngine window;
     bool windowWanted = true;
@@ -43,6 +52,8 @@ int main(int argc, char **argv)
         window.loadFromModule("Reminder", "Main");
     if (windowWanted && window.rootObjects().isEmpty())
         return 1;
+    if (windowWanted)
+        desktop.setWindow(qobject_cast<QWindow *>(window.rootObjects().first()));
 #ifdef DIRECTVC_TEST
     if (arguments.contains(QStringLiteral("--script")))
         runByScript(core, windowWanted ? qobject_cast<QQuickWindow *>(window.rootObjects().first()) : nullptr);

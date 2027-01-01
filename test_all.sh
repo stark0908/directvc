@@ -23,4 +23,13 @@ echo "=== DirectVC: Running Android Unit Tests ==="
 echo "=== DirectVC: Running Shared Code Tests as a Linux Program ==="
 ./gradlew :core:linuxX64Test --no-daemon
 
+if [ -f linux/engine/libreminder-engine.so ]; then
+  echo "=== DirectVC: Running Linux App Tests ==="
+  cmake -S linux -B linux/build/debug -DCMAKE_BUILD_TYPE=Debug
+  cmake --build linux/build/debug -j "$(nproc)"
+  ctest --test-dir linux/build/debug --output-on-failure
+else
+  echo "=== DirectVC: Skipping Linux App Tests (run linux/engine/build.sh first) ==="
+fi
+
 echo "=== DirectVC: All Tests Passed Successfully ==="

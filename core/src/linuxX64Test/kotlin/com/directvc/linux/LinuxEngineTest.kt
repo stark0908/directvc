@@ -83,6 +83,16 @@ class LinuxEngineTest {
         }
     }
 
+    @Test fun anUnreadableReportIsSkipped() {
+        engine.createPeerConnection(true, null)
+        var reports = 0
+        for (text in listOf("nonsense", """[{"type":"a","id":"b","timestamp":1.5,"x":nan}]""", """[{"type":"a","id":"b","timestamp":1.5}]""")) {
+            engine.pollStats { report -> report(); reports++ }
+            event(DV_ENGINE_DONE, door.lastRequest, text = text)
+        }
+        assertEquals(1, reports)
+    }
+
     @Test fun nothingIsSentBeforeTheEncryptionIsChecked() {
         engine.createPeerConnection(true, null)
         engine.setAudioEnabled(true)

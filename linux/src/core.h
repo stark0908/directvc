@@ -1,4 +1,5 @@
 #pragma once
+#include "desktop.h"
 #include "door.h"
 #include "keyring.h"
 #include "server_sockets.h"
@@ -37,6 +38,8 @@ public:
     /** Shows a state that the shared logic is not in. */
     void pretend(const QVariantMap &state) { m_state = state; emit stateChanged(); }
 #endif
+    /** Plays the sounds and keeps the laptop awake. */
+    void setDesktop(Desktop *desktop) { m_desktop = desktop; }
     Q_INVOKABLE void act(const QString &what, QVariantMap details = {});
 
 signals:
@@ -56,6 +59,7 @@ private:
     QTimer m_timer;
     VideoFeed m_remoteVideo, m_localVideo;
     QVariantMap m_state;
+    Desktop *m_desktop = nullptr;
     bool m_running = false;
     static inline Core *s_only = nullptr;
 };

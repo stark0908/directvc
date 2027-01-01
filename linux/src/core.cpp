@@ -49,8 +49,8 @@ Core::Core(const QString &testFolder)
     p.secret_delete = [](void *ctx) { return int(self(ctx)->m_keyring.remove()); };
 
     p.show = [](void *ctx, const char *name, const char *json) { self(ctx)->show(name, json); };
-    p.chime = [](void *) {};
-    p.in_call = [](void *, int) {};
+    p.chime = [](void *ctx) { if (self(ctx)->m_desktop) self(ctx)->m_desktop->chime(); };
+    p.in_call = [](void *ctx, int running) { if (self(ctx)->m_desktop) self(ctx)->m_desktop->stayAwake(running); };
 
     p.engine_open = engine_open;
     p.engine_close = engine_close;
