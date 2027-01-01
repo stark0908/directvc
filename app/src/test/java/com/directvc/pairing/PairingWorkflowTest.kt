@@ -1,5 +1,6 @@
 package com.directvc.pairing
 
+import com.directvc.log.DeviceLogFiles
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.log.DeviceLog
@@ -187,7 +188,7 @@ class PairingWorkflowTest {
     }
 
     @Test fun logsAreBoundedAndContainOnlySafeTransitionSummaries() {
-        DeviceLog.reset()
+        DeviceLogFiles.reset()
         val rig = Rig()
         rig.start()
         rig.compare()

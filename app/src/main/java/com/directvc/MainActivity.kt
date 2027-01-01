@@ -159,7 +159,7 @@ class MainActivity : AppCompatActivity() {
     private val shareLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
+        com.directvc.log.DeviceLogFiles.deleteExportedDiagnostics(this)
     }
 
     companion object {
@@ -263,7 +263,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         views.btnShareLogs.setOnClickListener {
-            val exportFile = com.directvc.log.DeviceLog.exportLogsForSharing(this) ?: return@setOnClickListener
+            val exportFile = com.directvc.log.DeviceLogFiles.exportLogsForSharing(this) ?: return@setOnClickListener
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "${packageName}.fileprovider", exportFile)
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -495,7 +495,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         views.btnDiagShare.setOnClickListener {
-            val logFile = com.directvc.log.DeviceLog.exportLogsForSharing(this)
+            val logFile = com.directvc.log.DeviceLogFiles.exportLogsForSharing(this)
             if (logFile != null) {
                 val contentUri = androidx.core.content.FileProvider.getUriForFile(
                     this,
@@ -821,7 +821,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        com.directvc.log.DeviceLog.deleteExportedDiagnostics(this)
+        com.directvc.log.DeviceLogFiles.deleteExportedDiagnostics(this)
         refreshMediaPermissions()
         mediaAction { activeCallAttemptId?.let { mediaController.foreground(it, true) } }
         if (currentUiState is UiState.InCall) sendEffectiveVideoState()
@@ -918,7 +918,7 @@ class MainActivity : AppCompatActivity() {
         chrome.detach()
         views.localVideoView.release()
         views.remoteVideoView.release()
-        com.directvc.log.DeviceLog.flush()
+        com.directvc.log.DeviceLogFiles.flush()
         super.onDestroy()
     }
 

@@ -68,6 +68,20 @@ class ManyPhonesCallTest {
         assertEquals(CallPhase.ENDED, rig.call.phase)
     }
 
+    @Test fun reconnectingFromTheCallEndedScreenStillFollowsTheServersList() {
+        val rig = PhoneRig(b).apply { login(); list(b to PeerPresence.READY) }
+        rig.graph.sendCallRequest()
+        val id = rig.call.attemptId!!
+        rig.invite(InvitationKind.ACCEPT, b, id)
+        rig.invite(InvitationKind.CANCEL, b, id)
+        assertTrue(rig.screen is UiState.CallEnded)
+        rig.list(b to PeerPresence.OFFLINE)
+        assertTrue("the ended screen stays until it is closed", rig.screen is UiState.CallEnded)
+        rig.login() // what saving the server address does
+        rig.list(b to PeerPresence.READY)
+        assertEquals(PeerPresence.READY, (rig.screen as UiState.Standby).presence)
+    }
+
     @Test fun beingToldBusyIsShownOnThatPhoneOnlyAndIsNotRemembered() {
         val rig = rig()
         rig.graph.sendCallRequest()

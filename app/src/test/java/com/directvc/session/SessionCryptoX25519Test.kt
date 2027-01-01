@@ -10,8 +10,8 @@ class SessionCryptoX25519Test {
         val xdh = KeyPairGenerator.getInstance("XDH").generateKeyPair()
         val x25519 = SessionCrypto.generateEphemeralX25519()
         assertArrayEquals(
-            SessionCrypto.computeSharedSecret(xdh.private, x25519.public.encoded),
-            SessionCrypto.computeSharedSecret(x25519.private, xdh.public.encoded)
+            SessionCrypto.computeSharedSecret(xdh.private, x25519.publicKeyDer),
+            SessionCrypto.computeSharedSecret(x25519.privateKey, xdh.public.encoded)
         )
     }
 }

@@ -41,6 +41,7 @@ The current call behavior and quality ladder are documented in [DESIGN.md](DESIG
 
 | Path | Contents |
 | --- | --- |
+| `core/` | Logic shared by the Android and Linux apps (calls, pairing, encryption, screens' state), with its tests |
 | `app/` | Android client, resources, unit tests, and custom WebRTC AAR |
 | `server/` | Go daemon, CLI, storage, rate limiting, and server tests |
 | `server/directvc.service` | Laptop systemd **user** service with sleep inhibition |
@@ -57,6 +58,7 @@ Requirements:
 - JDK 17, available through `JAVA_HOME` and `PATH`.
 - Android SDK with platform 34; configure `ANDROID_HOME` or `sdk.dir` in `local.properties`.
 - The custom `app/libs/libwebrtc.aar`. If it is missing, see [the WebRTC build script](scripts/build_webrtc_custom.sh); rebuilding it is separate from the normal APK build.
+- Only for the shared code's Linux tests (`make test-core`): a C compiler and the OpenSSL 3 development files.
 
 From the repository root:
 

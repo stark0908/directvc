@@ -14,7 +14,13 @@ echo "=== DirectVC: Running Go Tests ==="
   go test -race -v ./...
 )
 
+echo "=== DirectVC: Running Shared Code Tests ==="
+./gradlew :core:jvmTest --no-daemon
+
 echo "=== DirectVC: Running Android Unit Tests ==="
 ./gradlew testDebugUnitTest --no-daemon
+
+echo "=== DirectVC: Running Shared Code Tests as a Linux Program ==="
+./gradlew :core:linuxX64Test --no-daemon
 
 echo "=== DirectVC: All Tests Passed Successfully ==="

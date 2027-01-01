@@ -10,11 +10,13 @@ import android.os.SystemClock
 import com.directvc.BuildConfig
 import com.directvc.media.AudioConfig
 import com.directvc.media.BitrateBounds
+import com.directvc.media.CAMERA_DEGRADATION_PREFERENCE
 import com.directvc.media.CameraFloorProcessor
 import com.directvc.media.CodecErrorHandler
 import com.directvc.media.CodecUtils
 import com.directvc.media.CustomHardwareVideoDecoderFactory
 import com.directvc.media.CustomHardwareVideoEncoderFactory
+import com.directvc.media.DEGRADATION_PREFERENCE
 import com.directvc.media.ScreenShareConfig
 import com.directvc.media.QualityRung
 import com.directvc.media.VideoConfig
@@ -64,12 +66,7 @@ interface WebRtcEventListener {
     fun onCameraLost() {}
 }
 
-interface IWebRtcEngine {
-    val isClosed: Boolean
-    val isCipherVerified: Boolean
-        get() = false
-    val isVideoSupported: Boolean
-        get() = true
+interface IWebRtcEngine : MediaEngine {
     val dataChannel: DataChannel?
     fun attachLocalSink(sink: VideoSink) {}
     fun attachRemoteSink(sink: VideoSink) {}
@@ -81,8 +78,6 @@ interface IWebRtcEngine {
     fun setLocalDescription(sdp: SessionDescription, sdpObserver: SdpObserver)
     fun setRemoteDescription(sdp: SessionDescription, sdpObserver: SdpObserver)
     fun addRemoteIceCandidate(candidate: IceCandidate)
-    fun setAudioEnabled(enabled: Boolean)
-    fun setVideoEnabled(enabled: Boolean)
     fun switchCamera(handler: CameraVideoCapturer.CameraSwitchHandler? = null)
     fun requestKeyframe()
     fun setCameraOutput(mode: VideoQualityMode, rung: QualityRung, thermalLimited: Boolean, capKbps: Int? = null) {}
@@ -93,8 +88,6 @@ interface IWebRtcEngine {
         projectionCallback: MediaProjection.Callback
     )
     fun updateScreenShareResolution(targetWidth: Int, targetHeight: Int)
-    fun setScreenShareTrackEnabled(enabled: Boolean)
-    fun stopScreenShare()
     fun pollStatsReport(callback: (org.webrtc.RTCStatsReport) -> Unit) {}
     fun reinitializeDecoder(): Boolean = false
     fun close()

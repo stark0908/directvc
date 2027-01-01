@@ -1,0 +1,2 @@
+headers = crypto.h
+package = com.directvc.openssl

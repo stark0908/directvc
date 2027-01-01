@@ -1,4 +1,4 @@
-.PHONY: test test-go test-android build-go build-android all
+.PHONY: test test-go test-core test-android build-go build-android all
 
 all: test
 
@@ -7,6 +7,11 @@ test:
 
 test-go:
 	cd server && go test -race -v ./...
+
+test-core:
+	export JAVA_HOME=$${JAVA_HOME:?Set JAVA_HOME to your JDK directory} && \
+	export PATH="$$JAVA_HOME/bin:$$PATH" && \
+	./gradlew :core:jvmTest :core:linuxX64Test
 
 test-android:
 	export JAVA_HOME=$${JAVA_HOME:?Set JAVA_HOME to your JDK directory} && \

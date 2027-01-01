@@ -1,5 +1,7 @@
 package com.directvc.ui
 
+import com.directvc.log.logStatsSummary
+import com.directvc.log.logReceivePipeline
 import android.os.PowerManager
 import com.directvc.call.MediaWatchdog
 import com.directvc.media.QualityRung

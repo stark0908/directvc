@@ -13,9 +13,6 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** What the server says about one paired phone. */
-enum class PeerPresence { OFFLINE, READY, BUSY }
-
 interface SignalingListener {
     fun onConnectedToServer()
     fun onServerUnreachable(error: String)

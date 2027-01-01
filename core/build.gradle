@@ -1,0 +1,51 @@
+// Logic shared by the Android and Linux apps. No Android, WebRTC or desktop code belongs here.
+plugins {
+    id 'org.jetbrains.kotlin.multiplatform'
+}
+
+// Each distribution keeps its libraries in a different folder.
+def libcrypto = ['/usr/lib/x86_64-linux-gnu', '/usr/lib64', '/usr/lib'].find { file("$it/libcrypto.so").exists() } ?: '/usr/lib'
+
+tasks.register('compileLinuxCrypto', Exec) {
+    def source = file('src/linuxX64Main/c/crypto.c')
+    def output = file("$buildDir/linux-c/crypto.o")
+    inputs.files(source, file('src/linuxX64Main/c/crypto.h'))
+    outputs.file(output)
+    commandLine 'cc', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIC', '-fno-stack-protector', '-U_FORTIFY_SOURCE', '-c', source.path, '-o', output.path
+}
+
+kotlin {
+    jvm {
+        compilations.configureEach { kotlinOptions.jvmTarget = '17' }
+    }
+    linuxX64 {
+        compilations.main.cinterops {
+            crypto {
+                defFile file('src/linuxX64Main/c/crypto.def')
+                includeDirs file('src/linuxX64Main/c')
+            }
+        }
+        binaries {
+            // The Linux app links OpenSSL and crypto.c itself; only the test program needs them here.
+            staticLib { baseName = 'core' }
+            getTest('DEBUG').with {
+                linkTask.dependsOn(tasks.named('compileLinuxCrypto'))
+                linkerOpts(file("$buildDir/linux-c/crypto.o").path, "$libcrypto/libcrypto.so".toString(), '--allow-shlib-undefined')
+            }
+        }
+    }
+    targets.configureEach {
+        compilations.configureEach { kotlinOptions.freeCompilerArgs += '-Xexpect-actual-classes' }
+    }
+    sourceSets {
+        commonTest { dependencies { implementation kotlin('test') } }
+        // Android brings its own org.json; only the tests need the library.
+        jvmMain { dependencies { compileOnly 'org.json:json:20240303' } }
+        jvmTest { dependencies { implementation 'org.json:json:20240303' } }
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}

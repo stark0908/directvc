@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.directvc.call.*
 import com.directvc.crypto.*
+import com.directvc.log.*
 import com.directvc.media.*
 import com.directvc.net.NetworkMonitor
 import com.directvc.net.ConnectionController
@@ -164,7 +165,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         get() = peerMedia.videoPaused
         set(value) { activeCallAttemptId?.let { mediaController.peer(it, peerMedia.copy(videoPaused = value)) } }
     init {
-        if (BuildConfig.DEBUG) com.directvc.log.DeviceLog.onDebugStatusListener = { status ->
+        if (BuildConfig.DEBUG) com.directvc.log.DeviceLogFiles.onDebugStatusListener = { status ->
             runOnUiThread { debugStatus.set(status) }
         }
         pairingController.observe { model ->
@@ -263,7 +264,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     private fun showIdle() { if (!idleScreens.mustStay(currentUiState)) setUiState(idleState()) }
 
     private fun refreshIdleScreen() {
-        if (callController.state.phase == CallPhase.IDLE && (idleScreens.isIdle(currentUiState) ||
+        if (!callController.state.isLive && (idleScreens.isIdle(currentUiState) ||
                 currentUiState is UiState.ConnectingToServer || currentUiState is UiState.Connecting)) {
             val next = idleState()
             // A list that changes nothing here must not wipe how the last call ended.
@@ -452,7 +453,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         cancelApprovalCheck()
         pairingController.cancel()
         signalingClient?.disconnect()
-        com.directvc.log.DeviceLog.reset()
+        com.directvc.log.DeviceLogFiles.reset()
         if (!ensureIdentityKeyOrHandleMissing()) return
         showPairingUi()
         com.directvc.log.DeviceLog.logStateChange("IDENTITY", "RESET", "Local identity and pairing reset. Peer must also reset.")
@@ -984,9 +985,10 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
     fun renderCallModel(model: CallModel) {
         idleScreens.onCallChanged(model)
         signalingClient?.busy = model.isLive
-        if (!model.isLive && model.outcome != null) model.peer?.let { peer ->
+        val outcome = model.outcome
+        if (!model.isLive && outcome != null) model.peer?.let { peer ->
             navigation.open(peer) // after a call, its phone's screen
-            if (model.phase == CallPhase.IDLE) appPresenter.recordOutcome(peer, model.outcome.title, model.outcome.message)
+            if (model.phase == CallPhase.IDLE) appPresenter.recordOutcome(peer, outcome.title, outcome.message)
         }
         updatePresenceDots(serverConnected = presence.value.first) // the call phone may have changed
         if (model.phase in setOf(CallPhase.INCOMING, CallPhase.OUTGOING)) {
@@ -999,9 +1001,9 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
             CallPhase.TERMINATING -> if (model.cleanupFailed) {
                 showErrorState("Couldn’t close the call", "Your camera or microphone may still be on. Try again.", "Try again", UiAction.RetryCleanup(model.attemptId))
             } else setUiState(UiState.Connecting("Ending call…"))
-            CallPhase.IDLE -> if (model.outcome != null) setUiState(idleState(model.outcome.title, model.outcome.message))
+            CallPhase.IDLE -> if (outcome != null) setUiState(idleState(outcome.title, outcome.message))
             CallPhase.ENDED -> setUiState(UiState.CallEnded(
-                title = model.outcome?.title ?: "Call Ended", substatus = model.outcome?.message ?: "The call has ended.",
+                title = outcome?.title ?: "Call Ended", substatus = outcome?.message ?: "The call has ended.",
                 durationText = getFormattedCallDuration(), attemptId = model.attemptId))
             else -> Unit
         }
@@ -1328,7 +1330,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
         }
         sharingRequests.register(request) { ready ->
             mediaAction(request.attemptId) {
-                mediaController.serviceResult(request, ready) { engine -> engine.startScreenShare(permissionData, targetW, targetH, callback) }
+                mediaController.serviceResult(request, ready) { (it as IWebRtcEngine).startScreenShare(permissionData, targetW, targetH, callback) }
                 sendEffectiveVideoState()
             }
         }
@@ -1416,7 +1418,7 @@ class AppGraph(context: Context) : ContextWrapper(context.applicationContext), C
 
                 if (BuildConfig.DEBUG) {
                     callVideoQuality?.let { quality ->
-                        val controls = CameraQualityTestControls.read(filesDir)
+                        val controls = readCameraQualityTestControls(filesDir)
                         if (controls != quality.testControls) {
                             quality.setTestControls(controls)
                             applyCameraQuality()

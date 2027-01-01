@@ -22,15 +22,15 @@ class DeviceLogTest {
     fun setUp() {
         tempDir = File(System.getProperty("java.io.tmpdir"), "directvc_test_logs_" + System.nanoTime())
         tempDir.mkdirs()
-        DeviceLog.init(tempDir)
-        DeviceLog.isDebugBuild = true
-        DeviceLog.onDebugStatusListener = null
+        DeviceLogFiles.init(tempDir)
+        DeviceLogFiles.isDebugBuild = true
+        DeviceLogFiles.onDebugStatusListener = null
     }
 
     @After
     fun tearDown() {
-        DeviceLog.flush()
-        DeviceLog.onDebugStatusListener = null
+        DeviceLogFiles.flush()
+        DeviceLogFiles.onDebugStatusListener = null
         tempDir.deleteRecursively()
     }
 
@@ -42,25 +42,25 @@ class DeviceLogTest {
         for (i in 0 until 2500) {
             DeviceLog.logStateChange("STATE_$i", "STATE_${i + 1}", padding)
         }
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
-        val backupFile = File(tempDir, DeviceLog.ROTATED_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
+        val backupFile = File(tempDir, DeviceLogFiles.ROTATED_LOG_FILE)
 
         assertTrue("Active log file must exist", activeFile.exists())
         assertTrue("Rotated backup log file must exist", backupFile.exists())
 
         assertTrue(
-            "Active log file (${activeFile.length()} bytes) must not exceed 1 MB limit (${DeviceLog.MAX_FILE_BYTES})",
-            activeFile.length() <= DeviceLog.MAX_FILE_BYTES
+            "Active log file (${activeFile.length()} bytes) must not exceed 1 MB limit (${DeviceLogFiles.MAX_FILE_BYTES})",
+            activeFile.length() <= DeviceLogFiles.MAX_FILE_BYTES
         )
         assertTrue(
-            "Backup log file (${backupFile.length()} bytes) must not exceed 1 MB limit (${DeviceLog.MAX_FILE_BYTES})",
-            backupFile.length() <= DeviceLog.MAX_FILE_BYTES
+            "Backup log file (${backupFile.length()} bytes) must not exceed 1 MB limit (${DeviceLogFiles.MAX_FILE_BYTES})",
+            backupFile.length() <= DeviceLogFiles.MAX_FILE_BYTES
         )
 
         val totalBytes = activeFile.length() + backupFile.length()
-        val maxTotalBytes = 2 * DeviceLog.MAX_FILE_BYTES
+        val maxTotalBytes = 2 * DeviceLogFiles.MAX_FILE_BYTES
         assertTrue(
             "Total disk space ($totalBytes bytes) must never exceed 2 MB ($maxTotalBytes bytes)",
             totalBytes <= maxTotalBytes
@@ -88,11 +88,11 @@ class DeviceLogTest {
         val line3 = "${dateFormat.format(Date(threeDaysAgo))} [MEDIA_SECURITY] dtls=three_days_old\n"
         val line4 = "${dateFormat.format(Date(oneHourAgo))} [STATS_SUMMARY] tx_kbps=100 rx_kbps=100 one_hour_old\n"
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         activeFile.writeText(line1 + line2 + line3 + line4)
 
         // Run pruning with cutoff = 7 days ago
-        DeviceLog.pruneOldEntries(now - DeviceLog.MAX_AGE_MS)
+        DeviceLogFiles.pruneOldEntries(now - DeviceLogFiles.MAX_AGE_MS)
 
         val remainingContent = activeFile.readText()
         assertFalse("10-day-old entry must be pruned", remainingContent.contains("ten_days_old"))
@@ -109,7 +109,7 @@ class DeviceLogTest {
         dummyFile.setReadOnly()
 
         val invalidLogDir = File(dummyFile, "logs") // Cannot create dir inside a file
-        DeviceLog.logDir = invalidLogDir
+        DeviceLogFiles.logDir = invalidLogDir
 
         // Logging calls must execute safely without throwing exceptions to caller
         try {
@@ -117,7 +117,7 @@ class DeviceLogTest {
             DeviceLog.logStateChange("CONNECTED", "RECONNECTING", "loss")
             DeviceLog.logHandshake("HELLO_SENT")
             DeviceLog.logError("Test", "SimulatedFailure")
-            DeviceLog.flush()
+            DeviceLogFiles.flush()
         } catch (t: Throwable) {
             org.junit.Assert.fail("Logging failure threw an exception to the caller: ${t.message}")
         }
@@ -137,9 +137,9 @@ class DeviceLogTest {
         DeviceLog.logStateChange("CONNECTED", "FAILED", "Error connecting to $forbiddenIp at $forbiddenUrl with $forbiddenPairingCode")
         DeviceLog.logError("WebRTC", "Failed parsing SDP $forbiddenSdp with $forbiddenFingerprint from $forbiddenIp2")
         DeviceLog.logHandshake("Received secret token $forbiddenLongSecret from $forbiddenHttp")
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         assertTrue("Active log file must exist", activeFile.exists())
         val logContent = activeFile.readText()
 
@@ -163,29 +163,29 @@ class DeviceLogTest {
     @Test
     fun testReleaseLoggingConfiguration() {
         // 1. Release mode: isDebugBuild = false
-        DeviceLog.isDebugBuild = false
+        DeviceLogFiles.isDebugBuild = false
         var debugStatusDispatched = false
-        DeviceLog.onDebugStatusListener = {
+        DeviceLogFiles.onDebugStatusListener = {
             debugStatusDispatched = true
         }
 
         DeviceLog.logStateChange("WAITING_FOR_PEER", "HANDSHAKE", "peer_present")
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         assertTrue("Release build must still write to the device log file", activeFile.exists())
         assertTrue("Device log file must contain the state change", activeFile.readText().contains("STATE_CHANGE"))
         assertFalse("Release build must NOT dispatch on-screen debug status line", debugStatusDispatched)
 
         // 2. Debug mode: isDebugBuild = true
-        DeviceLog.isDebugBuild = true
+        DeviceLogFiles.isDebugBuild = true
         var statusReceived: String? = null
-        DeviceLog.onDebugStatusListener = {
+        DeviceLogFiles.onDebugStatusListener = {
             statusReceived = it
         }
 
         DeviceLog.logHandshake("HELLO_SENT")
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
         assertNotNull("Debug build must dispatch on-screen debug status line", statusReceived)
         assertTrue("Debug status should contain event name", statusReceived!!.contains("[HANDSHAKE]"))
@@ -194,15 +194,15 @@ class DeviceLogTest {
     @Test
     fun testResetDeletesAllLogs() {
         DeviceLog.logStateChange("A", "B", "test")
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         assertTrue(activeFile.exists())
 
-        DeviceLog.reset()
+        DeviceLogFiles.reset()
 
         assertFalse("Active log file must be deleted on Reset", activeFile.exists())
-        val backupFile = File(tempDir, DeviceLog.ROTATED_LOG_FILE)
+        val backupFile = File(tempDir, DeviceLogFiles.ROTATED_LOG_FILE)
         assertFalse("Rotated log file must be deleted on Reset", backupFile.exists())
     }
 
@@ -211,9 +211,9 @@ class DeviceLogTest {
         val sensitiveMessage = "DO_NOT_LOG_THIS_RAW_MESSAGE_OR_KEY"
         val crash = RuntimeException(sensitiveMessage)
         DeviceLog.logAppCrash(crash)
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         assertTrue("Active log file must exist", activeFile.exists())
         val content = activeFile.readText()
 
@@ -229,22 +229,22 @@ class DeviceLogTest {
     fun testCodecInfoTruthfulAndRepeatedOnChange() {
         // Unknown must stay unknown, no video/H265 fallback
         DeviceLog.logCodecInfo("", null, null)
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         var content = activeFile.readText()
         assertTrue(content.contains("[CODEC_INFO] codec=unknown encoder=unknown decoder=unknown"))
         assertFalse("Must not fallback to H265", content.contains("video/H265"))
 
         // Update with known encoder
         DeviceLog.logCodecInfo("video/H265", "c2.qti.hevc.encoder", null)
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
         content = activeFile.readText()
         assertTrue(content.contains("[CODEC_INFO] codec=video/H265 encoder=c2.qti.hevc.encoder decoder=unknown"))
 
         // Update with known decoder
         DeviceLog.logCodecInfo("video/H265", "c2.qti.hevc.encoder", "c2.qti.hevc.decoder")
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
         content = activeFile.readText()
         assertTrue(content.contains("[CODEC_INFO] codec=video/H265 encoder=c2.qti.hevc.encoder decoder=c2.qti.hevc.decoder"))
     }
@@ -253,7 +253,7 @@ class DeviceLogTest {
     fun testDiagnosticsFileDeletionAndRetentionPruning() {
         val cacheLogsDir = File(tempDir, "logs")
         cacheLogsDir.mkdirs()
-        val diagFile = File(cacheLogsDir, DeviceLog.EXPORT_DIAGNOSTICS_FILE)
+        val diagFile = File(cacheLogsDir, DeviceLogFiles.EXPORT_DIAGNOSTICS_FILE)
         diagFile.writeText("exported diagnostics trace")
         assertTrue(diagFile.exists())
 
@@ -263,14 +263,14 @@ class DeviceLogTest {
         }
 
         // 1. Delete on reset
-        DeviceLog.appContext = dummyContext
-        DeviceLog.reset()
+        DeviceLogFiles.appContext = dummyContext
+        DeviceLogFiles.reset()
         assertFalse("Reset must delete directvc-diagnostics.txt", diagFile.exists())
 
         // 2. Re-create and test explicit delete (app start / share finish)
         diagFile.writeText("exported diagnostics trace 2")
         assertTrue(diagFile.exists())
-        DeviceLog.deleteExportedDiagnostics(dummyContext)
+        DeviceLogFiles.deleteExportedDiagnostics(dummyContext)
         assertFalse("deleteExportedDiagnostics must delete directvc-diagnostics.txt", diagFile.exists())
 
         // 3. Test 7-day pruning does not delete fresh file, but deletes >7-day-old file
@@ -279,7 +279,7 @@ class DeviceLogTest {
         diagFile.writeText("exported diagnostics trace 3")
         diagFile.setLastModified(eightDaysAgo)
 
-        DeviceLog.pruneOldEntries(now - DeviceLog.MAX_AGE_MS)
+        DeviceLogFiles.pruneOldEntries(now - DeviceLogFiles.MAX_AGE_MS)
         assertFalse("Pruning must delete directvc-diagnostics.txt older than 7 days", diagFile.exists())
     }
 
@@ -293,9 +293,9 @@ class DeviceLogTest {
             "c2.qti.avc.decoder"
         )
         DeviceLog.logDeviceSizes(1920, 1080, 1920, 886, 60)
-        DeviceLog.flush()
+        DeviceLogFiles.flush()
 
-        val activeFile = File(tempDir, DeviceLog.ACTIVE_LOG_FILE)
+        val activeFile = File(tempDir, DeviceLogFiles.ACTIVE_LOG_FILE)
         assertTrue(activeFile.exists())
         val content = activeFile.readText()
 

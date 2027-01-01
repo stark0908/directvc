@@ -13,12 +13,6 @@ enum class RouterState {
     FAILED
 }
 
-interface SessionScheduler {
-    fun postDelayed(delayMs: Long, token: Any, action: () -> Unit)
-    fun cancel(token: Any)
-    fun currentTimeMillis(): Long
-}
-
 class DefaultSessionScheduler(
     private val handler: Handler = Handler(Looper.getMainLooper())
 ) : SessionScheduler {

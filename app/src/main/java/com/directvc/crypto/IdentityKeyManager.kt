@@ -13,14 +13,6 @@ import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
-interface IdentitySigner {
-    val publicKeyDer: ByteArray
-    fun sign(data: ByteArray): ByteArray
-    fun deleteKey()
-    fun hasKey(): Boolean
-    fun createKeyIfNeeded(): Boolean
-}
-
 class AndroidKeystoreIdentitySigner(
     private val keyAlias: String = KEY_ALIAS_DEFAULT,
     private val context: Context? = null
@@ -221,51 +213,5 @@ class AndroidKeystoreIdentitySigner(
         if (ks.containsAlias(keyAlias)) {
             ks.deleteEntry(keyAlias)
         }
-    }
-}
-
-/**
- * Pure JVM software signer for unit tests and local simulations.
- */
-class SoftwareIdentitySigner : IdentitySigner {
-    private var keyPair: java.security.KeyPair? = null
-
-    init {
-        createKey()
-    }
-
-    private fun createKey() {
-        val kpg = KeyPairGenerator.getInstance("EC")
-        kpg.initialize(ECGenParameterSpec("secp256r1"))
-        keyPair = kpg.generateKeyPair()
-    }
-
-    override val publicKeyDer: ByteArray
-        get() {
-            createKeyIfNeeded()
-            return (keyPair ?: throw IllegalStateException("Key missing")).public.encoded
-        }
-
-    override fun sign(data: ByteArray): ByteArray {
-        createKeyIfNeeded()
-        val kp = keyPair ?: throw IllegalStateException("Key missing")
-        val signer = Signature.getInstance("SHA256withECDSA")
-        signer.initSign(kp.private)
-        signer.update(data)
-        return signer.sign()
-    }
-
-    override fun deleteKey() {
-        keyPair = null
-    }
-
-    override fun hasKey(): Boolean = keyPair != null
-
-    override fun createKeyIfNeeded(): Boolean {
-        if (keyPair == null) {
-            createKey()
-            return true
-        }
-        return false
     }
 }

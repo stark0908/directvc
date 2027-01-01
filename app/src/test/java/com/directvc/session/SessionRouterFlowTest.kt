@@ -805,7 +805,7 @@ class SessionRouterFlowTest {
         val forgedHello = JSONObject().apply {
             put("t", "hello")
             put("n", CryptoUtils.toBase64Url(forgedNonce))
-            put("e", CryptoUtils.toBase64Url(forgedEphem.public.encoded))
+            put("e", CryptoUtils.toBase64Url(forgedEphem.publicKeyDer))
             put("proto", SessionCrypto.PROTO_VERSION)
             put("app", SessionCrypto.APP_VERSION)
         }
@@ -1113,7 +1113,7 @@ class SessionRouterFlowTest {
         val forgedHello = JSONObject().apply {
             put("t", "hello")
             put("n", CryptoUtils.toBase64Url(forgedNonce))
-            put("e", CryptoUtils.toBase64Url(forgedEphem.public.encoded))
+            put("e", CryptoUtils.toBase64Url(forgedEphem.publicKeyDer))
             put("proto", SessionCrypto.PROTO_VERSION)
             put("app", SessionCrypto.APP_VERSION)
         }

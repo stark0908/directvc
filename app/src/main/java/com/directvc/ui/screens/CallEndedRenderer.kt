@@ -23,9 +23,10 @@ internal class CallEndedRenderer(private val views: ScreenViews, private val dis
         views.tvWaitingText.text = views.copy(state.title)
         views.tvWaitingSubtext.text = views.copy(state.substatus)
 
-        if (state.durationText != null) {
+        val duration = state.durationText
+        if (duration != null) {
             views.tvCallEndedDuration.visibility = View.VISIBLE
-            views.tvCallEndedDuration.text = views.string(R.string.call_duration, state.durationText)
+            views.tvCallEndedDuration.text = views.string(R.string.call_duration, duration)
         } else {
             views.tvCallEndedDuration.visibility = View.GONE
         }
