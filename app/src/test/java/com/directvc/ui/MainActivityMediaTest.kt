@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import com.directvc.call.DataPipe
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.os.Bundle
@@ -18,7 +19,7 @@ import com.directvc.crypto.AndroidKeystoreIdentitySigner
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.media.QualityRung
 import com.directvc.media.VideoQualityMode
-import com.directvc.session.TestDataChannelWrapper
+import com.directvc.session.TestDataPipe
 import com.directvc.session.TestWebRtcEngine
 import com.directvc.ui.screens.*
 import org.json.JSONObject
@@ -37,7 +38,6 @@ import org.robolectric.shadow.api.Shadow
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.time.Duration
-import org.webrtc.DataChannel
 import org.webrtc.RTCStats
 import org.webrtc.RTCStatsReport
 import org.webrtc.VideoSink
@@ -110,15 +110,13 @@ class MainActivityMediaTest {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
         graph.storage.setVideoQualityMode(VideoQualityMode.HD)
-        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.beginCallOwners()
         graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         graph.setupSessionRouter(OTHER)
         val attempt = graph.callCallbacks.begin("call")
         val token = graph.callCallbacks.newEngine(attempt)
-        val engineToken = graph.javaClass.getDeclaredField("engineCallbackToken").apply { isAccessible = true }
-        engineToken.set(graph, token)
-        val statsHandler = graph.javaClass.getDeclaredMethod("getStatsHandler").apply { isAccessible = true }.invoke(graph) as Handler
-        val worker = shadowOf(statsHandler.looper)
+        graph.engineCallbackToken = token
+        val worker = shadowOf(graph.statsHandler.looper)
         worker.pause()
         val pending = ArrayDeque<(RTCStatsReport) -> Unit>()
         val rungs = mutableListOf<QualityRung>()
@@ -185,7 +183,7 @@ class MainActivityMediaTest {
             assertEquals(QualityRung.P360_30, rungs.last())
 
             val afterReplacement = nextCallback()
-            engineToken.set(graph, graph.callCallbacks.newEngine(attempt))
+            graph.engineCallbackToken = graph.callCallbacks.newEngine(attempt)
             val count = rungs.size
             val published = CallDiagnosticsCollector.latestSnapshot
             afterReplacement(report(180))
@@ -201,7 +199,7 @@ class MainActivityMediaTest {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
-        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.beginCallOwners()
         graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         graph.setupSessionRouter(OTHER)
         val outputs = mutableListOf<Pair<VideoQualityMode, QualityRung>>()
@@ -210,8 +208,8 @@ class MainActivityMediaTest {
                 outputs += mode to rung
             }
         }
-        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
-        graph.dataChannelController.channelWrapper = channel
+        val channel = TestDataPipe(isOpen = true)
+        graph.dataChannelController.channel = channel
         shadowOf(Looper.getMainLooper()).idle()
         channel.sentJsons.clear()
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
@@ -250,7 +248,7 @@ class MainActivityMediaTest {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
-        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.beginCallOwners()
         graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         graph.mediaController.begin("call", true)
         var localSink: VideoSink? = null
@@ -305,7 +303,7 @@ class MainActivityMediaTest {
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         val graph = app.graph
         // Seed an established call without creating native WebRTC resources.
-        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.beginCallOwners()
         graph.mediaController.begin("call", true)
         graph.mediaController.attachEngine("call", object : IWebRtcEngine by TestWebRtcEngine() {
             override val isCipherVerified = true
@@ -317,16 +315,11 @@ class MainActivityMediaTest {
         MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
             .set(activity, UiState.InCall())
         val messages = mutableListOf<JSONObject>()
-        graph.dataChannelController.channelWrapper = object : IDataChannelWrapper {
-            override fun state() = DataChannel.State.OPEN
-            override fun send(buffer: DataChannel.Buffer): Boolean {
-                val bytes = ByteArray(buffer.data.remaining())
-                buffer.data.get(bytes)
-                messages.add(JSONObject(String(bytes, Charsets.UTF_8)))
-                return true
-            }
-            override fun registerObserver(observer: DataChannel.Observer) {}
-            override fun unregisterObserver() {}
+        graph.dataChannelController.channel = object : DataPipe {
+            override val isOpen = true
+            override fun send(data: ByteArray): Boolean = messages.add(JSONObject(String(data, Charsets.UTF_8)))
+            override fun listen(onState: () -> Unit, onMessage: (ByteArray) -> Unit) {}
+            override fun stopListening() {}
             override fun close() {}
         }
         messages.clear()
@@ -345,7 +338,7 @@ class MainActivityMediaTest {
     @Test fun homeWhileProjectionStartsDoesNotSendCameraPausedAndActiveSharingCanEnterPip() {
         val app = RuntimeEnvironment.getApplication() as DirectVcApplication
         val graph = app.graph
-        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.beginCallOwners()
         graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         val media = graph.mediaController
         media.begin("call", true)
@@ -355,8 +348,8 @@ class MainActivityMediaTest {
         media.focus("call", true)
         val request = requireNotNull(media.requestShare("call"))
         assertTrue(media.consent(request, true))
-        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
-        graph.dataChannelController.channelWrapper = channel
+        val channel = TestDataPipe(isOpen = true)
+        graph.dataChannelController.channel = channel
 
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
         val currentState = MainActivity::class.java.getDeclaredField("currentUiState").apply { isAccessible = true }
@@ -386,7 +379,7 @@ class MainActivityMediaTest {
         shadowOf(app.getSystemService(android.os.PowerManager::class.java))
             .setIsWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, true)
         val graph = app.graph
-        graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+        graph.beginCallOwners()
         graph.callController.dispatch(CallEvent.AttachLive("call", OTHER, 1))
         graph.mediaController.begin("call", true)
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()

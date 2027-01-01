@@ -1,22 +1,19 @@
 package com.directvc.call
 
-import com.directvc.media.CodecErrorHandler
 import org.junit.Assert.*
 import org.junit.Test
-import org.webrtc.*
 
 class CallCallbackScopeTest {
-    private class Receiver : WebRtcEventListener, CodecErrorHandler {
+    private class Receiver : CallEngineEvents {
         val calls = mutableListOf<String>()
-        override fun onLocalDescriptionCreated(sdp: SessionDescription) { calls.add("sdp") }
-        override fun onLocalIceCandidateGathered(candidate: IceCandidate) { calls.add("ice") }
+        override fun onLocalIceCandidateGathered(mid: String, mline: Int, candidate: String) { calls.add("ice") }
         override fun onIceGatheringCompleted() { calls.add("gathered") }
         override fun onP2PMediaConnected() { calls.add("connected") }
         override fun onConnectionLostTriggerReconnect() { calls.add("lost") }
         override fun onMediaCiphersVerified(srtpCipher: String, dtlsCipher: String) { calls.add("verified") }
         override fun onCipherNegotiationRejected(reason: String) { calls.add("rejected") }
-        override fun onVideoEncoderFatalError(status: VideoCodecStatus) { calls.add("encoder") }
-        override fun onVideoDecoderFatalError(status: VideoCodecStatus) { calls.add("decoder") }
+        override fun onVideoEncoderFatalError() { calls.add("encoder") }
+        override fun onVideoDecoderFatalError() { calls.add("decoder") }
     }
 
     @Test fun queuedOldEngineCallbacksCannotAffectReplacementInSameAttemptAndPhase() {
@@ -24,12 +21,12 @@ class CallCallbackScopeTest {
         val scope = CallCallbackScope({ queue.addLast(it) }) { true }
         val attempt = scope.begin("a")
         val receiver = Receiver()
-        val old = EngineCallbacks(scope, scope.newEngine(attempt), receiver, receiver)
+        val old = ScopedEngineEvents(scope, scope.newEngine(attempt), receiver)
         old.onP2PMediaConnected()
-        old.onLocalIceCandidateGathered(IceCandidate("0", 0, "candidate"))
+        old.onLocalIceCandidateGathered("0", 0, "candidate")
         old.onIceGatheringCompleted()
-        old.onVideoDecoderFatalError(VideoCodecStatus.ERROR)
-        val current = EngineCallbacks(scope, scope.newEngine(attempt), receiver, receiver)
+        old.onVideoDecoderFatalError()
+        val current = ScopedEngineEvents(scope, scope.newEngine(attempt), receiver)
         current.onP2PMediaConnected()
         current.onMediaCiphersVerified("srtp", "dtls")
         while (queue.isNotEmpty()) queue.removeFirst()()

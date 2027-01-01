@@ -3,26 +3,21 @@ package com.directvc.call
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
-import android.media.AudioFocusRequest
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-
+import com.directvc.app.AudioFocusListener
+import com.directvc.app.CallAudio
 import com.directvc.ui.UiState.AudioDevice
-
-interface AudioFocusListener {
-    fun onAudioFocusLost(attemptId: String)
-    fun onAudioFocusGained(attemptId: String)
-    fun onAudioRouteChanged(attemptId: String, actual: AudioDevice?, available: Set<AudioDevice>, failed: Boolean)
-}
 
 class AudioRouter(
     private val context: Context,
     private val listener: AudioFocusListener
-) {
+) : CallAudio {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -33,7 +28,7 @@ class AudioRouter(
     private var deviceCallback: AudioDeviceCallback? = null
     private var routeCallback: AudioManager.OnCommunicationDeviceChangedListener? = null
 
-    val currentRoute: AudioDevice? get() = routeOf(audioManager.communicationDevice)
+    override val currentRoute: AudioDevice? get() = routeOf(audioManager.communicationDevice)
     val availableRoutes: Set<AudioDevice>
         get() = audioManager.availableCommunicationDevices.mapNotNull(::routeOf).toSet()
 
@@ -93,7 +88,7 @@ class AudioRouter(
         }
     }
 
-    fun requestAudioFocus(id: String): Boolean {
+    override fun requestAudioFocus(id: String): Boolean {
         abandonAudioFocus()
         attemptId = id
         val token = ++generation
@@ -133,7 +128,7 @@ class AudioRouter(
         return audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
-    fun abandonAudioFocus() {
+    override fun abandonAudioFocus() {
         ++generation
         attemptId = null
         stopProximitySensor()
@@ -166,7 +161,7 @@ class AudioRouter(
         reportRoute(failed = !success)
     }
 
-    fun routeAudioAutomatically() {
+    override fun routeAudioAutomatically() {
         if (attemptId == null) return
         val available = availableRoutes
         val target = listOf(AudioDevice.BLUETOOTH, AudioDevice.WIRED, AudioDevice.SPEAKER)
@@ -177,7 +172,7 @@ class AudioRouter(
     /**
      * Section 2.4: Play a short sound when call connects so nobody is connected without noticing.
      */
-    fun playConnectChime() {
+    override fun playConnectChime() {
         try {
             val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
             toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 150)

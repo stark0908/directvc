@@ -8,11 +8,12 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.directvc.BuildConfig
+import com.directvc.app.CallNetwork
 import com.directvc.log.DeviceLog
 
 class NetworkMonitor(
     private val context: Context
-) {
+) : CallNetwork {
 
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -32,7 +33,7 @@ class NetworkMonitor(
     /**
      * Holds low-latency Wi-Fi lock during active calls (Section 6.2).
      */
-    fun acquireWifiLock() {
+    override fun acquireWifiLock() {
         if (wifiLock == null && wifiManager != null) {
             val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
@@ -53,7 +54,7 @@ class NetworkMonitor(
         wifiLock = null
     }
 
-    fun observeHandoverForDiagnostics() {
+    override fun observeHandoverForDiagnostics() {
         if (!BuildConfig.DEBUG || handoverCallback != null) return
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var lastNetwork: Network? = null
@@ -100,7 +101,7 @@ class NetworkMonitor(
         }
     }
 
-    fun checkCurrentWifiSignal() {
+    override fun checkCurrentWifiSignal() {
         try {
             var rssi: Int? = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -160,7 +161,7 @@ class NetworkMonitor(
         isMobileRequested = false
     }
 
-    fun releaseAll() {
+    override fun releaseAll() {
         val callback = handoverCallback
         handoverCallback = null
         if (callback != null) {
@@ -176,7 +177,7 @@ class NetworkMonitor(
      * Starts at about 2.5 Mbps on Wi-Fi and strong 5G,
      * and about 1.0 Mbps on LTE or weak signal.
      */
-    fun getRecommendedStartingBitrateBps(): Int {
+    override fun getRecommendedStartingBitrateBps(): Int {
         val activeNetwork = try {
             connectivityManager.activeNetwork
         } catch (_: Exception) {

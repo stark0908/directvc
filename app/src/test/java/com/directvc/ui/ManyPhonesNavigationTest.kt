@@ -50,7 +50,7 @@ class ManyPhonesNavigationTest {
         rig.graph.dispatchUiAction(UiAction.OpenPhone(c.key))
         assertEquals("The server dropped only this pair", UiState.Pairing.ServerRejected("Cal"), rig.screen)
         assertTrue(rig.graph.backToPhoneList())
-        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"), null)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"))
         assertEquals(PhoneStatus.OFFLINE, rig.rows()["New"])
     }
 

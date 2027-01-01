@@ -7,12 +7,11 @@ import com.directvc.call.CallStateListener
 import com.directvc.call.CallStateMachine
 import com.directvc.call.DataChannelController
 import com.directvc.call.DataChannelListener
-import com.directvc.call.IDataChannelWrapper
+import com.directvc.call.DataPipe
 import com.directvc.call.IWebRtcEngine
 import com.directvc.call.RecoveryCoordinator
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.SoftwareIdentitySigner
-import com.directvc.media.VideoConfig
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,47 +74,34 @@ class TestWebRtcEngine : IWebRtcEngine {
     }
 }
 
-class TestDataChannelWrapper(
-    var state: DataChannel.State = DataChannel.State.CLOSED
-) : IDataChannelWrapper {
+class TestDataPipe(override var isOpen: Boolean = false) : DataPipe {
     val sentJsons = mutableListOf<JSONObject>()
-    var observer: DataChannel.Observer? = null
-    var peerWrapper: TestDataChannelWrapper? = null
+    var otherEnd: TestDataPipe? = null
+    private var receive: ((ByteArray) -> Unit)? = null
 
-    override fun state(): DataChannel.State = state
-
-    override fun send(buffer: DataChannel.Buffer): Boolean {
-        if (state != DataChannel.State.OPEN) return false
-        val bytes = ByteArray(buffer.data.remaining())
-        buffer.data.get(bytes)
+    override fun send(data: ByteArray): Boolean {
+        if (!isOpen) return false
         try {
-            sentJsons.add(JSONObject(String(bytes, Charsets.UTF_8)))
+            sentJsons.add(JSONObject(String(data, Charsets.UTF_8)))
         } catch (_: Exception) {}
-        peerWrapper?.let { peer ->
-            if (peer.state == DataChannel.State.OPEN) {
-                val peerBuf = DataChannel.Buffer(java.nio.ByteBuffer.wrap(bytes), false)
-                peer.observer?.onMessage(peerBuf)
-            }
-        }
+        otherEnd?.let { if (it.isOpen) it.receive?.invoke(data) }
         return true
     }
 
-    override fun registerObserver(observer: DataChannel.Observer) {
-        this.observer = observer
+    override fun listen(onState: () -> Unit, onMessage: (ByteArray) -> Unit) {
+        receive = onMessage
     }
 
-    override fun unregisterObserver() {
-        this.observer = null
+    override fun stopListening() {
+        receive = null
     }
 
     override fun close() {
-        state = DataChannel.State.CLOSED
+        isOpen = false
     }
 
     fun deliver(json: JSONObject) {
-        val bytes = json.toString().toByteArray(Charsets.UTF_8)
-        val buf = DataChannel.Buffer(java.nio.ByteBuffer.wrap(bytes), false)
-        observer?.onMessage(buf)
+        receive?.invoke(json.toString().toByteArray(Charsets.UTF_8))
     }
 }
 
@@ -296,7 +282,7 @@ class SimulatedPhone(
     val allCreatedEngines = mutableListOf<TestWebRtcEngine>()
     var lastOfferWasIceRestart: Boolean? = null
     val callStateMachine = CallStateMachine(scheduler = scheduler)
-    val dataChannelWrapper = TestDataChannelWrapper(DataChannel.State.CLOSED)
+    val dataPipe = TestDataPipe()
     lateinit var dataChannelController: DataChannelController
     lateinit var recoveryCoordinator: RecoveryCoordinator
 
@@ -325,7 +311,7 @@ class SimulatedPhone(
             }
             override fun onKeyframeRequested() {}
         })
-        dataChannelController.channelWrapper = dataChannelWrapper
+        dataChannelController.channel = dataPipe
 
         router = SessionRouter(
             localSigner = signer,
@@ -382,7 +368,7 @@ class SimulatedPhone(
 
                 override fun onSessionActivated(isOfferer: Boolean) {
                     sessionActivated = true
-                    dataChannelWrapper.state = DataChannel.State.OPEN
+                    dataPipe.isOpen = true
                     callStateMachine.transitionTo(CallState.CONNECTED)
                 }
 
@@ -505,7 +491,7 @@ class SessionRouterFlowTest {
         val scheduler = TestSessionScheduler()
         val (phoneA, phoneB, bus) = setupTestPair(scheduler)
         onPeersPresent(phoneA, phoneB, bus)
-        phoneA.dataChannelWrapper.peerWrapper = null
+        phoneA.dataPipe.otherEnd = null
         assertTrue(phoneA.router.sendEndCall())
         assertEquals(CallState.CALL_ENDED, phoneB.callStateMachine.currentState)
         assertEquals(1, phoneB.remoteHangupCount)
@@ -547,8 +533,8 @@ class SessionRouterFlowTest {
         phoneA.peer = phoneB
         phoneB.peer = phoneA
 
-        phoneA.dataChannelWrapper.peerWrapper = phoneB.dataChannelWrapper
-        phoneB.dataChannelWrapper.peerWrapper = phoneA.dataChannelWrapper
+        phoneA.dataPipe.otherEnd = phoneB.dataPipe
+        phoneB.dataPipe.otherEnd = phoneA.dataPipe
 
         phoneA.initRouter()
         phoneB.initRouter()
@@ -981,8 +967,8 @@ class SessionRouterFlowTest {
         assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
 
         // Hold data channel so answerer receives the restart offer via network bus
-        offerer.dataChannelWrapper.state = DataChannel.State.CLOSED
-        answerer.dataChannelWrapper.state = DataChannel.State.CLOSED
+        offerer.dataPipe.isOpen = false
+        answerer.dataPipe.isOpen = false
         answerer.handleIncomingReconnect()
         assertEquals(CallState.RECONNECTING, answerer.callStateMachine.currentState)
 
@@ -1044,12 +1030,12 @@ class SessionRouterFlowTest {
         val offerer = if (phoneA.router.isOfferer) phoneA else phoneB
 
         // Case 1: Data channel is OPEN -> recovery enc payload must be sent over the data channel
-        offerer.dataChannelWrapper.sentJsons.clear()
+        offerer.dataPipe.sentJsons.clear()
         offerer.handleConnectionLossTriggerReconnect()
-        assertTrue("When data channel is open, recovery enc messages must be sent over it", offerer.dataChannelWrapper.sentJsons.isNotEmpty())
+        assertTrue("When data channel is open, recovery enc messages must be sent over it", offerer.dataPipe.sentJsons.isNotEmpty())
 
         // Case 2: Data channel is CLOSED -> recovery enc payload sent via daemon relay
-        offerer.dataChannelWrapper.state = DataChannel.State.CLOSED
+        offerer.dataPipe.isOpen = false
         val sentBefore = offerer.sentMessages.size
         offerer.router.startIceRestart()
         val sentAfter = offerer.sentMessages.size
@@ -1074,14 +1060,14 @@ class SessionRouterFlowTest {
 
         onPeersPresent(phoneA, phoneB, networkBus)
 
-        phoneB.dataChannelWrapper.sentJsons.clear()
+        phoneB.dataPipe.sentJsons.clear()
 
         // Phone B receives reconnect from peer
         phoneB.handleIncomingReconnect()
         assertEquals(CallState.RECONNECTING, phoneB.callStateMachine.currentState)
 
         // Phone B must NOT send reconnect back to peer!
-        val sentReconnects = phoneB.dataChannelWrapper.sentJsons.filter { it.optString("t") == "reconnect" }
+        val sentReconnects = phoneB.dataPipe.sentJsons.filter { it.optString("t") == "reconnect" }
         assertEquals("Receiving reconnect must not send one back (no loops)", 0, sentReconnects.size)
 
         // Phone B receives ANOTHER reconnect while already in RECONNECTING -> must ignore it
@@ -1244,9 +1230,9 @@ class SessionRouterFlowTest {
         assertEquals(CallState.RECONNECTING, offerer.callStateMachine.currentState)
 
         // Dead path still reports OPEN and accepts sends, but delivers nothing
-        offerer.dataChannelWrapper.state = DataChannel.State.OPEN
-        offerer.dataChannelWrapper.peerWrapper = null
-        offerer.dataChannelWrapper.sentJsons.clear()
+        offerer.dataPipe.isOpen = true
+        offerer.dataPipe.otherEnd = null
+        offerer.dataPipe.sentJsons.clear()
 
         val offerGenBefore = offerer.router.iceGeneration
         answerer.receivedMessages.clear()
@@ -1255,7 +1241,7 @@ class SessionRouterFlowTest {
         offerer.router.startIceRestart()
 
         // Data channel accepted send
-        assertTrue("Data channel accepted send", offerer.dataChannelWrapper.sentJsons.isNotEmpty())
+        assertTrue("Data channel accepted send", offerer.dataPipe.sentJsons.isNotEmpty())
 
         // BUT data channel delivered nothing to answerer:
         // Recovery enc offer must have reached answerer through daemon!
@@ -1510,10 +1496,10 @@ class SessionRouterFlowTest {
         assertFalse(daemon.isClientAuthenticated(answerer))
 
         // Both data channels report OPEN but deliver nothing (dead path)
-        offerer.dataChannelWrapper.state = DataChannel.State.OPEN
-        offerer.dataChannelWrapper.peerWrapper = null
-        answerer.dataChannelWrapper.state = DataChannel.State.OPEN
-        answerer.dataChannelWrapper.peerWrapper = null
+        offerer.dataPipe.isOpen = true
+        offerer.dataPipe.otherEnd = null
+        answerer.dataPipe.isOpen = true
+        answerer.dataPipe.otherEnd = null
 
         val initialIceGen = offerer.router.iceGeneration
 

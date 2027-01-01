@@ -3,12 +3,10 @@ package com.directvc.thermal
 import android.content.Context
 import android.os.Handler
 import android.os.PowerManager
+import com.directvc.app.CallHeat
+import com.directvc.app.ThermalListener
 import com.directvc.log.DeviceLog
 import java.util.concurrent.Executor
-
-fun interface ThermalListener {
-    fun onThermalLimitChanged(limited: Boolean)
-}
 
 internal class ThermalLimit {
     private var limited = false
@@ -22,15 +20,15 @@ internal class ThermalLimit {
 }
 
 /** Publishes thermal transitions on the call handler for the current registration. */
-class ThermalMonitor(context: Context, private val listener: ThermalListener, private val handler: Handler) {
+class ThermalMonitor(context: Context, private val listener: ThermalListener, private val handler: Handler) : CallHeat {
     private val powerManager = context.getSystemService(PowerManager::class.java)
     private var platformListener: PowerManager.OnThermalStatusChangedListener? = null
 
     /** Latest thermal status seen, for the diagnostics screen; null while stopped. */
-    @Volatile var lastStatus: Int? = null
+    @Volatile override var lastStatus: Int? = null
         private set
 
-    fun start() {
+    override fun start() {
         val manager = powerManager ?: return
         if (platformListener != null) return
         val limit = ThermalLimit()
@@ -56,7 +54,7 @@ class ThermalMonitor(context: Context, private val listener: ThermalListener, pr
         }
     }
 
-    fun stop() {
+    override fun stop() {
         lastStatus = null
         val observer = platformListener ?: return
         platformListener = null

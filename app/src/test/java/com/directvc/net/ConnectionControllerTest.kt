@@ -18,8 +18,8 @@ class ConnectionControllerTest {
             listeners.add(listener)
             val socket = MockWebSocket()
             sockets.add(socket)
-            SignalingClient("wss://example.test/ws", SoftwareIdentitySigner(), listener = listener,
-                postRunner = { it.run() }).also { it.webSocketFactory = { _, _ -> socket } }
+            androidSignalingClient("wss://example.test/ws", SoftwareIdentitySigner(), listener = listener,
+                postRunner = { it() }).also { it.webSocketFactory = { _, _ -> socket } }
         }, delegate)
     }
 
@@ -79,8 +79,8 @@ class ConnectionControllerTest {
         val delegate = TestSignalingListener()
         val controller = ConnectionController({ listener ->
             if (fail) throw IllegalStateException("Sensitive payload")
-            SignalingClient("wss://example.test/ws", SoftwareIdentitySigner(), listener = listener,
-                postRunner = { it.run() }).also { it.webSocketFactory = { _, _ -> MockWebSocket() } }
+            androidSignalingClient("wss://example.test/ws", SoftwareIdentitySigner(), listener = listener,
+                postRunner = { it() }).also { it.webSocketFactory = { _, _ -> MockWebSocket() } }
         }, delegate)
         controller.connect()
         assertEquals(ConnectionStatus.RETRYING, controller.state.status)

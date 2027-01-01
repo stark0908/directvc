@@ -74,13 +74,13 @@ class UiVerificationTest {
     @Test
     fun testCodecLogUsesStatsIdWithoutHardcodedFallback() {
         val diagFile = listOf(
-            File("src/main/java/com/directvc/ui/CallDiagnosticsCollector.kt"),
-            File("app/src/main/java/com/directvc/ui/CallDiagnosticsCollector.kt")
+            File("../core/src/commonMain/kotlin/com/directvc/ui/CallDiagnosticsCollector.kt"),
+            File("core/src/commonMain/kotlin/com/directvc/ui/CallDiagnosticsCollector.kt")
         ).firstOrNull { it.exists() }
         assertTrue("CallDiagnosticsCollector.kt must exist", diagFile != null && diagFile.exists())
         val code = diagFile!!.readText()
 
-        val statsBlock = code.substringAfter("fun onStatsReport(report: RTCStatsReport)")
+        val statsBlock = code.substringAfter("fun onStatsReport(report: StatsReport)")
             .substringBefore("val deltaBytesSent")
 
         // Must look up codecId directly from statsMap
@@ -120,7 +120,7 @@ class UiVerificationTest {
 
     @Test
     fun testInterruptedCallHintIsPresented() {
-        val standbyBlock = File("src/main/java/com/directvc/app/IdleScreens.kt").readText()
+        val standbyBlock = File("../core/src/commonMain/kotlin/com/directvc/app/IdleScreens.kt").readText()
         val standbyRenderBlock = File("src/main/java/com/directvc/ui/screens/StandbyRenderer.kt").readText()
 
         assertTrue(standbyBlock.contains("storage.getCallAttempt()?.peer == peer &&"))
@@ -131,7 +131,7 @@ class UiVerificationTest {
 
     @Test
     fun testSessionRelayRequiresMatchingCallAttemptId() {
-        val mainActivity = File("src/main/java/com/directvc/app/AppGraph.kt").readText()
+        val mainActivity = File("../core/src/commonMain/kotlin/com/directvc/app/AppCoordinator.kt").readText()
         val relayBlock = mainActivity.substringAfter("override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {")
             .substringBefore("private var activeInvitationCallId")
 

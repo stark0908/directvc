@@ -22,7 +22,7 @@ class PhonePresenceTest {
             assertEquals(presence, (rig.screen as UiState.Standby).presence)
             assertEquals(true to presence, rig.graph.presence.value)
         }
-        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException(), null)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException())
         assertEquals(PeerPresence.OFFLINE, (rig.screen as UiState.Standby).presence)
         assertEquals(false to PeerPresence.OFFLINE, rig.graph.presence.value)
     }
@@ -62,7 +62,7 @@ class PhonePresenceTest {
         assertEquals(listOf(false, true), rig.statuses())
         assertEquals(listOf(mum.key), rig.relays().map { it.first })
         // This phone reconnects before the other one does: nobody "left".
-        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException(), null)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException())
         rig.graph.signalingClient!!.connect()
         rig.receive(org.json.JSONObject().put("t", "auth_ok"))
         rig.list(mum to PeerPresence.OFFLINE)

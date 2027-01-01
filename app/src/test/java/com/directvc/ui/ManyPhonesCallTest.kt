@@ -127,7 +127,7 @@ class ManyPhonesCallTest {
         val rig = rig()
         rig.invite(InvitationKind.REQUEST, c, "from-c")
         val ringing = rig.screen
-        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"), null)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"))
         assertEquals(ringing, rig.screen)
         rig.client.connect()
         rig.receive(JSONObject().put("t", "auth_ok"))

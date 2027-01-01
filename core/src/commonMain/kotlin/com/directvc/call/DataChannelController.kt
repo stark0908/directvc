@@ -1,9 +1,8 @@
 package com.directvc.call
 
+import com.directvc.common.currentTimeMillis
+import com.directvc.json.JSONObject
 import com.directvc.media.VideoQualityMode
-import org.json.JSONObject
-import org.webrtc.DataChannel
-import java.nio.ByteBuffer
 
 interface DataChannelListener {
     fun onEndCallReceived()
@@ -18,55 +17,29 @@ interface DataChannelListener {
     fun onDataChannelOpen() {}
 }
 
-interface IDataChannelWrapper {
-    fun state(): DataChannel.State
-    fun send(buffer: DataChannel.Buffer): Boolean
-    fun registerObserver(observer: DataChannel.Observer)
-    fun unregisterObserver()
-    fun close()
-}
-
-class RealDataChannelWrapper(private val dc: DataChannel) : IDataChannelWrapper {
-    override fun state(): DataChannel.State = dc.state()
-    override fun send(buffer: DataChannel.Buffer): Boolean = dc.send(buffer)
-    override fun registerObserver(observer: DataChannel.Observer) = dc.registerObserver(observer)
-    override fun unregisterObserver() = dc.unregisterObserver()
-    override fun close() = dc.close()
-}
-
 class DataChannelController(
     private val listener: DataChannelListener,
     private val dispatch: (() -> Unit) -> Unit = { it() },
     private val callIdProvider: () -> String? = { null }
-) : DataChannel.Observer {
+) {
     private var channelToken = Any()
 
-    var channelWrapper: IDataChannelWrapper? = null
+    var channel: DataPipe? = null
         set(value) {
             if (field != value) {
                 try {
-                    field?.unregisterObserver()
+                    field?.stopListening()
                 } catch (_: Throwable) {}
                 channelToken = Any()
                 field = value
                 val token = channelToken
-                value?.registerObserver(object : DataChannel.Observer {
-                    override fun onBufferedAmountChange(previousAmount: Long) {}
-                    override fun onStateChange() = notifyOpen(token)
-                    override fun onMessage(buffer: DataChannel.Buffer) = receive(buffer, token)
-                })
+                value?.listen({ notifyOpen(token) }) { receive(it, token) }
                 notifyOpen(token)
             }
         }
 
-    var dataChannel: DataChannel?
-        get() = null
-        set(value) {
-            channelWrapper = if (value != null) RealDataChannelWrapper(value) else null
-        }
-
     fun isDataChannelOpen(): Boolean {
-        return channelWrapper?.state() == DataChannel.State.OPEN
+        return channel?.isOpen == true
     }
 
     fun sendEndCall() {
@@ -120,7 +93,7 @@ class DataChannelController(
         val json = JSONObject().apply {
             put("t", "quality_pref")
             put("pref", mode.wireValue)
-            put("ts", System.currentTimeMillis())
+            put("ts", currentTimeMillis())
         }
         return sendMessage(json)
     }
@@ -130,31 +103,22 @@ class DataChannelController(
     }
 
     private fun sendMessage(json: JSONObject): Boolean {
-        val dc = channelWrapper ?: return false
-        if (dc.state() != DataChannel.State.OPEN) return false
+        val dc = channel ?: return false
+        if (!dc.isOpen) return false
 
         val callId = callIdProvider()
         val message = if (callId.isNullOrBlank()) json else CallAttemptCorrelation.tag(json, callId)
-        val bytes = message.toString().toByteArray(Charsets.UTF_8)
-        val buffer = DataChannel.Buffer(ByteBuffer.wrap(bytes), false)
-        return dc.send(buffer)
+        return dc.send(message.toString().encodeToByteArray())
     }
-
-    override fun onBufferedAmountChange(previousAmount: Long) {}
 
     private fun notifyOpen(token: Any) {
         dispatch {
-            if (channelToken === token && channelWrapper?.state() == DataChannel.State.OPEN) listener.onDataChannelOpen()
+            if (channelToken === token && channel?.isOpen == true) listener.onDataChannelOpen()
         }
     }
-    override fun onStateChange() = notifyOpen(channelToken)
 
-    override fun onMessage(buffer: DataChannel.Buffer) = receive(buffer, channelToken)
-
-    private fun receive(buffer: DataChannel.Buffer, token: Any) {
-        val bytes = ByteArray(buffer.data.remaining())
-        buffer.data.get(bytes)
-        val text = String(bytes, Charsets.UTF_8)
+    private fun receive(data: ByteArray, token: Any) {
+        val text = data.decodeToString()
         val expectedId = callIdProvider()
         dispatch {
             if (channelToken === token && expectedId == callIdProvider()) handleMessage(text, expectedId)
@@ -187,9 +151,9 @@ class DataChannelController(
     fun close() {
         channelToken = Any()
         try {
-            channelWrapper?.unregisterObserver()
-            channelWrapper?.close()
+            channel?.stopListening()
+            channel?.close()
         } catch (_: Throwable) {}
-        channelWrapper = null
+        channel = null
     }
 }

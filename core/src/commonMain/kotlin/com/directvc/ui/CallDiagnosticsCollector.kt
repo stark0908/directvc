@@ -1,13 +1,15 @@
 package com.directvc.ui
 
-import com.directvc.log.logStatsSummary
-import com.directvc.log.logReceivePipeline
-import android.os.PowerManager
 import com.directvc.call.MediaWatchdog
+import com.directvc.call.StatsReport
+import com.directvc.common.currentTimeMillis
+import com.directvc.common.fixed
+import com.directvc.common.usedMemoryMb
+import com.directvc.log.DeviceLog
+import com.directvc.log.logReceivePipeline
+import com.directvc.log.logStatsSummary
 import com.directvc.media.QualityRung
 import com.directvc.media.VideoQualityMode
-import org.webrtc.RTCStatsReport
-import java.util.Locale
 
 object CallDiagnosticsCollector {
     data class CameraQuality(
@@ -62,7 +64,7 @@ object CallDiagnosticsCollector {
         val remoteCandidateType: String = "unknown",
         val availableOutgoingKbps: Int? = null,
         val cameraQuality: CameraQuality? = null,
-        val timestampMs: Long = System.currentTimeMillis()
+        val timestampMs: Long = currentTimeMillis()
     )
 
     /** Published and read on the UI thread. */
@@ -110,9 +112,9 @@ object CallDiagnosticsCollector {
      * per-second report never costs UI-thread time. Acting on the result is [applySample]'s job.
      */
     fun parse(
-        report: RTCStatsReport,
+        report: StatsReport,
         thermalStatus: Int?,
-        nowMs: Long = System.nanoTime() / 1_000_000L
+        nowMs: Long
     ): Snapshot {
         val previousTime = lastSampleTimeMs
         val now = nowMs
@@ -137,7 +139,7 @@ object CallDiagnosticsCollector {
         for (stat in report.statsMap.values) {
             if (stat.type == "transport") {
                 candidatePairId = stat.members["selectedCandidatePairId"] as? String
-                transportState = (stat.members["dtlsState"] as? String)?.uppercase(Locale.US) ?: "UNKNOWN"
+                transportState = (stat.members["dtlsState"] as? String)?.uppercase() ?: "UNKNOWN"
                 dtlsCipher = stat.members["dtlsCipher"] as? String ?: "unknown"
                 srtpCipher = stat.members["srtpCipher"] as? String ?: "unknown"
                 break
@@ -211,7 +213,7 @@ object CallDiagnosticsCollector {
                         } else if (mime.contains("H265", ignoreCase = true) || mime.contains("hevc", ignoreCase = true)) {
                             "HEVC"
                         } else {
-                            mime.removePrefix("video/").uppercase(Locale.US)
+                            mime.removePrefix("video/").uppercase()
                         }
                     }
                 }
@@ -236,7 +238,7 @@ object CallDiagnosticsCollector {
                                 } else if (mime.contains("H265", ignoreCase = true) || mime.contains("hevc", ignoreCase = true)) {
                                     "HEVC"
                                 } else {
-                                    mime.removePrefix("video/").uppercase(Locale.US)
+                                    mime.removePrefix("video/").uppercase()
                                 }
                             }
                         }
@@ -286,9 +288,9 @@ object CallDiagnosticsCollector {
 
         // Hardware encoder check
         isHardwareEnc = encoderImpl != "unknown" &&
-                        !encoderImpl.lowercase(Locale.US).startsWith("omx.google.") &&
-                        !encoderImpl.lowercase(Locale.US).startsWith("c2.android.") &&
-                        !encoderImpl.lowercase(Locale.US).contains("sw")
+                        !encoderImpl.lowercase().startsWith("omx.google.") &&
+                        !encoderImpl.lowercase().startsWith("c2.android.") &&
+                        !encoderImpl.lowercase().contains("sw")
 
         // 3. Delta rate calculations (Mbps & FPS)
         val deltaBytesSent = if (hasPreviousSample && bytesSent >= lastBytesSent) bytesSent - lastBytesSent else 0L
@@ -333,13 +335,6 @@ object CallDiagnosticsCollector {
         // 4. System thermals (from ThermalMonitor, which already tracks them) & memory
         val thermalStatusText = thermalText(thermalStatus)
 
-        val memoryPssMb = try {
-            val runtime = Runtime.getRuntime()
-            ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).toInt()
-        } catch (_: Throwable) {
-            0
-        }
-
         return Snapshot(
             path = selectedPath,
             rttMs = rttMs,
@@ -367,7 +362,7 @@ object CallDiagnosticsCollector {
             framesDropped = framesDropped,
             freezeCount = freezeCount,
             thermalStatus = thermalStatusText,
-            memoryPssMb = memoryPssMb,
+            memoryPssMb = usedMemoryMb(),
             qualityLimitation = qualityLimitation,
             resolutionChanges = resolutionChanges,
             avgQp = avgQp,
@@ -380,7 +375,7 @@ object CallDiagnosticsCollector {
             localCandidateType = localCandidateType,
             remoteCandidateType = remoteCandidateType,
             availableOutgoingKbps = availableOutgoingKbps,
-            timestampMs = System.currentTimeMillis()
+            timestampMs = currentTimeMillis()
         )
 
     }
@@ -399,8 +394,8 @@ object CallDiagnosticsCollector {
         if (secondsCount > 0 && secondsCount % 10 == 0) {
             val txKbps = (snapshot.txVideoMbps * 1000).toLong()
             val rxKbps = (snapshot.rxVideoMbps * 1000).toLong()
-            com.directvc.log.DeviceLog.logStatsSummary(txKbps, rxKbps, snapshot.txFps, snapshot.rxFps)
-            com.directvc.log.DeviceLog.logReceivePipeline(
+            DeviceLog.logStatsSummary(txKbps, rxKbps, snapshot.txFps, snapshot.rxFps)
+            DeviceLog.logReceivePipeline(
                 snapshot.receivedVideoPackets, snapshot.decodedVideoFrames, snapshot.decoderImpl,
                 snapshot.rttMs, snapshot.bweKbps, snapshot.videoLossPct, snapshot.audioLossPct
             )
@@ -408,13 +403,13 @@ object CallDiagnosticsCollector {
     }
 
     private fun thermalText(status: Int?): String = when (status) {
-        PowerManager.THERMAL_STATUS_NONE -> "NORMAL (0)"
-        PowerManager.THERMAL_STATUS_LIGHT -> "LIGHT (1)"
-        PowerManager.THERMAL_STATUS_MODERATE -> "MODERATE (2)"
-        PowerManager.THERMAL_STATUS_SEVERE -> "SEVERE (3)"
-        PowerManager.THERMAL_STATUS_CRITICAL -> "CRITICAL (4)"
-        PowerManager.THERMAL_STATUS_EMERGENCY -> "EMERGENCY (5)"
-        PowerManager.THERMAL_STATUS_SHUTDOWN -> "SHUTDOWN (6)"
+        0 -> "NORMAL (0)"
+        1 -> "LIGHT (1)"
+        2 -> "MODERATE (2)"
+        3 -> "SEVERE (3)"
+        4 -> "CRITICAL (4)"
+        5 -> "EMERGENCY (5)"
+        6 -> "SHUTDOWN (6)"
         else -> "NORMAL"
     }
 
@@ -427,14 +422,14 @@ object CallDiagnosticsCollector {
             append("   Transport Status: ").append(snapshot.transportState).append("\n\n")
 
             append("2. NETWORK QUALITY (Packet Loss & Throughput)\n")
-            append(String.format(Locale.US, "   Bitrate: Tx %.2f Mbps | Rx %.2f Mbps\n", snapshot.txVideoMbps, snapshot.rxVideoMbps))
-            append(String.format(Locale.US, "   Packet Loss: Video %.1f%% | Audio %.1f%%\n", snapshot.videoLossPct, snapshot.audioLossPct))
+            append("   Bitrate: Tx ${snapshot.txVideoMbps.fixed(2)} Mbps | Rx ${snapshot.rxVideoMbps.fixed(2)} Mbps\n")
+            append("   Packet Loss: Video ${snapshot.videoLossPct.fixed(1)}% | Audio ${snapshot.audioLossPct.fixed(1)}%\n")
             append("   Jitter: Video ").append(snapshot.videoJitterMs).append(" ms | Audio ").append(snapshot.audioJitterMs).append(" ms\n\n")
 
             append("3. VIDEO PIPELINE (Hardware Codec Verification)\n")
             append("   Codec: ").append(snapshot.videoCodec).append(" (").append(snapshot.encoderImpl).append(") [HW: ").append(if (snapshot.isHardwareEnc) "YES" else "NO").append("]\n")
-            append(String.format(Locale.US, "   Outgoing: %s @ %.1f fps\n", snapshot.txResolution, snapshot.txFps))
-            append(String.format(Locale.US, "   Incoming: %s @ %.1f fps\n", snapshot.rxResolution, snapshot.rxFps))
+            append("   Outgoing: ${snapshot.txResolution} @ ${snapshot.txFps.fixed(1)} fps\n")
+            append("   Incoming: ${snapshot.rxResolution} @ ${snapshot.rxFps.fixed(1)} fps\n")
             append("   Limit: ").append(qualityLine(snapshot)).append("\n")
             cameraQualityLine(snapshot)?.let { append("   Camera target: ").append(it).append("\n") }
             append("   Receive: ").append(when {
@@ -460,84 +455,13 @@ object CallDiagnosticsCollector {
 
     /** One-line encoder summary (plan §9), e.g. `bandwidth · QP 31 · video 1.12/1.20 Mbps · wifi/host`. */
     fun qualityLine(s: Snapshot): String {
-        val qp = if (s.avgQp >= 0) String.format(Locale.US, "QP %.0f", s.avgQp) else "QP n/a"
-        val video = String.format(Locale.US, "video %.2f/%.2f Mbps", s.videoTxKbps / 1000.0, s.videoTargetKbps / 1000.0)
+        val qp = if (s.avgQp >= 0) "QP ${s.avgQp.fixed(0)}" else "QP n/a"
+        val video = "video ${(s.videoTxKbps / 1000.0).fixed(2)}/${(s.videoTargetKbps / 1000.0).fixed(2)} Mbps"
         return "${s.qualityLimitation} · $qp · $video · ${s.localNetworkType}/${s.localCandidateType}"
     }
 
     fun cameraQualityLine(s: Snapshot): String? = s.cameraQuality?.let { quality ->
         val cap = quality.debugCapKbps?.let { " · test cap $it kbps" }.orEmpty()
         "${quality.mode} · ${quality.rung.height}p${quality.rung.fps} · ${quality.reason} · climb ${quality.climbWaitSeconds} s$cap"
-    }
-
-    /** Colours for [formatStyled]; [column] is where values start (px). */
-    data class Palette(val label: Int, val value: Int, val heading: Int, val good: Int, val warn: Int, val bad: Int, val column: Int)
-
-    /** Readable on-screen version: summary chips, sections, label/value columns, colour only for health. */
-    fun formatStyled(s: Snapshot, p: Palette): CharSequence {
-        val out = android.text.SpannableStringBuilder()
-        fun styled(text: String, vararg spans: Any) {
-            val start = out.length
-            out.append(text)
-            spans.forEach { out.setSpan(it, start, out.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-        }
-        fun color(c: Int) = android.text.style.ForegroundColorSpan(c)
-        fun grade(good: Boolean, ok: Boolean) = if (good) p.good else if (ok) p.warn else p.bad
-        fun heading(title: String) {
-            out.append("\n")
-            styled(title, color(p.heading), android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                android.text.style.RelativeSizeSpan(0.85f))
-            out.append("\n")
-        }
-        fun row(label: String, value: String, valueColor: Int = p.value) {
-            styled(label, color(p.label)); out.append('\t'); styled(value, color(valueColor)); out.append('\n')
-        }
-        fun chip(text: String, c: Int) { styled("● ", color(c)); styled("$text    ", color(p.value)) }
-        fun fps(v: Double) = String.format(Locale.US, "%.0f fps", v)
-        fun cipher(v: String) = v.removePrefix("TLS_").replace("_WITH_", " ").replace('_', ' ')
-
-        val loss = maxOf(s.videoLossPct, s.audioLossPct)
-        val connected = s.transportState == "CONNECTED"
-        styled("Live · updates every second\n\n", color(p.label))
-        when {
-            s.path.contains("DIRECT") -> chip("Direct", p.good)
-            s.path.contains("RELAY") -> chip("Relay", p.warn)
-            else -> chip("No path yet", p.label)
-        }
-        if (connected) chip(when {
-            s.rttMs < 150 && loss < 2 -> "Good quality"
-            s.rttMs < 300 && loss < 5 -> "Fair quality"
-            else -> "Poor quality"
-        }, grade(s.rttMs < 150 && loss < 2, s.rttMs < 300 && loss < 5))
-        chip(if (s.isHardwareEnc) "HW video" else "SW video", if (s.isHardwareEnc) p.good else p.warn)
-        out.append("\n")
-
-        heading("CONNECTION")
-        row("Path", s.path.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) })
-        row("Latency", "${s.rttMs} ms", grade(s.rttMs < 150, s.rttMs < 300))
-        row("Status", s.transportState.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }, if (connected) p.good else p.warn)
-        heading("NETWORK")
-        row("Bitrate", String.format(Locale.US, "↑ %.2f  ↓ %.2f Mbps", s.txVideoMbps, s.rxVideoMbps))
-        row("Packet loss", String.format(Locale.US, "video %.1f%% · audio %.1f%%", s.videoLossPct, s.audioLossPct), grade(loss < 2, loss < 5))
-        row("Jitter", "video ${s.videoJitterMs} · audio ${s.audioJitterMs} ms")
-        heading("VIDEO")
-        row("Codec", "${s.videoCodec} · ${if (s.isHardwareEnc) "hardware" else "software"}")
-        row("Sending", "${s.txResolution} · ${fps(s.txFps)}", grade(s.txFps >= 24, s.txFps >= 12))
-        cameraQualityLine(s)?.let { row("Camera target", it) }
-        row("Receiving", "${s.rxResolution} · ${fps(s.rxFps)}", grade(s.rxFps >= 24, s.rxFps >= 12))
-        row("Limit", qualityLine(s), when (s.qualityLimitation) { "none" -> p.good; "bandwidth", "cpu" -> p.warn; else -> p.value })
-        row("Encoder", s.encoderImpl)
-        row("Decoder", s.decoderImpl)
-        row("Health", "${s.framesDropped} dropped · ${s.freezeCount} freezes", grade(s.freezeCount == 0, s.freezeCount < 3))
-        heading("DEVICE")
-        row("Thermal", s.thermalStatus.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) },
-            grade(s.thermalStatus.startsWith("NORMAL") || s.thermalStatus.startsWith("NONE"), s.thermalStatus.startsWith("LIGHT") || s.thermalStatus.startsWith("MODERATE")))
-        row("Memory", "${s.memoryPssMb} MB")
-        heading("SECURITY")
-        row("Media", cipher(s.srtpCipher))
-        row("DTLS", cipher(s.dtlsCipher))
-        row("Signaling", "X25519 + AES-256-GCM")
-        out.setSpan(android.text.style.TabStopSpan.Standard(p.column), 0, out.length, android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE)
-        return out
     }
 }

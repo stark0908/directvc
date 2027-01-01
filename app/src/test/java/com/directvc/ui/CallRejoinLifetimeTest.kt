@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import com.directvc.net.androidSignalingClient
 import android.Manifest
 import android.app.Notification
 import android.content.Intent
@@ -14,8 +15,6 @@ import com.directvc.net.SignalingClient
 import com.directvc.pairing.PairingRecord
 import com.directvc.pairing.PeerKey
 import com.directvc.session.TestWebRtcEngine
-import okhttp3.Protocol
-import okhttp3.Response
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -41,7 +40,7 @@ class CallRejoinLifetimeTest {
             graph.storage.writePairingRecord(PairingRecord(peer.publicKeyDer, true, true, null))
             // Substitute only native media boundaries. Controllers, cleanup, handshake and services are real.
             graph.webRtcEngineFactory = { _, _, _, _ -> TestWebRtcEngine() }
-            graph.javaClass.getDeclaredMethod("beginCallOwners").apply { isAccessible = true }.invoke(graph)
+            graph.beginCallOwners()
             graph.callController.dispatch(CallEvent.AttachLive("old", peerKey, 1))
             graph.mediaController.begin("old", true)
             graph.setupSessionRouter(peerKey)
@@ -69,16 +68,15 @@ class CallRejoinLifetimeTest {
         val sockets = mutableListOf<MockWebSocket>()
         lateinit var transport: SignalingClient
         rig.graph.signalingClient = ConnectionController({ listener ->
-            SignalingClient("wss://example.test/ws", rig.graph.identitySigner, listener = listener,
-                postRunner = { it.run() }).also { client ->
+            androidSignalingClient("wss://example.test/ws", rig.graph.identitySigner, listener = listener,
+                postRunner = { it() }).also { client ->
                 transport = client
                 client.webSocketFactory = { _, _ -> MockWebSocket().also(sockets::add) }
             }
         }, rig.graph)
         rig.graph.signalingClient!!.connect()
         val socket = sockets.single()
-        transport.wsListener.onOpen(socket, Response.Builder().request(socket.request())
-            .protocol(Protocol.HTTP_1_1).code(101).message("Switching Protocols").build())
+        transport.wsListener.onOpen(socket)
         transport.wsListener.onMessage(socket, "{\"t\":\"auth_ok\"}")
         assertTrue(rig.graph.signalingClient!!.isAuthenticated)
         val share = rig.graph.mediaController.requestShare("old")!!

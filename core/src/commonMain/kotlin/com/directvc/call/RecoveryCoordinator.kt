@@ -1,9 +1,8 @@
 package com.directvc.call
 
-import com.directvc.session.RouterState
+import com.directvc.json.JSONObject
+import com.directvc.log.DeviceLog
 import com.directvc.session.SessionRouter
-import org.json.JSONObject
-import java.util.ArrayDeque
 
 /**
  * Coordinates recovery, handshake timeout, and engine lifecycle across WebRTC,
@@ -17,7 +16,7 @@ class RecoveryCoordinator(
     private val isDaemonAuthenticated: () -> Boolean,
     private val connectDaemon: () -> Unit,
     private val disconnectDaemon: () -> Unit,
-    private val createEngine: (isOfferer: Boolean) -> IWebRtcEngine,
+    private val createEngine: (isOfferer: Boolean) -> Unit,
     private val closeEngine: () -> Unit
 ) {
     val pendingRecoveryPayloads = ArrayDeque<JSONObject>()
@@ -103,7 +102,7 @@ class RecoveryCoordinator(
     fun flushPendingRecoveryPayloadsIfReady() {
         if (stopped) return
         if (isDaemonAuthenticated()) {
-            while (!pendingRecoveryPayloads.isEmpty()) {
+            while (pendingRecoveryPayloads.isNotEmpty()) {
                 val payload = pendingRecoveryPayloads.removeFirst()
                 sendDaemonRelay(payload)
             }
@@ -116,7 +115,7 @@ class RecoveryCoordinator(
      */
     fun handleHandshakeTimeout() {
         if (stopped) return
-        com.directvc.log.DeviceLog.logRecovery("HANDSHAKE_TIMEOUT")
+        DeviceLog.logRecovery("HANDSHAKE_TIMEOUT")
         sessionRouter.reset()
         closeEngine()
         if (callStateMachine.currentState == CallState.HANDSHAKE ||
@@ -133,7 +132,7 @@ class RecoveryCoordinator(
      */
     fun handleRecoveryFailure() {
         if (stopped) return
-        com.directvc.log.DeviceLog.logRecovery("RECOVERY_FAILURE")
+        DeviceLog.logRecovery("RECOVERY_FAILURE")
         sessionRouter.cancelIceRestartRetry()
         sessionRouter.reset()
         closeEngine()
@@ -150,7 +149,7 @@ class RecoveryCoordinator(
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }
-        com.directvc.log.DeviceLog.logRecovery("TRIGGER_RECONNECT")
+        DeviceLog.logRecovery("TRIGGER_RECONNECT")
         callStateMachine.transitionTo(CallState.RECONNECTING)
         dataChannelController.sendReconnect()
         connectDaemon()
@@ -163,7 +162,7 @@ class RecoveryCoordinator(
         if (callStateMachine.currentState == CallState.RECONNECTING) {
             return
         }
-        com.directvc.log.DeviceLog.logRecovery("INCOMING_RECONNECT")
+        DeviceLog.logRecovery("INCOMING_RECONNECT")
         callStateMachine.transitionTo(CallState.RECONNECTING)
         connectDaemon()
         sessionRouter.startIceRestart()

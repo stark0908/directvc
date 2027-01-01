@@ -1,11 +1,11 @@
 package com.directvc.pairing
 
+import com.directvc.net.androidSignalingClient
 import com.directvc.log.DeviceLogFiles
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.log.DeviceLog
 import com.directvc.net.MockWebSocket
-import com.directvc.net.SignalingClient
 import com.directvc.net.SignalingListener
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -20,7 +20,7 @@ class PairingWorkflowTest {
             val socket = MockWebSocket()
             sockets.add(socket)
             listeners.add(listener)
-            SignalingClient(address, manager.identitySigner, "pair", listener, postRunner = { it.run() }).also {
+            androidSignalingClient(address, manager.identitySigner, "pair", listener, postRunner = { it() }).also {
                 it.webSocketFactory = { _, _ -> socket }
             }
         }, debug)

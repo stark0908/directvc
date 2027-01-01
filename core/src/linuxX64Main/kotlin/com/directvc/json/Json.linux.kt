@@ -24,6 +24,7 @@ actual open class JSONObject actual constructor() {
     actual open fun put(name: String, value: Boolean): JSONObject = put(name, value as Any)
 
     actual open fun has(name: String): Boolean = name in values
+    actual open fun remove(name: String): Any? = values.remove(name)
     actual open fun get(name: String): Any = values[name] ?: throw JSONException("No value for $name")
     actual open fun getString(name: String): String = textOf(get(name))
     actual open fun getLong(name: String): Long = numberOf(get(name))?.toLong() ?: throw JSONException("$name is not a number")

@@ -89,7 +89,7 @@ class ManyPhonesPairingTest {
         val rig = PhoneRig(b)
         rig.login()
         rig.list(b to PeerPresence.READY)
-        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"), null)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"))
         assertEquals("Server unreachable", (rig.screen as UiState.Standby).peerLabel)
         rig.login()
         rig.list(b to PeerPresence.OFFLINE)
@@ -166,7 +166,7 @@ class ManyPhonesPairingTest {
         rig.graph.dispatchUiAction(UiAction.ShowIdle)
         val code = rig.screen
         assertTrue(code is UiState.Pairing.AwaitingApproval)
-        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"), null)
+        rig.client.wsListener.onFailure(rig.sockets.last(), java.io.IOException("lost"))
         assertEquals(code, rig.screen)
         // Approval that arrives behind an error is not hidden by the old screen.
         rig.login()

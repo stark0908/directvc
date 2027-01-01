@@ -16,3 +16,9 @@ expect open class SecurityException(message: String?) : RuntimeException
 
 /** Short type name for the log. Never the message, which may hold private data. */
 internal val Any.typeName: String get() = this::class.simpleName.orEmpty()
+
+/** Wall clock, in milliseconds since 1970. */
+expect fun currentTimeMillis(): Long
+
+/** Memory this process uses for the call details page, in megabytes. */
+expect fun usedMemoryMb(): Int

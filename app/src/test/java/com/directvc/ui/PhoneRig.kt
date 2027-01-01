@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import com.directvc.net.androidSignalingClient
 import android.Manifest
 import com.directvc.app.DirectVcApplication
 import com.directvc.crypto.CryptoUtils
@@ -38,7 +39,7 @@ class PhoneRig(vararg paired: OtherPhone, waiting: List<OtherPhone> = emptyList(
         graph.storage.writePeerBook(waiting.fold(approved) { book, it -> book.paired(it.key, "12345678").renamed(it.key, it.name)!! })
         graph.webRtcEngineFactory = { _, _, _, _ -> TestWebRtcEngine() }
         graph.signalingClient = ConnectionController({ listener ->
-            SignalingClient("wss://example.test/ws", graph.identitySigner, listener = listener, postRunner = { it.run() }).also {
+            androidSignalingClient("wss://example.test/ws", graph.identitySigner, listener = listener, postRunner = { it() }).also {
                 client = it
                 it.webSocketFactory = { _, _ -> MockWebSocket().also(sockets::add) }
             }
@@ -55,7 +56,7 @@ class PhoneRig(vararg paired: OtherPhone, waiting: List<OtherPhone> = emptyList(
         val socket = MockWebSocket()
         val factory: (String, com.directvc.net.SignalingListener) -> SignalingClient = { url, it ->
             listener = it
-            SignalingClient(url, graph.identitySigner, "pair", it, postRunner = { run -> run.run() }).also { client ->
+            androidSignalingClient(url, graph.identitySigner, "pair", it, postRunner = { it() }).also { client ->
                 client.webSocketFactory = { _, _ -> socket }
             }
         }

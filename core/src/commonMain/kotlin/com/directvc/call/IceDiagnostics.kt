@@ -1,10 +1,5 @@
 package com.directvc.call
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import org.webrtc.RTCStatsReport
-import java.util.Locale
 
 data class IceCandidateDescriptor(
     val type: String,
@@ -16,11 +11,11 @@ data class IceCandidateDescriptor(
 object IceDiagnostics {
     private val ipv4Address = Regex("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")
 
-    internal data class HandoverPath(val selected: String, val cellularBackups: Int, val succeededBackups: Int)
+    data class HandoverPath(val selected: String, val cellularBackups: Int, val succeededBackups: Int)
 
-    internal fun handoverPath(report: RTCStatsReport): HandoverPath {
+    fun handoverPath(report: StatsReport): HandoverPath {
         val stats = report.statsMap
-        fun localNetwork(pair: org.webrtc.RTCStats?): String {
+        fun localNetwork(pair: Stats?): String {
             val local = pair?.members?.get("localCandidateId") as? String
             return allowed(stats[local]?.members?.get("networkType") as? String ?: "", NETWORK_TYPES)
         }
@@ -52,12 +47,12 @@ object IceDiagnostics {
     }
 
     /** Reports the most relevant candidate pair without exposing candidate addresses. */
-    fun summarizeFailedPairs(report: RTCStatsReport): String {
+    fun summarizeFailedPairs(report: StatsReport): String {
         val pairs = report.statsMap.values.filter { it.type == "candidate-pair" }
         if (pairs.isEmpty()) return "pairs=0"
 
         val pair = pairs.maxWithOrNull(
-            compareBy<org.webrtc.RTCStats> { it.members["nominated"] == true }
+            compareBy<Stats> { it.members["nominated"] == true }
                 .thenBy { (it.members["requestsSent"] as? Number)?.toLong() ?: 0L }
         ) ?: return "pairs=0"
         val localId = pair.members["localCandidateId"] as? String
@@ -65,7 +60,7 @@ object IceDiagnostics {
         val local = localId?.let(report.statsMap::get)
         val remote = remoteId?.let(report.statsMap::get)
 
-        fun member(stat: org.webrtc.RTCStats?, key: String, allowedValues: Set<String>): String =
+        fun member(stat: Stats?, key: String, allowedValues: Set<String>): String =
             allowed(stat?.members?.get(key)?.toString().orEmpty(), allowedValues)
 
         val requestsSent = (pair.members["requestsSent"] as? Number)?.toLong() ?: 0L
@@ -85,25 +80,8 @@ object IceDiagnostics {
             "remote_network=${member(remote, "networkType", NETWORK_TYPES)}"
     }
 
-    fun activeNetworkType(context: Context): String {
-        return try {
-            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
-            when {
-                capabilities == null -> "NONE"
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
-                else -> "OTHER"
-            }
-        } catch (_: Throwable) {
-            "UNKNOWN"
-        }
-    }
-
     private fun allowed(value: String, values: Set<String>): String =
-        value.lowercase(Locale.US).takeIf(values::contains)?.uppercase(Locale.US) ?: "UNKNOWN"
+        value.lowercase().takeIf(values::contains)?.uppercase() ?: "UNKNOWN"
 
     private val CANDIDATE_TYPES = setOf("host", "srflx", "prflx", "relay")
     private val PROTOCOLS = setOf("udp", "tcp", "ssltcp")

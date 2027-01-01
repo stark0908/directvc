@@ -8,6 +8,7 @@ expect open class JSONObject() {
     open fun put(name: String, value: Long): JSONObject
     open fun put(name: String, value: Boolean): JSONObject
     open fun has(name: String): Boolean
+    open fun remove(name: String): Any?
     open fun get(name: String): Any
     open fun getString(name: String): String
     open fun getLong(name: String): Long

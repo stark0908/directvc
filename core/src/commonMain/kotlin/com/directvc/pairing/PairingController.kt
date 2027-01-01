@@ -1,12 +1,13 @@
 package com.directvc.pairing
 
-import com.directvc.crypto.CryptoUtils
 import com.directvc.common.Observable
+import com.directvc.common.typeName
+import com.directvc.crypto.CryptoUtils
+import com.directvc.json.JSONObject
 import com.directvc.log.DeviceLog
 import com.directvc.net.SignalingClient
 import com.directvc.net.SignalingListener
 import com.directvc.ui.UiState
-import org.json.JSONObject
 
 /** Main-thread owner. Each transport listener captures its originating attempt. */
 class PairingController(
@@ -62,8 +63,8 @@ class PairingController(
                     if (debug) throw AssertionError(violation)
                     continue
                 }
-                DeviceLog.logTransition("PAIRING", previous.phase.name, nextEvent.javaClass.simpleName,
-                    transition.state.phase.name, nextEvent.id, transition.effects.map { it.javaClass.simpleName })
+                DeviceLog.logTransition("PAIRING", previous.phase.name, nextEvent.typeName,
+                    transition.state.phase.name, nextEvent.id, transition.effects.map { it.typeName })
                 model.set(transition.state)
                 transition.effects.forEach { execute(nextEvent.id, it) }
             }
@@ -81,7 +82,7 @@ class PairingController(
         try {
             client?.disconnect()
         } catch (e: Exception) {
-            DeviceLog.logError("PairingCleanup", e.javaClass.simpleName)
+            DeviceLog.logError("PairingCleanup", e.typeName)
         }
     }
 
@@ -91,7 +92,7 @@ class PairingController(
             try {
                 clients.remove(id)?.disconnect()
             } catch (e: Exception) {
-                DeviceLog.logError("PairingDisconnect", e.javaClass.simpleName)
+                DeviceLog.logError("PairingDisconnect", e.typeName)
                 dispatch(PairingEvent.Failure(id, "Pairing didn’t finish. Close the app, open it and try again."))
             }
             return
@@ -130,13 +131,13 @@ class PairingController(
                 PairingEffect.Abort, PairingEffect.Disconnect -> Unit
             }
         } catch (e: Exception) {
-            DeviceLog.logError("PairingEffect", e.javaClass.simpleName)
+            DeviceLog.logError("PairingEffect", e.typeName)
             dispatch(PairingEvent.Failure(id, "Pairing couldn’t be verified. Start again on both phones."))
         }
     }
 
     private fun relay(id: String, json: JSONObject) {
-        clients[id]?.sendRelay(CryptoUtils.toBase64Url(json.toString().toByteArray(Charsets.UTF_8)))
+        clients[id]?.sendRelay(CryptoUtils.toBase64Url(json.toString().encodeToByteArray()))
     }
 
     private fun listener(id: String) = object : SignalingListener {
@@ -154,14 +155,14 @@ class PairingController(
         override fun onRelayMessageReceived(dataBase64: String, from: PeerKey?) {
             if (state.attemptId != id) return
             try {
-                val json = JSONObject(String(CryptoUtils.fromBase64Url(dataBase64), Charsets.UTF_8))
+                val json = JSONObject(CryptoUtils.fromBase64Url(dataBase64).decodeToString())
                 when (json.optString("t")) {
                     "commit" -> dispatch(PairingEvent.Commitment(id, CryptoUtils.fromBase64Url(json.getString("c"))))
                     "reveal" -> dispatch(PairingEvent.Reveal(id, CryptoUtils.fromBase64Url(json.getString("key")),
                         CryptoUtils.fromBase64Url(json.getString("nonce"))))
                 }
             } catch (e: Exception) {
-                DeviceLog.logError("PairingRelay", e.javaClass.simpleName)
+                DeviceLog.logError("PairingRelay", e.typeName)
                 dispatch(PairingEvent.Failure(id, "Something went wrong while pairing. Start again on both phones."))
             }
         }

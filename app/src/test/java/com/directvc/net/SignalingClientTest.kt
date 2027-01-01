@@ -1,22 +1,15 @@
 package com.directvc.net
 
-import android.os.Handler
-import android.os.Looper
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.pairing.PeerKey
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okio.ByteString
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class MockWebSocket : WebSocket {
+class MockWebSocket : Socket {
     var isClosed = false
     var closeCode: Int? = null
     var closeReason: String? = null
@@ -27,23 +20,16 @@ class MockWebSocket : WebSocket {
         isCancelled = true
     }
 
-    override fun close(code: Int, reason: String?): Boolean {
+    override fun close(code: Int, reason: String) {
         isClosed = true
         closeCode = code
         closeReason = reason
-        return true
     }
-
-    override fun queueSize(): Long = 0L
-
-    override fun request(): Request = Request.Builder().url("wss://localhost:8787/ws").build()
 
     override fun send(text: String): Boolean {
         sentMessages.add(text)
         return true
     }
-
-    override fun send(bytes: ByteString): Boolean = true
 }
 
 class TestSignalingListener : SignalingListener {
@@ -75,20 +61,11 @@ class TestSignalingListener : SignalingListener {
 
 class SignalingClientTest {
 
-    private fun dummyResponse(): Response {
-        return Response.Builder()
-            .request(Request.Builder().url("wss://localhost:8787/ws").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(101)
-            .message("Switching Protocols")
-            .build()
-    }
-
     private val phone = PeerKey.of(SoftwareIdentitySigner().publicKeyDer)
 
     private fun connected(mode: String, busy: Boolean = false): Triple<SignalingClient, MockWebSocket, TestSignalingListener> {
         val listener = TestSignalingListener()
-        val client = SignalingClient("wss://localhost:8787/ws", SoftwareIdentitySigner(), mode, listener, postRunner = { it.run() })
+        val client = androidSignalingClient("wss://localhost:8787/ws", SoftwareIdentitySigner(), mode, listener, postRunner = { it() })
         val socket = MockWebSocket()
         client.busy = busy
         client.webSocketFactory = { _, _ -> socket }
@@ -130,18 +107,18 @@ class SignalingClientTest {
 
     @Test
     fun testDisconnectDiscardsAlreadyQueuedCallbacks() {
-        val callbacks = mutableListOf<Runnable>()
+        val callbacks = mutableListOf<() -> Unit>()
         val listener = TestSignalingListener()
-        val client = SignalingClient("wss://localhost:8787/ws", SoftwareIdentitySigner(),
+        val client = androidSignalingClient("wss://localhost:8787/ws", SoftwareIdentitySigner(),
             listener = listener, postRunner = { callbacks.add(it) })
         val socket = MockWebSocket()
         client.webSocketFactory = { _, _ -> socket }
         client.connect()
-        client.wsListener.onOpen(socket, dummyResponse())
+        client.wsListener.onOpen(socket)
         client.wsListener.onMessage(socket, "{\"v\":1,\"t\":\"auth_ok\"}")
         assertTrue(client.isAuthenticated)
         client.disconnect()
-        callbacks.forEach { it.run() }
+        callbacks.forEach { it() }
         assertEquals(0, listener.connectedCount)
         assertEquals(0, listener.authOkCount)
         assertFalse(client.isAuthenticated)
@@ -151,7 +128,7 @@ class SignalingClientTest {
     fun testConnectDoesNothingIfSocketIsAlreadyConnectingOrOpen() {
         val identity = SoftwareIdentitySigner()
         val listener = TestSignalingListener()
-        val client = SignalingClient("wss://localhost:8787/ws", identity, "call", listener, postRunner = { it.run() })
+        val client = androidSignalingClient("wss://localhost:8787/ws", identity, "call", listener, postRunner = { it() })
 
         var socketsCreated = 0
         var currentMockSocket: MockWebSocket? = null
@@ -177,7 +154,7 @@ class SignalingClientTest {
         assertEquals(SignalingClient.SocketState.CONNECTING, client.socketState)
 
         // 3. Socket opens -> state transitions to OPEN
-        client.wsListener.onOpen(currentMockSocket!!, dummyResponse())
+        client.wsListener.onOpen(currentMockSocket!!)
         assertEquals(SignalingClient.SocketState.OPEN, client.socketState)
 
         // 4. Subsequent connect() while OPEN must do NOTHING
@@ -199,7 +176,7 @@ class SignalingClientTest {
     fun test4409CloseDoesNotShowAuthErrorWhenThisPhoneReplacedItsOwnConnection() {
         val identity = SoftwareIdentitySigner()
         val listener = TestSignalingListener()
-        val client = SignalingClient("wss://localhost:8787/ws", identity, "call", listener, postRunner = { it.run() })
+        val client = androidSignalingClient("wss://localhost:8787/ws", identity, "call", listener, postRunner = { it() })
 
         val createdSockets = mutableListOf<MockWebSocket>()
         client.webSocketFactory = { _, _ ->
@@ -211,13 +188,13 @@ class SignalingClientTest {
         // Establish socket 1
         client.connect()
         val socket1 = createdSockets[0]
-        client.wsListener.onOpen(socket1, dummyResponse())
+        client.wsListener.onOpen(socket1)
 
         // Phone triggers reconnect / replacement (e.g. after dead socket reset)
         client.clearDeadSocket()
         client.connect()
         val socket2 = createdSockets[1]
-        client.wsListener.onOpen(socket2, dummyResponse())
+        client.wsListener.onOpen(socket2)
 
         // Daemon closes old socket 1 with code 4409 ("replaced by newer connection")
         client.wsListener.onClosed(socket1, 4409, "replaced by newer connection")
@@ -231,7 +208,7 @@ class SignalingClientTest {
     fun test4409CloseNeverShowsPairAgain() {
         val identity = SoftwareIdentitySigner()
         val listener = TestSignalingListener()
-        val client = SignalingClient("wss://localhost:8787/ws", identity, "call", listener, postRunner = { it.run() })
+        val client = androidSignalingClient("wss://localhost:8787/ws", identity, "call", listener, postRunner = { it() })
 
         var currentMockSocket: MockWebSocket? = null
         client.webSocketFactory = { _, _ ->
@@ -242,7 +219,7 @@ class SignalingClientTest {
 
         client.connect()
         val socket = currentMockSocket!!
-        client.wsListener.onOpen(socket, dummyResponse())
+        client.wsListener.onOpen(socket)
 
         // Server terminates current socket with 4409 (e.g. from another active device)
         client.wsListener.onClosed(socket, 4409, "replaced by newer connection")
@@ -268,7 +245,7 @@ class SignalingClientTest {
 
         for (invalid in invalidUrls) {
             val listener = TestSignalingListener()
-            val client = SignalingClient(invalid, identity, "call", listener, postRunner = { it.run() })
+            val client = androidSignalingClient(invalid, identity, "call", listener, postRunner = { it() })
             client.webSocketFactory = { _, _ ->
                 org.junit.Assert.fail("WebSocket must not be created for invalid address: '$invalid'")
                 MockWebSocket()
@@ -288,7 +265,7 @@ class SignalingClientTest {
 
         // Test valid wss address succeeds
         val validListener = TestSignalingListener()
-        val validClient = SignalingClient("wss://signal.example.com/ws", identity, "call", validListener, postRunner = { it.run() })
+        val validClient = androidSignalingClient("wss://signal.example.com/ws", identity, "call", validListener, postRunner = { it() })
         validClient.webSocketFactory = { _, _ -> MockWebSocket() }
         validClient.connect()
         assertEquals(SignalingClient.SocketState.CONNECTING, validClient.socketState)

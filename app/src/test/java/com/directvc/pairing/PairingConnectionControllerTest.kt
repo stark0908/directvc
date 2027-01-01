@@ -1,5 +1,6 @@
 package com.directvc.pairing
 
+import com.directvc.net.androidSignalingClient
 import com.directvc.crypto.SoftwareIdentitySigner
 import com.directvc.net.MockWebSocket
 import com.directvc.net.PeerPresence
@@ -19,7 +20,7 @@ class PairingConnectionControllerTest {
         val screens = mutableListOf<UiState.Pairing>()
         val pairingEvents = mutableListOf<String>()
 
-        fun connect(mode: String, postRunner: (Runnable) -> Unit = { it.run() }): Pair<SignalingClient, MockWebSocket> {
+        fun connect(mode: String, postRunner: (() -> Unit) -> Unit = { it() }): Pair<SignalingClient, MockWebSocket> {
             val listener = object : SignalingListener by TestSignalingListener() {
                 override fun onAuthOk() {
                     controller.onAuthenticated(mode)?.let { screens.add(it) }
@@ -46,7 +47,7 @@ class PairingConnectionControllerTest {
                     pairingEvents.add("relay")
                 }
             }
-            val client = SignalingClient("wss://example.test/ws", signer, mode, listener,
+            val client = androidSignalingClient("wss://example.test/ws", signer, mode, listener,
                 postRunner = postRunner)
             val socket = MockWebSocket()
             client.webSocketFactory = { _, _ -> socket }

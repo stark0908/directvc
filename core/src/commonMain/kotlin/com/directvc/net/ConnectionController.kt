@@ -1,6 +1,7 @@
 package com.directvc.net
 
 import com.directvc.common.Observable
+import com.directvc.common.typeName
 import com.directvc.log.DeviceLog
 import com.directvc.pairing.PeerKey
 
@@ -110,7 +111,7 @@ class ConnectionController(
         try {
             captured?.disconnect()
         } catch (e: Exception) {
-            DeviceLog.logError("ConnectionCleanup", e.javaClass.simpleName)
+            DeviceLog.logError("ConnectionCleanup", e.typeName)
         }
     }
 
@@ -129,7 +130,7 @@ class ConnectionController(
     }
 
     private fun failed(expected: Long, error: Exception) {
-        DeviceLog.logError("ConnectionEffect", error.javaClass.simpleName)
+        DeviceLog.logError("ConnectionEffect", error.typeName)
         if (generation != expected) return
         accept(ConnectionEvent.Lost(expected))
         if (generation == expected) delegate.onServerUnreachable("Unable to connect to server.")
@@ -138,7 +139,7 @@ class ConnectionController(
     private fun accept(event: ConnectionEvent) {
         val previous = state
         val next = reduceConnection(previous, event)
-        DeviceLog.logTransition("CONNECTION", previous.status.name, event.javaClass.simpleName,
+        DeviceLog.logTransition("CONNECTION", previous.status.name, event.typeName,
             next.status.name, "generation_${event.generation}", emptyList())
         model.set(next)
     }

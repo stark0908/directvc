@@ -1,17 +1,14 @@
 package com.directvc.net
 
-import android.os.Handler
-import android.os.Looper
+import com.directvc.common.typeName
 import com.directvc.crypto.CryptoUtils
 import com.directvc.crypto.IdentitySigner
+import com.directvc.json.JSONArray
+import com.directvc.json.JSONObject
+import com.directvc.log.DeviceLog
 import com.directvc.pairing.PeerKey
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+import com.directvc.session.SessionScheduler
+import kotlin.concurrent.Volatile
 
 interface SignalingListener {
     fun onConnectedToServer()
@@ -34,22 +31,18 @@ class SignalingClient(
     val identitySigner: IdentitySigner,
     val mode: String = "call", // "call" or "pair"
     val listener: SignalingListener,
-    val handler: Handler = Handler(Looper.getMainLooper()),
-    var postRunner: ((Runnable) -> Unit) = { handler.post(it) }
+    var webSocketFactory: SocketFactory,
+    private val scheduler: SessionScheduler,
+    /** Moves every event to the thread that owns the shared code. */
+    private val postRunner: (() -> Unit) -> Unit
 ) {
 
     @Volatile private var connectionGeneration = 0L
 
     private fun postToListener(block: () -> Unit) {
         val generation = connectionGeneration
-        postRunner(Runnable { if (generation == connectionGeneration) block() })
+        postRunner { if (generation == connectionGeneration) block() }
     }
-
-    private val httpClient = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
 
     enum class SocketState {
         DISCONNECTED,
@@ -60,12 +53,10 @@ class SignalingClient(
     var socketState: SocketState = SocketState.DISCONNECTED
         private set
 
-    var webSocketFactory: ((Request, WebSocketListener) -> WebSocket)? = null
-
-    private var webSocket: WebSocket? = null
+    private var webSocket: Socket? = null
     private var isClosed = false
     private var retryCount = 0
-    private var retryRunnable: Runnable? = null
+    private val retryToken = Any()
 
     @Volatile var isAuthenticated: Boolean = false
         private set
@@ -76,25 +67,21 @@ class SignalingClient(
     // Section 7.3: retry automatically after 1, 2, 4, 8, then every 10 seconds
     private val retryIntervalsMs = longArrayOf(1000L, 2000L, 4000L, 8000L, 10000L)
 
-    internal val wsListener = object : WebSocketListener() {
-        override fun onOpen(ws: WebSocket, response: Response) {
+    val wsListener = object : SocketListener {
+        override fun onOpen(ws: Socket) {
             if (ws != webSocket) return
-            com.directvc.log.DeviceLog.logSignaling("OPEN")
+            DeviceLog.logSignaling("OPEN")
             socketState = SocketState.OPEN
             retryCount = 0
             postToListener { listener.onConnectedToServer() }
         }
 
-        override fun onMessage(ws: WebSocket, text: String) {
+        override fun onMessage(ws: Socket, text: String) {
             if (ws != webSocket) return
             handleServerMessage(ws, text)
         }
 
-        override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-            ws.close(code, reason)
-        }
-
-        override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+        override fun onClosed(ws: Socket, code: Int, reason: String) {
             val wasCurrentSocket = (ws == webSocket)
             if (wasCurrentSocket) {
                 socketState = SocketState.DISCONNECTED
@@ -103,13 +90,13 @@ class SignalingClient(
             handleConnectionClosed(code, reason, wasCurrentSocket)
         }
 
-        override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(ws: Socket, error: Throwable) {
             val wasCurrentSocket = (ws == webSocket)
-            com.directvc.log.DeviceLog.logError("SignalingClient", t.javaClass.simpleName)
+            DeviceLog.logError("SignalingClient", error.typeName)
             if (wasCurrentSocket) {
                 socketState = SocketState.DISCONNECTED
                 webSocket = null
-                handleConnectionFailed(t.message ?: "Unknown socket error")
+                handleConnectionFailed(error.message ?: "Unknown socket error")
             }
         }
     }
@@ -128,8 +115,7 @@ class SignalingClient(
         }
         socketState = SocketState.CONNECTING
         try {
-            val request = Request.Builder().url(serverUrl).build()
-            webSocket = webSocketFactory?.invoke(request, wsListener) ?: httpClient.newWebSocket(request, wsListener)
+            webSocket = webSocketFactory(serverUrl.trim(), wsListener)
         } catch (t: Throwable) {
             socketState = SocketState.DISCONNECTED
             postToListener { listener.onInvalidServerAddress("This address couldn’t be opened. Check it in Settings.") }
@@ -179,14 +165,14 @@ class SignalingClient(
         val json = JSONObject().apply {
             put("v", 1)
             put("t", "pair_confirm")
-            put("keys", org.json.JSONArray(keys))
-            put("nonces", org.json.JSONArray(nonces))
+            put("keys", JSONArray(keys))
+            put("nonces", JSONArray(nonces))
             put("sig", sig)
         }
         webSocket?.send(json.toString())
     }
 
-    private fun handleServerMessage(ws: WebSocket, text: String) {
+    private fun handleServerMessage(ws: Socket, text: String) {
         try {
             val json = JSONObject(text)
             when (json.optString("t")) {
@@ -209,7 +195,7 @@ class SignalingClient(
                 }
                 "auth_ok" -> {
                     isAuthenticated = true
-                    com.directvc.log.DeviceLog.logSignaling("AUTH_OK")
+                    DeviceLog.logSignaling("AUTH_OK")
                     postToListener { listener.onAuthOk() }
                 }
                 "peers" -> {
@@ -222,7 +208,7 @@ class SignalingClient(
                             else -> PeerPresence.OFFLINE
                         }
                     }
-                    com.directvc.log.DeviceLog.logSignaling("PEERS")
+                    DeviceLog.logSignaling("PEERS")
                     postToListener { listener.onPeers(rev, peers) }
                 }
                 "pair_ready" -> postToListener { listener.onPairReady() }
@@ -238,13 +224,13 @@ class SignalingClient(
                 }
             }
         } catch (e: Exception) {
-            com.directvc.log.DeviceLog.logError("SignalingClient", e.javaClass.simpleName)
+            DeviceLog.logError("SignalingClient", e.typeName)
             // Drop invalid messages
         }
     }
 
     private fun handleConnectionClosed(code: Int, reason: String, wasCurrentSocket: Boolean) {
-        com.directvc.log.DeviceLog.logSignaling("CLOSED_CODE_$code")
+        DeviceLog.logSignaling("CLOSED_CODE_$code")
         if (wasCurrentSocket) {
             isAuthenticated = false
         }
@@ -285,18 +271,11 @@ class SignalingClient(
         retryCount++
 
         cancelRetry()
-        val runnable = Runnable {
-            if (!isClosed) {
-                connect()
-            }
-        }
-        retryRunnable = runnable
-        handler.postDelayed(runnable, delayMs)
+        scheduler.postDelayed(delayMs, retryToken) { if (!isClosed) connect() }
     }
 
     private fun cancelRetry() {
-        retryRunnable?.let { handler.removeCallbacks(it) }
-        retryRunnable = null
+        scheduler.cancel(retryToken)
     }
 
     private companion object {

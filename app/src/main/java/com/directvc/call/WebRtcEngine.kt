@@ -268,7 +268,7 @@ class WebRtcEngine(
     }
 
     override fun createPeerConnection(isOfferer: Boolean, startingBitrateBps: Int?) {
-        com.directvc.log.DeviceLog.logIceNetwork(IceDiagnostics.activeNetworkType(context))
+        com.directvc.log.DeviceLog.logIceNetwork(activeNetworkType(context))
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
@@ -308,7 +308,7 @@ class WebRtcEngine(
 
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
                 com.directvc.log.DeviceLog.logIceConnection(state.name)
-                com.directvc.log.DeviceLog.logIceNetwork(IceDiagnostics.activeNetworkType(context))
+                com.directvc.log.DeviceLog.logIceNetwork(activeNetworkType(context))
                 when (state) {
                     PeerConnection.IceConnectionState.DISCONNECTED -> {
                         // Grace period of 1 second before triggering restart (Section 2.2)
@@ -321,7 +321,7 @@ class WebRtcEngine(
                     PeerConnection.IceConnectionState.FAILED -> {
                         peerConnection?.getStats { report ->
                             if (!isClosed) {
-                                com.directvc.log.DeviceLog.logIcePairSummary(IceDiagnostics.summarizeFailedPairs(report))
+                                com.directvc.log.DeviceLog.logIcePairSummary(IceDiagnostics.summarizeFailedPairs(report.shared()))
                             }
                         }
                         handler.post { if (!isClosed) listener.onConnectionLostTriggerReconnect() }

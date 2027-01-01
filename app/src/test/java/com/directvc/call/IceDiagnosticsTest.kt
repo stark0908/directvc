@@ -19,7 +19,7 @@ class IceDiagnosticsTest {
             stat("local-candidate", "cell", "networkType" to "cellular", "address" to "192.0.2.2")
         )
         fun sample(selected: String) = IceDiagnostics.handoverPath(RTCStatsReport(0,
-            (paths + stat("transport", "transport", "selectedCandidatePairId" to selected)).associateBy { it.id }))
+            (paths + stat("transport", "transport", "selectedCandidatePairId" to selected)).associateBy { it.id }).shared())
 
         assertEquals(IceDiagnostics.HandoverPath("WIFI", 2, 1), sample("wifiPair"))
         assertEquals(IceDiagnostics.HandoverPath("CELLULAR", 1, 0), sample("cellPair"))
@@ -57,7 +57,7 @@ class IceDiagnosticsTest {
                 "networkType" to "wifi", "address" to "203.0.113.4")
         ).associateBy { it.id })
 
-        val summary = IceDiagnostics.summarizeFailedPairs(report)
+        val summary = IceDiagnostics.summarizeFailedPairs(report.shared())
         assertTrue(summary.contains("pair_state=FAILED"))
         assertTrue(summary.contains("checks_sent=8"))
         assertTrue(summary.contains("responses_received=0"))

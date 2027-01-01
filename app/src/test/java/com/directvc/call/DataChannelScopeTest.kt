@@ -1,20 +1,18 @@
 package com.directvc.call
 
 import com.directvc.media.VideoQualityMode
-import com.directvc.session.TestDataChannelWrapper
+import com.directvc.session.TestDataPipe
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import org.webrtc.DataChannel
-import java.nio.ByteBuffer
 
 class DataChannelScopeTest {
-    private class Channel : IDataChannelWrapper {
-        lateinit var observer: DataChannel.Observer
-        override fun state() = DataChannel.State.OPEN
-        override fun send(buffer: DataChannel.Buffer) = true
-        override fun registerObserver(observer: DataChannel.Observer) { this.observer = observer }
-        override fun unregisterObserver() {}
+    private class Channel : DataPipe {
+        lateinit var receive: (ByteArray) -> Unit
+        override val isOpen = true
+        override fun send(data: ByteArray) = true
+        override fun listen(onState: () -> Unit, onMessage: (ByteArray) -> Unit) { receive = onMessage }
+        override fun stopListening() {}
         override fun close() {}
     }
     private class Listener : DataChannelListener {
@@ -31,26 +29,25 @@ class DataChannelScopeTest {
         override fun onKeyframeRequested() {}
         override fun onQualityPreferenceReceived(mode: VideoQualityMode) { qualityPreferences += mode }
     }
-    private fun end(id: String) = DataChannel.Buffer(ByteBuffer.wrap(
-        JSONObject().put("t", "end_call").put("call_id", id).toString().toByteArray()), false)
+    private fun end(id: String) = JSONObject().put("t", "end_call").put("call_id", id)
 
     @Test fun queuedAndLateCallbacksFromOldChannelAreIgnoredEvenWithSameCallId() {
         val queue = ArrayDeque<() -> Unit>()
         val listener = Listener()
         val controller = DataChannelController(listener, { queue.addLast(it) }) { "a" }
         val old = Channel()
-        controller.channelWrapper = old
-        old.observer.onMessage(end("a"))
+        controller.channel = old
+        old.receive(end("a").toString().toByteArray())
         val current = Channel()
-        controller.channelWrapper = current
+        controller.channel = current
         while (queue.isNotEmpty()) queue.removeFirst()()
         assertEquals(0, listener.ended)
         assertEquals(1, listener.opened)
-        old.observer.onMessage(end("a"))
-        current.observer.onMessage(end("a"))
+        old.receive(end("a").toString().toByteArray())
+        current.receive(end("a").toString().toByteArray())
         while (queue.isNotEmpty()) queue.removeFirst()()
         assertEquals(1, listener.ended)
-        current.observer.onMessage(end("a"))
+        current.receive(end("a").toString().toByteArray())
         controller.close()
         while (queue.isNotEmpty()) queue.removeFirst()()
         assertEquals(1, listener.ended)
@@ -61,11 +58,13 @@ class DataChannelScopeTest {
         val queue = ArrayDeque<() -> Unit>()
         val listener = Listener()
         val controller = DataChannelController(listener, { queue.addLast(it) }) { id }
-        controller.onMessage(end("old"))
+        val channel = TestDataPipe(isOpen = true)
+        controller.channel = channel
+        channel.deliver(end("old"))
         id = "new"
         while (queue.isNotEmpty()) queue.removeFirst()()
         assertEquals(0, listener.ended)
-        controller.onMessage(end("new"))
+        channel.deliver(end("new"))
         while (queue.isNotEmpty()) queue.removeFirst()()
         assertEquals(1, listener.ended)
     }
@@ -73,8 +72,8 @@ class DataChannelScopeTest {
     @Test fun qualityPreferencesRoundTripAndUnsupportedValuesFallBackToHd() {
         val listener = Listener()
         val controller = DataChannelController(listener, callIdProvider = { "call" })
-        val channel = TestDataChannelWrapper(DataChannel.State.OPEN)
-        controller.channelWrapper = channel
+        val channel = TestDataPipe(isOpen = true)
+        controller.channel = channel
 
         val modes = listOf(VideoQualityMode.SD, VideoQualityMode.HD, VideoQualityMode.FHD)
         modes.forEach { assertTrue(controller.sendQualityPreference(it)) }

@@ -522,7 +522,7 @@ class MainActivity : AppCompatActivity() {
         views.diagnosticsContainer.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             val white = getColor(R.color.on_color)
-            val palette = CallDiagnosticsCollector.Palette(
+            val palette = CallDiagnosticsText.Palette(
                 label = androidx.core.graphics.ColorUtils.setAlphaComponent(white, 0x9E),
                 value = white,
                 heading = androidx.core.graphics.ColorUtils.setAlphaComponent(white, 0x80),
@@ -531,7 +531,7 @@ class MainActivity : AppCompatActivity() {
             diagTicker = object : Runnable {
                 override fun run() {
                     if (local.diagnosticsOpen) {
-                        views.tvDiagText.text = CallDiagnosticsCollector.formatStyled(CallDiagnosticsCollector.latestSnapshot, palette)
+                        views.tvDiagText.text = CallDiagnosticsText.formatStyled(CallDiagnosticsCollector.latestSnapshot, palette)
                         mainHandler.postDelayed(this, 1000L)
                     }
                 }
@@ -796,11 +796,11 @@ class MainActivity : AppCompatActivity() {
                 },
                 graph.uiRequest.observe { request -> if (request != null && graph.consumeUiRequest(request)) {
                     when (request) {
-                        com.directvc.app.AppGraph.UiRequest.PERMISSIONS -> checkPermissionsAndStart()
-                        com.directvc.app.AppGraph.UiRequest.RESET -> requestResetWithScreenLock()
-                        com.directvc.app.AppGraph.UiRequest.SETTINGS -> showServerSettingsDialog()
-                        com.directvc.app.AppGraph.UiRequest.BATTERY -> requestBatteryOptimizationExemptionIfNeeded()
-                        com.directvc.app.AppGraph.UiRequest.CLOSE -> finish()
+                        com.directvc.app.UiRequest.PERMISSIONS -> checkPermissionsAndStart()
+                        com.directvc.app.UiRequest.RESET -> requestResetWithScreenLock()
+                        com.directvc.app.UiRequest.SETTINGS -> showServerSettingsDialog()
+                        com.directvc.app.UiRequest.BATTERY -> requestBatteryOptimizationExemptionIfNeeded()
+                        com.directvc.app.UiRequest.CLOSE -> finish()
                     }
                 } }
             )

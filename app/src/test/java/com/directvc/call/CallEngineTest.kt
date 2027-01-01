@@ -1,12 +1,11 @@
 package com.directvc.call
 
+import com.directvc.session.TestDataPipe
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.webrtc.DataChannel
-import java.nio.ByteBuffer
 
 class CallEngineTest {
 
@@ -259,9 +258,10 @@ class CallEngineTest {
         assertFalse(msgCamera.getBoolean("on"))
 
         val controller = DataChannelController(listener)
-        val muteBytes = JSONObject().put("t", "mute").put("on", true)
-            .toString().toByteArray(Charsets.UTF_8)
-        controller.onMessage(DataChannel.Buffer(ByteBuffer.wrap(muteBytes), false))
+        val channel = TestDataPipe(isOpen = true)
+        controller.channel = channel
+        val mute = JSONObject().put("t", "mute").put("on", true)
+        channel.deliver(mute)
         assertEquals(true, remoteMicMuted)
 
         val msgPaused = JSONObject().apply { put("t", "paused"); put("on", true) }
@@ -295,16 +295,16 @@ class CallEngineTest {
             override fun onKeyframeRequested() {}
         }
         val controller = DataChannelController(listener) { "attempt-new" }
+        val channel = TestDataPipe(isOpen = true)
+        controller.channel = channel
 
         val stale = JSONObject().put("t", "reconnect").put("call_id", "attempt-old")
-            .toString().toByteArray(Charsets.UTF_8)
         val current = JSONObject().put("t", "reconnect").put("call_id", "attempt-new")
-            .toString().toByteArray(Charsets.UTF_8)
 
-        controller.onMessage(DataChannel.Buffer(ByteBuffer.wrap(stale), false))
+        channel.deliver(stale)
         assertEquals(0, reconnectCount)
 
-        controller.onMessage(DataChannel.Buffer(ByteBuffer.wrap(current), false))
+        channel.deliver(current)
         assertEquals(1, reconnectCount)
     }
 

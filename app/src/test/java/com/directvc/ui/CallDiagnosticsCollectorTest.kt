@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import com.directvc.call.shared
 import android.os.PowerManager
 import com.directvc.call.MediaWatchdog
 import com.directvc.call.MediaWatchdogListener
@@ -33,7 +34,7 @@ class CallDiagnosticsCollectorTest {
         RTCStats(0, type, id, members.toMap())
 
     private fun sample(now: Long, vararg stats: RTCStats): CallDiagnosticsCollector.Snapshot =
-        CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }), null, now)
+        CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }).shared(), null, now)
             .also { CallDiagnosticsCollector.applySample(it, watchdog, 1) }
 
     @Test
@@ -153,7 +154,7 @@ class CallDiagnosticsCollectorTest {
         val combined = sample(1000, *stats)
         CallDiagnosticsCollector.resetCounters()
         val published = CallDiagnosticsCollector.latestSnapshot
-        val split = CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }), null, 1000)
+        val split = CallDiagnosticsCollector.parse(RTCStatsReport(0, stats.associateBy { it.id }).shared(), null, 1000)
         assertSame(published, CallDiagnosticsCollector.latestSnapshot)
         assertEquals(combined.copy(timestampMs = 0), split.copy(timestampMs = 0))
         assertEquals(50L, split.receivedAudioPackets)
@@ -163,8 +164,8 @@ class CallDiagnosticsCollectorTest {
 
     @Test
     fun onlyApplySampleFeedsTheWatchdog() {
-        val snapshot = CallDiagnosticsCollector.parse(RTCStatsReport(0, callStats().associateBy { it.id }), null, 1000)
-        repeat(10) { CallDiagnosticsCollector.parse(RTCStatsReport(0, callStats().associateBy { it.id }), null, 2000L + it) }
+        val snapshot = CallDiagnosticsCollector.parse(RTCStatsReport(0, callStats().associateBy { it.id }).shared(), null, 1000)
+        repeat(10) { CallDiagnosticsCollector.parse(RTCStatsReport(0, callStats().associateBy { it.id }).shared(), null, 2000L + it) }
         assertEquals("Reading a report must not drive the watchdog", 0, audioLost)
         CallDiagnosticsCollector.applySample(snapshot, watchdog, 1) // first audio seen
         repeat(3) { CallDiagnosticsCollector.applySample(snapshot, watchdog, 2 + it) } // 3 s without new audio
@@ -173,10 +174,10 @@ class CallDiagnosticsCollectorTest {
 
     @Test
     fun thermalStatusComesFromTheMonitor() {
-        assertEquals("NORMAL", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()), null, 1000).thermalStatus)
-        assertEquals("SEVERE (3)", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()),
+        assertEquals("NORMAL", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()).shared(), null, 1000).thermalStatus)
+        assertEquals("SEVERE (3)", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()).shared(),
             PowerManager.THERMAL_STATUS_SEVERE, 2000).thermalStatus)
-        assertEquals("NORMAL (0)", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()),
+        assertEquals("NORMAL (0)", CallDiagnosticsCollector.parse(RTCStatsReport(0, emptyMap()).shared(),
             PowerManager.THERMAL_STATUS_NONE, 3000).thermalStatus)
     }
 }

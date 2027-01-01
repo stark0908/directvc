@@ -1,5 +1,6 @@
 package com.directvc.ui
 
+import com.directvc.net.androidSignalingClient
 import android.Manifest
 import com.directvc.app.DirectVcApplication
 import com.directvc.crypto.CryptoUtils
@@ -34,7 +35,7 @@ class PairingResetLifetimeTest {
         // Keep the production graph/controller/manager wiring; replace only transport creation.
         val pairingFactory: (String, SignalingListener) -> SignalingClient = { url, listener ->
             pairingListener = listener
-            SignalingClient(url, graph.identitySigner, "pair", listener, postRunner = { it.run() }).also {
+            androidSignalingClient(url, graph.identitySigner, "pair", listener, postRunner = { it() }).also {
                 it.webSocketFactory = { _, _ -> pairingSocket }
             }
         }
@@ -55,7 +56,7 @@ class PairingResetLifetimeTest {
         lateinit var callTransport: SignalingClient
         val callSocket = MockWebSocket()
         graph.signalingClient = ConnectionController({ listener ->
-            SignalingClient(address, graph.identitySigner, listener = listener, postRunner = { it.run() }).also {
+            androidSignalingClient(address, graph.identitySigner, listener = listener, postRunner = { it() }).also {
                 callTransport = it
                 it.webSocketFactory = { _, _ -> callSocket }
             }
