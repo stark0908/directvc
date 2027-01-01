@@ -167,7 +167,8 @@ class World:
         with socket.socket() as probe:
             if probe.connect_ex(("127.0.0.1", 8787)) == 0:
                 raise Failure("Port 8787 is in use, so a server is already running. Stop it first.")
-        self.binary = os.path.abspath(f"{build}/reminder")
+        # Away from the build folder, as when installed, so it cannot use files that lie there.
+        self.binary = shutil.copy(f"{build}/reminder", self.folder)
         self.home = dict(os.environ, HOME=f"{self.folder}/server")
         os.makedirs(self.home["HOME"])
         # Built with the real home, so Go finds its cache.
